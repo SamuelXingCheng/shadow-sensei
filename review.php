@@ -382,15 +382,39 @@ try {
             btn.disabled = false;
         }
 
-        function submitRating(score) {
-            console.log(`句子 ID: ${sentences[currentIndex].id}, 評分: ${score}`);
+        async function submitRating(score) {
+            const currentSentenceId = sentences[currentIndex].id;
             
+            // 停止任何正在播放的語音
             clearTimeout(playTwiceTimeout);
             globalAudioPlayer.pause();
-            
-            // 安全防護：切換題目時關閉錄音
             resetRecordState();
+
+            // 鎖定按鈕避免重複點擊
+            setAllButtonsDisabled(true);
+
+            // 背景傳送評分資料給演算法 API
+            const formData = new FormData();
+            formData.append('sentence_id', currentSentenceId);
+            formData.append('score', score);
+
+            try {
+                const response = await fetch('srs_api.php', {
+                    method: 'POST',
+                    body: formData
+                });
+                const result = await response.json();
+                
+                if (!result.success) {
+                    console.error("SRS 記錄失敗:", result.error);
+                } else {
+                    console.log(`句子 ${currentSentenceId} 已排程至 ${result.new_interval} 天後`);
+                }
+            } catch (err) {
+                console.error("API 連線異常:", err);
+            }
             
+            // 推進到下一題
             currentIndex++;
             if (currentIndex < sentences.length) {
                 loadCard(currentIndex);
