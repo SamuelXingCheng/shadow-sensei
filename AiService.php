@@ -14,12 +14,19 @@ class AiService {
     /**
      * 核心功能 1：解構句型並生成衍生句
      * @param string $inputSentence 使用者輸入的句子
+     * @param string $customPrompt 使用者自訂的生成條件 (選填)
      * @return array 解析後的陣列資料
      * @throws Exception 當 API 呼叫失敗時拋出例外
      */
-    public function analyzeSentence($inputSentence) {
+    public function analyzeSentence($inputSentence, $customPrompt = '') {
         if (empty($this->apiKey)) {
             throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        }
+
+        // 動態生成使用者的客製化指令
+        $extraRule = "";
+        if (!empty($customPrompt)) {
+            $extraRule = "4. 【特別客製化條件】：使用者特別指示「{$customPrompt}」。請務必在生成的 3 句衍生句中，嚴格貫徹此條件（例如：只用基礎單字、限定特定情境、或強制加入特定名詞）。";
         }
 
         $prompt = <<<PROMPT
@@ -29,6 +36,7 @@ class AiService {
 1. 實用至上：請優先考慮日本人真實生活、職場、社交中最常出現的頻率。不要硬造文法正確但沒人說的怪句子。
 2. 情境貼合：替換的單字必須是高頻詞彙，並符合真實交際場景。
 3. 語氣自然：根據情境自動調整最自然的時態或敬語級別。
+{$extraRule}
 
 【格式與標籤嚴格限制 (CRITICAL)】
 1. 只有在「日文」欄位 (translated_jp_html, practice_sentences 中的 jp_html) 裡的漢字，才可以使用 <ruby> 與 <rt> 標籤標註平假名。
@@ -47,6 +55,9 @@ class AiService {
     {"jp_html": "衍生句1(含ruby)", "jp_plain": "衍生句1(純文字)", "tw": "中文翻譯1(純文字)"}
   ]
 }
+
+請分析以下句子並輸出 JSON：
+"{$inputSentence}"
 PROMPT;
 
         return $this->callGeminiApi($prompt);

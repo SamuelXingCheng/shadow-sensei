@@ -45,9 +45,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 // 處理「AI 查詢」的請求
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'search' && !empty($_POST['sentence'])) {
     $inputSentence = trim($_POST['sentence']);
+    $customPrompt = trim($_POST['custom_prompt'] ?? ''); // 接收客製化條件
     
     try {
-        $resultData = $aiService->analyzeSentence($inputSentence);
+        // 將客製化條件傳遞給 AiService
+        $resultData = $aiService->analyzeSentence($inputSentence, $customPrompt);
     } catch (Exception $e) {
         $errorMessage = $e->getMessage();
     }
@@ -186,16 +188,31 @@ $waitlistCount = $pdo->query("SELECT COUNT(*) FROM waitlist WHERE status = 0")->
             letter-spacing: 0.05em;
         }
 
+        /* 進階條件框樣式 */
+        .advanced-options {
+            background: #fafbfc; border: 1px dashed var(--border-color); border-radius: 4px; padding: 10px 16px; display: flex; align-items: center; gap: 12px;
+        }
+        .advanced-options input {
+            flex-grow: 1; border: none; background: transparent; outline: none; font-size: 0.9rem; color: var(--text-main); width: 100%;
+        }
+
+        /* ==========================================
+           手機版響應式設計 (RWD)
+           ========================================== */
         @media (max-width: 600px) {
             .navbar { flex-direction: column; height: auto; padding: 15px 20px; gap: 15px; }
             .navbar-nav { width: 100%; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
-            .container { margin: 20px auto; }
+            .container { margin: 20px auto; padding: 0 15px; }
             .card { padding: 20px; }
             .form-flex-container { flex-direction: column; }
             .btn { width: 100%; }
             .jp-main-text { font-size: 1.4rem; }
             .alert { flex-direction: column; align-items: flex-start !important; gap: 12px; }
             .alert .btn { width: 100%; text-align: center; }
+            
+            /* 讓進階條件在手機上變成上下排列 */
+            .advanced-options { flex-direction: column; align-items: flex-start; gap: 8px; padding: 12px; }
+            .advanced-options input { padding: 4px 0; }
         }
     </style>
 </head>
@@ -242,7 +259,8 @@ $waitlistCount = $pdo->query("SELECT COUNT(*) FROM waitlist WHERE status = 0")->
             <h2 class="card-header">語境查詢與解構</h2>
             <form method="POST" id="searchForm">
                 <input type="hidden" name="action" value="search">
-                <div class="form-flex-container">
+                
+                <div class="form-flex-container" style="margin-bottom: 12px;">
                     <div class="search-group">
                         <button type="button" class="btn-voice" id="btn-voice" onclick="startDictation()" title="啟用語音輸入">
                             <svg class="icon" viewBox="0 0 24 24">
@@ -254,6 +272,11 @@ $waitlistCount = $pdo->query("SELECT COUNT(*) FROM waitlist WHERE status = 0")->
                         <input type="text" name="sentence" id="searchInput" class="search-input" placeholder="輸入情境句，例如：晚上要不要去打球？" required>
                     </div>
                     <button type="submit" class="btn btn-primary">查詢</button>
+                </div>
+
+                <div class="advanced-options" style="margin-top: 12px;">
+                    <span style="font-size: 0.85rem; font-weight: 600; color: var(--text-muted); white-space: nowrap;">進階生成條件 (選填)</span>
+                    <input type="text" name="custom_prompt" placeholder="例如：限用 N5 單字、加入「咖啡廳」場景...">
                 </div>
             </form>
         </div>

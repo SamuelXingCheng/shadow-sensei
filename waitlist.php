@@ -4,7 +4,6 @@ require_once 'db.php';
 $successMessage = null;
 $errorMessage = null;
 
-// 處理「打包匯入課程」的請求
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'pack') {
     $selectedIds = $_POST['waitlist_ids'] ?? [];
     $lessonId = $_POST['lesson_id'] ?? '';
@@ -16,25 +15,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         try {
             $pdo->beginTransaction();
 
-            // 如果使用者選擇建立新課程
             if ($lessonId === 'new' && $newLessonName !== '') {
                 $stmt = $pdo->prepare("INSERT INTO lessons (title, description) VALUES (?, ?)");
                 $stmt->execute([$newLessonName, '由候補清單自動建立的課程']);
                 $lessonId = $pdo->lastInsertId();
             }
 
-            if (!is_numeric($lessonId)) {
-                throw new Exception("無效的課程 ID。");
-            }
+            if (!is_numeric($lessonId)) throw new Exception("無效的課程 ID。");
 
-            // 取得該課程目前的最高排序值，確保新匯入的句子排在最後面
             $sortQuery = $pdo->prepare("SELECT MAX(sort_order) FROM sentences WHERE lesson_id = ?");
             $sortQuery->execute([$lessonId]);
             $currentMaxSort = (int)$sortQuery->fetchColumn();
 
-            // 開始處理每一個勾選的句型包
             foreach ($selectedIds as $wid) {
-                // 1. 撈出候補清單的原始資料
                 $stmt = $pdo->prepare("SELECT * FROM waitlist WHERE id = ? AND status = 0");
                 $stmt->execute([$wid]);
                 $waitlistItem = $stmt->fetch();
@@ -43,35 +36,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 
                 $aiExplanation = "【公式】" . $waitlistItem['pattern_formula'] . "\n" . $waitlistItem['grammar_point'];
 
-                // 2. 寫入主句
                 $currentMaxSort += 10;
                 $insertStmt = $pdo->prepare("INSERT INTO sentences (lesson_id, jp_plain, jp_html, tw_translation, ai_explanation, sort_order) VALUES (?, ?, ?, ?, ?, ?)");
                 $insertStmt->execute([
-                    $lessonId,
-                    $waitlistItem['translated_jp_plain'],
-                    $waitlistItem['translated_jp_html'],
-                    $waitlistItem['translated_tw'],
-                    $aiExplanation,
-                    $currentMaxSort
+                    $lessonId, $waitlistItem['translated_jp_plain'], $waitlistItem['translated_jp_html'],
+                    $waitlistItem['translated_tw'], $aiExplanation, $currentMaxSort
                 ]);
 
-                // 3. 拆解並寫入衍生練習句 (JSON)
                 $practiceSentences = json_decode($waitlistItem['practice_sentences'], true);
                 if (is_array($practiceSentences)) {
                     foreach ($practiceSentences as $ps) {
                         $currentMaxSort += 10;
                         $insertStmt->execute([
-                            $lessonId,
-                            $ps['jp_plain'],
-                            $ps['jp_html'],
-                            $ps['tw'],
-                            $aiExplanation,
-                            $currentMaxSort
+                            $lessonId, $ps['jp_plain'], $ps['jp_html'],
+                            $ps['tw'], $aiExplanation, $currentMaxSort
                         ]);
                     }
                 }
 
-                // 4. 更新候補清單狀態為已歸檔 (status = 1)
                 $updateWaitlist = $pdo->prepare("UPDATE waitlist SET status = 1 WHERE id = ?");
                 $updateWaitlist->execute([$wid]);
             }
@@ -85,10 +67,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     }
 }
 
-// 撈取待處理的候補清單
 $waitlistItems = $pdo->query("SELECT * FROM waitlist WHERE status = 0 ORDER BY created_at DESC")->fetchAll();
-
-// 撈取現有的課程列表供下拉選單使用
 $lessons = $pdo->query("SELECT * FROM lessons WHERE status = 1 ORDER BY id ASC")->fetchAll();
 ?>
 <!DOCTYPE html>
@@ -99,15 +78,8 @@ $lessons = $pdo->query("SELECT * FROM lessons WHERE status = 1 ORDER BY id ASC")
     <title>知識孵化器 - 候補清單管理</title>
     <style>
         :root { 
-            --primary-color: #0052cc; 
-            --primary-hover: #0047b3; 
-            --success-color: #00875a;
-            --danger-color: #de350b;
-            --bg-color: #f4f5f7; 
-            --card-bg: #ffffff; 
-            --text-main: #172b4d; 
-            --text-muted: #5e6c84;
-            --border-color: #dfe1e6; 
+            --primary-color: #0052cc; --primary-hover: #0047b3; --success-color: #00875a; --danger-color: #de350b;
+            --bg-color: #f4f5f7; --card-bg: #ffffff; --text-main: #172b4d; --text-muted: #5e6c84; --border-color: #dfe1e6; 
         }
         
         body { font-family: 'Segoe UI', sans-serif; background: var(--bg-color); color: var(--text-main); margin: 0; padding: 0; line-height: 1.5; }
@@ -116,8 +88,7 @@ $lessons = $pdo->query("SELECT * FROM lessons WHERE status = 1 ORDER BY id ASC")
         .navbar-brand { font-size: 1.25rem; font-weight: 600; color: var(--text-main); }
         .navbar-nav { display: flex; align-items: center; gap: 20px; }
         .nav-link { color: var(--text-muted); text-decoration: none; font-weight: 500; font-size: 0.95rem; }
-        .nav-link:hover { color: var(--primary-color); }
-        .nav-link.active { color: var(--primary-color); font-weight: 600; }
+        .nav-link:hover, .nav-link.active { color: var(--primary-color); font-weight: 600; }
 
         .container { max-width: 900px; margin: 40px auto; padding: 0 20px; }
         
@@ -125,18 +96,16 @@ $lessons = $pdo->query("SELECT * FROM lessons WHERE status = 1 ORDER BY id ASC")
         .alert-success { background: #e3fcef; color: #006644; border-left-color: var(--success-color); }
         .alert-error { background: #ffebe6; color: #de350b; border-left-color: var(--danger-color); }
 
-        /* 批次操作控制區 */
         .bulk-action-bar { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 6px; padding: 16px 24px; margin-bottom: 20px; display: flex; justify-content: space-between; align-items: center; position: sticky; top: 20px; z-index: 100; box-shadow: 0 4px 12px rgba(9,30,66,0.08); }
         .bulk-controls { display: flex; align-items: center; gap: 15px; }
         
         select, input[type="text"] { padding: 10px 12px; border: 1px solid var(--border-color); border-radius: 4px; font-size: 0.95rem; outline: none; }
         select:focus, input[type="text"]:focus { border-color: var(--primary-color); }
         
-        .btn { padding: 10px 20px; background: var(--primary-color); color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: 600; transition: background 0.2s; }
+        .btn { padding: 10px 20px; background: var(--primary-color); color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: 600; transition: background 0.2s; display: inline-flex; align-items: center; justify-content: center; }
         .btn:hover { background: var(--primary-hover); }
         .btn-success { background: var(--success-color); }
         
-        /* 列表卡片 */
         .waitlist-card { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 6px; padding: 20px; margin-bottom: 16px; display: flex; gap: 16px; transition: border-color 0.2s; }
         .waitlist-card:hover { border-color: var(--primary-color); }
         
@@ -155,12 +124,35 @@ $lessons = $pdo->query("SELECT * FROM lessons WHERE status = 1 ORDER BY id ASC")
         .ps-item { display: flex; justify-content: space-between; font-size: 0.95rem; padding: 6px 0; border-bottom: 1px dashed #ebecf0; }
         .ps-item:last-child { border-bottom: none; padding-bottom: 0; }
         .ps-jp { font-weight: 500; color: var(--text-main); }
-        .ps-tw { color: var(--text-muted); font-size: 0.85rem; }
+        .ps-tw { color: var(--text-muted); font-size: 0.85rem; text-align: right; margin-left: 15px; }
 
         ruby { ruby-position: over; margin-right: 0.05em; }
         rt { font-size: 0.55em; color: var(--primary-color); }
         
         .empty-state { text-align: center; padding: 60px 20px; color: var(--text-muted); }
+
+        /* ==========================================
+           手機版響應式設計 (RWD) 深度優化
+           ========================================== */
+        @media (max-width: 600px) {
+            .navbar { flex-direction: column; height: auto; padding: 15px 20px; gap: 15px; }
+            .navbar-nav { width: 100%; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+            .container { margin: 20px auto; }
+            
+            /* 控制列變成上下堆疊，輸入框撐滿 */
+            .bulk-action-bar { flex-direction: column; align-items: flex-start; gap: 15px; padding: 16px; top: 10px; }
+            .bulk-controls { width: 100%; flex-direction: column; align-items: stretch; gap: 12px; }
+            .bulk-controls select, .bulk-controls input, .bulk-controls button { width: 100%; box-sizing: border-box; }
+            
+            /* 卡片佈局重構 */
+            .waitlist-card { flex-direction: column; gap: 12px; padding: 16px; }
+            .checkbox-wrapper { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--border-color); padding-bottom: 12px; margin-bottom: 4px; }
+            .checkbox-wrapper::after { content: "勾選此句型包"; font-size: 0.9rem; font-weight: 600; color: var(--text-main); }
+            
+            /* 衍生句文字太長時允許換行 */
+            .ps-item { flex-direction: column; gap: 4px; padding: 10px 0; }
+            .ps-tw { text-align: left; margin-left: 0; }
+        }
     </style>
 </head>
 <body>
@@ -185,8 +177,8 @@ $lessons = $pdo->query("SELECT * FROM lessons WHERE status = 1 ORDER BY id ASC")
                 
                 <div class="bulk-action-bar">
                     <div>
-                        <label style="cursor: pointer; font-weight: 600;">
-                            <input type="checkbox" id="selectAll" style="margin-right: 8px;">全選
+                        <label style="cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 8px;">
+                            <input type="checkbox" id="selectAll" style="width: 18px; height: 18px;">全選清單
                         </label>
                     </div>
                     <div class="bulk-controls">
@@ -242,19 +234,17 @@ $lessons = $pdo->query("SELECT * FROM lessons WHERE status = 1 ORDER BY id ASC")
     </div>
 
     <script>
-        // 全選/取消全選邏輯
         document.getElementById('selectAll')?.addEventListener('change', function(e) {
             document.querySelectorAll('.item-checkbox').forEach(cb => {
                 cb.checked = e.target.checked;
             });
         });
 
-        // 動態顯示「建立新課程」輸入框
         function toggleNewLessonInput() {
             const select = document.getElementById('lessonSelect');
             const input = document.getElementById('newLessonInput');
             if (select.value === 'new') {
-                input.style.display = 'inline-block';
+                input.style.display = 'block';
                 input.required = true;
             } else {
                 input.style.display = 'none';

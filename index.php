@@ -1,10 +1,20 @@
 <?php
-// 載入資料庫連線
 require_once 'db.php';
 
+// 1. 取得所有課程列表，供下拉選單使用
 try {
-    $stmt = $pdo->prepare("SELECT * FROM sentences WHERE lesson_id = 1 ORDER BY sort_order ASC");
-    $stmt->execute();
+    $lessons = $pdo->query("SELECT * FROM lessons ORDER BY id ASC")->fetchAll();
+} catch (Exception $e) {
+    die("課程讀取失敗：" . $e->getMessage());
+}
+
+// 2. 決定目前要顯示哪個課程 (預設為第一個課程)
+$currentLessonId = $_GET['lesson_id'] ?? ($lessons[0]['id'] ?? 1);
+
+// 3. 撈取該課程下的所有句子 (包含剛從候補清單打包進來的)
+try {
+    $stmt = $pdo->prepare("SELECT * FROM sentences WHERE lesson_id = ? ORDER BY sort_order ASC");
+    $stmt->execute([$currentLessonId]);
     $sentences = $stmt->fetchAll();
 } catch (Exception $e) {
     die("資料庫讀取失敗：" . $e->getMessage());
@@ -15,144 +25,170 @@ try {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Shadowing Training System - 專業特訓模組</title>
+    <title>知識孵化器 - 核心特訓</title>
     <style>
-        :root {
-            --primary-color: #0052cc;
-            --primary-hover: #0047b3;
-            --secondary-color: #172b4d;
+        :root { 
+            --primary-color: #0052cc; 
+            --primary-hover: #0047b3; 
             --success-color: #00875a;
             --danger-color: #de350b;
-            --bg-color: #f4f5f7;
-            --card-bg: #ffffff;
-            --text-main: #172b4d;
+            --bg-color: #f4f5f7; 
+            --card-bg: #ffffff; 
+            --text-main: #172b4d; 
             --text-muted: #5e6c84;
-            --border-color: #dfe1e6;
+            --border-color: #dfe1e6; 
         }
+        
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: var(--bg-color); color: var(--text-main); margin: 0; padding: 0; line-height: 1.5; }
 
-        body { 
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
-            background-color: var(--bg-color); 
-            color: var(--text-main);
-            max-width: 800px; 
-            margin: 0 auto; 
-            padding: 30px 20px; 
-            line-height: 1.5;
-        }
+        /* 導航列同步 */
+        .navbar { background-color: var(--card-bg); border-bottom: 1px solid var(--border-color); padding: 0 24px; height: 64px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 1px 2px rgba(9, 30, 66, 0.03); }
+        .navbar-brand { font-size: 1.25rem; font-weight: 600; color: var(--text-main); letter-spacing: 0.02em; }
+        .navbar-nav { display: flex; align-items: center; gap: 20px; }
+        .nav-link { color: var(--text-muted); text-decoration: none; font-weight: 500; font-size: 0.95rem; transition: color 0.2s; }
+        .nav-link:hover, .nav-link.active { color: var(--primary-color); font-weight: 600; }
 
-        .dashboard { 
-            background: var(--card-bg); 
-            padding: 24px; 
-            border: 1px solid var(--border-color); 
-            border-radius: 6px; 
-            margin-bottom: 24px; 
-            box-shadow: 0 1px 3px rgba(9, 30, 66, 0.05);
-        }
+        .container { max-width: 800px; margin: 40px auto; padding: 0 20px; }
         
-        .dashboard h1 { margin: 0 0 16px 0; font-size: 1.5rem; font-weight: 600; }
+        /* 控制面板 */
+        .dashboard { background: var(--card-bg); padding: 24px; border: 1px solid var(--border-color); border-radius: 6px; margin-bottom: 24px; box-shadow: 0 1px 3px rgba(9, 30, 66, 0.04); }
+        .dashboard-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; padding-bottom: 16px; border-bottom: 1px solid var(--border-color); }
+        .dashboard-header h1 { margin: 0; font-size: 1.2rem; font-weight: 600; }
         
-        .options-grid { 
-            display: grid; 
-            grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); 
-            gap: 12px; 
-            margin-bottom: 20px; 
-            padding: 15px;
-            background: var(--bg-color);
-            border-radius: 4px;
-        }
-        
-        .option-item { display: flex; align-items: center; font-size: 0.95rem; }
-        .option-item input { margin-right: 8px; cursor: pointer; }
-        .option-item.disabled { color: #a5adba; }
+        /* 課程選擇器 */
+        .lesson-selector { padding: 8px 12px; border: 2px solid var(--border-color); border-radius: 4px; font-size: 0.95rem; font-weight: 600; color: var(--text-main); outline: none; cursor: pointer; }
+        .lesson-selector:focus { border-color: var(--primary-color); }
+
+        .options-grid { display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 24px; background: #fafbfc; padding: 16px; border-radius: 4px; border: 1px solid #ebecf0; }
+        .option-item { display: flex; align-items: center; font-size: 0.95rem; font-weight: 500; cursor: pointer; }
+        .option-item input { margin-right: 8px; cursor: pointer; width: 16px; height: 16px; }
 
         .global-actions { display: flex; gap: 10px; }
-        
-        .btn {
-            padding: 10px 20px; border-radius: 4px; font-size: 0.95rem; font-weight: 600; 
-            cursor: pointer; border: none; transition: all 0.2s;
-        }
+        .btn { padding: 10px 24px; border-radius: 4px; font-size: 0.95rem; font-weight: 600; cursor: pointer; border: none; transition: all 0.2s; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
         .btn-primary { background-color: var(--primary-color); color: white; }
         .btn-primary:hover { background-color: var(--primary-hover); }
         .btn-danger { background-color: var(--danger-color); color: white; display: none; }
         .btn-success { background-color: var(--success-color); color: white; display: none; }
         
-        .list-container { display: flex; flex-direction: column; gap: 10px; }
+        /* 句子卡片清單 */
+        .list-container { display: flex; flex-direction: column; gap: 12px; }
+        .card { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 6px; padding: 20px; display: flex; justify-content: space-between; align-items: center; border-left: 4px solid transparent; transition: all 0.2s; }
+        .card.active-row { border-left-color: var(--primary-color); background-color: #ebecf0; box-shadow: 0 4px 12px rgba(9,30,66,0.08); transform: translateY(-2px); }
 
-        .card { 
-            background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 6px; 
-            padding: 16px 20px; display: flex; justify-content: space-between; align-items: center; 
-            border-left: 4px solid transparent; transition: all 0.2s;
-        }
-        .card.active-row { border-left-color: var(--primary-color); background-color: #ebecf0; }
-
-        .text-group { flex-grow: 1; padding-right: 15px; }
-        .text-jp { font-size: 1.2rem; font-weight: 600; margin-bottom: 6px; letter-spacing: 0.05em; }
-        .text-tw { font-size: 0.9rem; color: var(--text-muted); }
+        .text-group { flex-grow: 1; padding-right: 20px; }
+        .text-jp { font-size: 1.4rem; font-weight: 600; margin-bottom: 8px; letter-spacing: 0.02em; }
+        .text-tw { font-size: 0.95rem; color: var(--text-muted); }
         
-        ruby { ruby-position: over; margin-right: 0.1em; }
-        rt { font-size: 0.6em; font-weight: 400; color: var(--primary-color); letter-spacing: 0; }
-
-        .action-group { display: flex; gap: 8px; flex-shrink: 0; }
-        .btn-sm { 
-            padding: 6px 12px; font-size: 0.85rem; border: 1px solid var(--border-color); 
-            background: white; color: var(--text-main); border-radius: 3px; cursor: pointer;
-        }
-        .btn-sm:hover:not(:disabled) { background: var(--bg-color); }
-        .btn-sm:disabled { color: #a5adba; cursor: not-allowed; background: #fafbfc; }
+        /* 商務版 AI 解析標籤 */
+        .ai-hint { display: inline-flex; align-items: center; background: #fafbfc; border: 1px solid var(--border-color); color: var(--text-main); font-size: 0.85rem; padding: 4px 10px; border-radius: 4px; margin-top: 10px; font-weight: 500; }
+        .ai-hint-label { color: var(--primary-color); font-weight: 600; margin-right: 6px; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; }
         
-        .btn-record.has-audio { border-color: var(--primary-color); color: var(--primary-color); font-weight: 600; }
-        .btn-record.has-audio:hover { background: #e9f2ff; }
-        .recording-active { color: var(--danger-color) !important; border-color: var(--danger-color) !important; }
+        ruby { ruby-position: over; margin-right: 0.05em; }
+        rt { font-size: 0.55em; font-weight: 500; color: var(--primary-color); letter-spacing: 0; }
 
-        /* 手機版響應式設計：將按鈕移至左下角 */
+        .action-group { display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; width: 100px; }
+        .btn-sm { padding: 8px 0; font-size: 0.85rem; border: 1px solid var(--border-color); background: white; color: var(--text-main); border-radius: 4px; cursor: pointer; font-weight: 600; width: 100%; transition: background 0.2s; }
+        .btn-sm:hover:not(:disabled) { background: #fafbfc; border-color: #c1c7d0; }
+        .btn-sm:disabled { color: #a5adba; cursor: not-allowed; background: #fafbfc; border-color: #dfe1e6; }
+        
+        .btn-record.has-audio { border-color: var(--primary-color); color: var(--primary-color); background: #e9f2ff; }
+        .recording-active { background-color: var(--danger-color) !important; color: white !important; border-color: var(--danger-color) !important; animation: pulse 1.5s infinite; }
+
+        @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.7; } 100% { opacity: 1; } }
+
+        /* SVG 圖示工具類 */
+        .icon { width: 16px; height: 16px; stroke-width: 2.5; stroke: currentColor; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+
         @media (max-width: 600px) {
-            .card {
-                flex-direction: column;
-                align-items: flex-start;
-                gap: 15px;
-            }
-            .text-group {
-                padding-right: 0;
-            }
-            .action-group {
-                width: 100%;
-                justify-content: flex-start;
-            }
+            .navbar { flex-direction: column; height: auto; padding: 15px 20px; gap: 15px; }
+            .navbar-nav { width: 100%; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+            .dashboard-header { flex-direction: column; align-items: flex-start; gap: 15px; }
+            .lesson-selector { width: 100%; }
+            .card { flex-direction: column; align-items: flex-start; gap: 15px; }
+            .action-group { width: 100%; flex-direction: row; }
         }
     </style>
 </head>
 <body>
 
-    <div class="dashboard">
-        <h1>系統設定面板</h1>
-        <div class="options-grid">
-            <div class="option-item"><input type="checkbox" checked disabled> 全課朗讀 (預設)</div>
-            <div class="option-item"><input type="checkbox" id="chk-sentence-rec"> 逐句錄音</div>
-            <div class="option-item"><input type="checkbox" id="chk-full-rec"> 全課錄音</div>
-            <div class="option-item"><input type="checkbox" id="chk-tw-audio"> 中文翻譯</div>
-            <div class="option-item disabled"><input type="checkbox" disabled> 抽換單字</div>
+    <nav class="navbar">
+        <div class="navbar-brand">知識孵化器</div>
+        <div class="navbar-nav">
+            <a href="dashboard.php" class="nav-link">AI 查詢台</a>
+            <a href="waitlist.php" class="nav-link">候補清單</a>
+            <a href="index.php" class="nav-link active">核心特訓</a>
+            <a href="review.php" class="nav-link">智能複習</a>
         </div>
-        <div class="global-actions">
-            <button id="btn-start" class="btn btn-primary" onclick="startTraining()">開始特訓</button>
-            <button id="btn-resume" class="btn btn-success" onclick="resumeTraining()">繼續下一句</button>
-            <button id="btn-stop" class="btn btn-danger" onclick="stopTraining()">停止執行</button>
-        </div>
-    </div>
+    </nav>
 
-    <div class="list-container" id="lesson-container">
-        <?php foreach ($sentences as $s): ?>
-        <div class="card" id="card-<?= $s['id'] ?>">
-            <div class="text-group">
-                <div class="text-jp"><?= $s['jp_html'] ?></div>
-                <div class="text-tw"><?= htmlspecialchars($s['tw_translation']) ?></div>
+    <div class="container">
+        <div class="dashboard">
+            <div class="dashboard-header">
+                <h1>系統設定與特訓控制</h1>
+                
+                <select class="lesson-selector" onchange="window.location.href='index.php?lesson_id='+this.value">
+                    <?php foreach ($lessons as $lesson): ?>
+                        <option value="<?= $lesson['id'] ?>" <?= $lesson['id'] == $currentLessonId ? 'selected' : '' ?>>
+                            <?= htmlspecialchars($lesson['title']) ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
             </div>
-            <div class="action-group">
-                <button class="btn-sm" onclick="playSingleAudio('<?= addslashes($s['jp_plain']) ?>', 'ja-JP')">日文</button>
-                <button class="btn-sm btn-record" id="btn-rec-<?= $s['id'] ?>" onclick="handleManualRecord(<?= $s['id'] ?>, this)">單句錄音</button>
-                <button class="btn-sm" disabled>保留</button>
+
+            <div class="options-grid">
+                <label class="option-item"><input type="checkbox" checked disabled> 全課朗讀 (預設)</label>
+                <label class="option-item"><input type="checkbox" id="chk-sentence-rec"> 逐句錄音</label>
+                <label class="option-item"><input type="checkbox" id="chk-full-rec"> 全課錄音</label>
+                <label class="option-item"><input type="checkbox" id="chk-tw-audio"> 播放中文翻譯</label>
+            </div>
+
+            <div class="global-actions">
+                <button id="btn-start" class="btn btn-primary" onclick="startTraining()">
+                    <svg class="icon" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3" fill="currentColor"></polygon></svg>
+                    開始特訓
+                </button>
+                <button id="btn-resume" class="btn btn-success" onclick="resumeTraining()">
+                    繼續執行
+                    <svg class="icon" viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>
+                </button>
+                <button id="btn-stop" class="btn btn-danger" onclick="stopTraining()">
+                    <svg class="icon" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" fill="currentColor"></rect></svg>
+                    停止特訓
+                </button>
             </div>
         </div>
-        <?php endforeach; ?>
+
+        <div class="list-container" id="lesson-container">
+            <?php if (count($sentences) === 0): ?>
+                <div style="text-align: center; padding: 40px; color: var(--text-muted); background: white; border-radius: 6px; border: 1px dashed var(--border-color);">
+                    此課程尚無語料，請前往「候補清單」歸檔匯入。
+                </div>
+            <?php endif; ?>
+
+            <?php foreach ($sentences as $s): ?>
+            <div class="card" id="card-<?= $s['id'] ?>">
+                <div class="text-group">
+                    <div class="text-jp"><?= $s['jp_html'] ?></div>
+                    <div class="text-tw"><?= htmlspecialchars($s['tw_translation']) ?></div>
+                    
+                    <?php if (!empty($s['ai_explanation'])): ?>
+                        <?php 
+                            $lines = explode("\n", $s['ai_explanation']);
+                            $formulaLine = str_replace('【公式】', '', $lines[0]); // 移除舊版的文字標籤，改用 UI 標籤
+                        ?>
+                        <div class="ai-hint">
+                            <span class="ai-hint-label">解析</span>
+                            <?= htmlspecialchars(trim($formulaLine)) ?>
+                        </div>
+                    <?php endif; ?>
+                </div>
+                <div class="action-group">
+                    <button class="btn-sm" onclick="playSingleAudio('<?= addslashes($s['jp_plain']) ?>', 'ja-JP')">發音</button>
+                    <button class="btn-sm btn-record" id="btn-rec-<?= $s['id'] ?>" onclick="handleManualRecord(<?= $s['id'] ?>, this)">單句錄音</button>
+                </div>
+            </div>
+            <?php endforeach; ?>
+        </div>
     </div>
 
     <script>
@@ -161,7 +197,6 @@ try {
         let userRecordings = {}; 
         let resumePromiseResolve = null;
 
-        // 核心播放器：共用實體，解決 iOS Safari 連續播放被阻擋的問題
         const globalAudioPlayer = new Audio();
 
         document.getElementById('chk-sentence-rec').addEventListener('change', function() {
@@ -186,10 +221,9 @@ try {
                     globalAudioPlayer.src = data.audioUrl;
                     globalAudioPlayer.playbackRate = speed;
                     globalAudioPlayer.onended = resolve;
-                    // 加入 onerror 與 catch，即使被瀏覽器阻擋也會強行繼續，不讓迴圈卡死
                     globalAudioPlayer.onerror = resolve; 
                     globalAudioPlayer.play().catch(e => {
-                        console.warn("音訊播放受阻 (可能需手動互動):", e);
+                        console.warn("需使用者互動:", e);
                         resolve(); 
                     });
                 });
@@ -199,11 +233,11 @@ try {
         }
 
         async function startTraining() {
-            if (isTraining) return;
+            if (isTraining || globalSentences.length === 0) return;
             isTraining = true;
             
             document.getElementById('btn-start').style.display = 'none';
-            document.getElementById('btn-stop').style.display = 'inline-block';
+            document.getElementById('btn-stop').style.display = 'inline-flex';
 
             const optSentenceRec = document.getElementById('chk-sentence-rec').checked;
             const optFullRec = document.getElementById('chk-full-rec').checked;
@@ -244,13 +278,11 @@ try {
             stopTraining();
         }
 
-        // 手動點擊單獨錄音的入口
         async function handleManualRecord(id, btnElement) {
             if (userRecordings[id]) {
                 playUserRecord(id);
                 return;
             }
-            // 如果還沒錄音過，就啟動錄音程序
             await handleRecording(id, btnElement, false);
         }
 
@@ -318,24 +350,25 @@ try {
             if (!url) return;
             
             const btn = document.getElementById('btn-rec-' + id);
+            const originalText = btn.innerText;
             btn.innerText = "播放中...";
             btn.disabled = true;
             
             const audio = new Audio(url);
             audio.onended = () => {
-                btn.innerText = "播放錄音";
+                btn.innerText = originalText;
                 btn.disabled = false;
             };
             audio.play().catch(e => {
                 console.error("播放失敗:", e);
-                btn.innerText = "播放錄音";
+                btn.innerText = originalText;
                 btn.disabled = false;
             });
         }
 
         async function waitForResume() {
             document.getElementById('btn-stop').style.display = 'none';
-            document.getElementById('btn-resume').style.display = 'inline-block';
+            document.getElementById('btn-resume').style.display = 'inline-flex';
             return new Promise(resolve => {
                 resumePromiseResolve = resolve;
             });
@@ -346,7 +379,7 @@ try {
                 resumePromiseResolve();
                 resumePromiseResolve = null;
                 document.getElementById('btn-resume').style.display = 'none';
-                document.getElementById('btn-stop').style.display = 'inline-block';
+                document.getElementById('btn-stop').style.display = 'inline-flex';
             }
         }
 
@@ -354,7 +387,7 @@ try {
             isTraining = false;
             if (resumePromiseResolve) resumePromiseResolve(); 
             
-            document.getElementById('btn-start').style.display = 'inline-block';
+            document.getElementById('btn-start').style.display = 'inline-flex';
             document.getElementById('btn-stop').style.display = 'none';
             document.getElementById('btn-resume').style.display = 'none';
             
