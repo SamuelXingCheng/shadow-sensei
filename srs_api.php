@@ -11,6 +11,8 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 
 $sentenceId = isset($_POST['sentence_id']) ? (int)$_POST['sentence_id'] : 0;
 $score = isset($_POST['score']) ? (int)$_POST['score'] : 0;
+// 🚀 新增：接收前端傳來的是聽力還是口說模式 (預設為口說)
+$mode = isset($_POST['mode']) ? $_POST['mode'] : 'speaking'; 
 
 if ($sentenceId <= 0 || $score < 1 || $score > 4) {
     echo json_encode(['error' => 'Invalid parameters']);
@@ -18,9 +20,9 @@ if ($sentenceId <= 0 || $score < 1 || $score > 4) {
 }
 
 try {
-    // 1. 查詢該句子的歷史進度
-    $stmt = $pdo->prepare("SELECT * FROM user_progress WHERE sentence_id = ?");
-    $stmt->execute([$sentenceId]);
+    // 1. 🚀 查詢該句子在「特定模式」下的歷史進度
+    $stmt = $pdo->prepare("SELECT * FROM user_progress WHERE sentence_id = ? AND review_mode = ?");
+    $stmt->execute([$sentenceId, $mode]);
     $progress = $stmt->fetch();
 
     // 預設初始值
@@ -76,22 +78,25 @@ try {
     // 計算下一次出現的精確時間
     $nextReviewTime = date('Y-m-d H:i:s', strtotime("+{$intervalDays} days"));
 
-    // 4. 寫入或更新資料庫 (Upsert)
-    $upsertSql = "
-        INSERT INTO user_progress (sentence_id, ease_factor, interval_days, repetitions, next_review_time, last_reviewed_at) 
-        VALUES (?, ?, ?, ?, ?, NOW())
-        ON DUPLICATE KEY UPDATE 
-            ease_factor = VALUES(ease_factor),
-            interval_days = VALUES(interval_days),
-            repetitions = VALUES(repetitions),
-            next_review_time = VALUES(next_review_time),
-            last_reviewed_at = NOW()
-    ";
-    
-    $updateStmt = $pdo->prepare($upsertSql);
-    $updateStmt->execute([
-        $sentenceId, $easeFactor, $intervalDays, $repetitions, $nextReviewTime
-    ]);
+    // 4. 🚀 寫入或更新資料庫 (使用更安全的明確判斷，避免 Unique Key 沒設好導致報錯)
+    if ($progress) {
+        $updateStmt = $pdo->prepare("
+            UPDATE user_progress 
+            SET ease_factor = ?, interval_days = ?, repetitions = ?, next_review_time = ?, last_reviewed_at = NOW() 
+            WHERE id = ?
+        ");
+        $updateStmt->execute([
+            $easeFactor, $intervalDays, $repetitions, $nextReviewTime, $progress['id']
+        ]);
+    } else {
+        $insertStmt = $pdo->prepare("
+            INSERT INTO user_progress (sentence_id, review_mode, ease_factor, interval_days, repetitions, next_review_time, last_reviewed_at) 
+            VALUES (?, ?, ?, ?, ?, ?, NOW())
+        ");
+        $insertStmt->execute([
+            $sentenceId, $mode, $easeFactor, $intervalDays, $repetitions, $nextReviewTime
+        ]);
+    }
 
     echo json_encode([
         'success' => true, 
