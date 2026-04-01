@@ -11,7 +11,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 
 $sentenceId = isset($_POST['sentence_id']) ? (int)$_POST['sentence_id'] : 0;
 $score = isset($_POST['score']) ? (int)$_POST['score'] : 0;
-// 🚀 新增：接收前端傳來的是聽力還是口說模式 (預設為口說)
+// 接收前端傳來的是聽力還是口說模式 (預設為口說)
 $mode = isset($_POST['mode']) ? $_POST['mode'] : 'speaking'; 
 
 if ($sentenceId <= 0 || $score < 1 || $score > 4) {
@@ -20,7 +20,15 @@ if ($sentenceId <= 0 || $score < 1 || $score > 4) {
 }
 
 try {
-    // 1. 🚀 查詢該句子在「特定模式」下的歷史進度
+    // 🚀 新增安全防護：確認該句子的 ID 真的存在於資料庫中，防止寫入孤兒資料
+    $checkStmt = $pdo->prepare("SELECT id FROM sentences WHERE id = ?");
+    $checkStmt->execute([$sentenceId]);
+    if (!$checkStmt->fetch()) {
+        echo json_encode(['error' => '找不到指定的句子，無法寫入進度']);
+        exit;
+    }
+
+    // 1. 查詢該句子在「特定模式」下的歷史進度
     $stmt = $pdo->prepare("SELECT * FROM user_progress WHERE sentence_id = ? AND review_mode = ?");
     $stmt->execute([$sentenceId, $mode]);
     $progress = $stmt->fetch();
@@ -36,7 +44,7 @@ try {
         $repetitions = (int)$progress['repetitions'];
     }
 
-    // 2. 核心優化 SRS 演算法
+    // 2. 核心優化 SRS 演算法 (SM-2)
     if ($score === 1) { 
         // 忘記 (Again)
         $repetitions = 0;
@@ -72,13 +80,13 @@ try {
     }
 
     // 3. 實作優化限制 (保底與上限)
-    if ($easeFactor < 1.3) $easeFactor = 1.3; // 優化 A: 避免地獄卡片
-    if ($intervalDays > 180) $intervalDays = 180; // 優化 B: 最長半年複習一次
+    if ($easeFactor < 1.3) $easeFactor = 1.3; // 避免地獄卡片
+    if ($intervalDays > 180) $intervalDays = 180; // 最長半年複習一次
 
     // 計算下一次出現的精確時間
     $nextReviewTime = date('Y-m-d H:i:s', strtotime("+{$intervalDays} days"));
 
-    // 4. 🚀 寫入或更新資料庫 (使用更安全的明確判斷，避免 Unique Key 沒設好導致報錯)
+    // 4. 寫入或更新資料庫
     if ($progress) {
         $updateStmt = $pdo->prepare("
             UPDATE user_progress 

@@ -1,22 +1,34 @@
 <?php
 require_once 'db.php';
 
-// 1. 取得候補清單數量 (供導航列徽章使用)
-$waitlistCount = $pdo->query("SELECT COUNT(*) FROM waitlist WHERE status = 0")->fetchColumn();
+// 1. 取得當前語言名稱 (供畫面顯示)
+$langName = (CURRENT_LANG === 'en') ? '英文' : '日文';
 
-// 2. SRS 智能撈題引擎
+// 2. 取得候補清單數量 (加入語言隔離)
+$stmtWl = $pdo->prepare("SELECT COUNT(*) FROM waitlist WHERE status = 0 AND target_lang = ?");
+$stmtWl->execute([CURRENT_LANG]);
+$waitlistCount = $stmtWl->fetchColumn();
+
+// 3. 處理當前複習模式 (聽力/口說)
+$currentMode = $_GET['mode'] ?? 'speaking';
+if (!in_array($currentMode, ['speaking', 'listening'])) {
+    $currentMode = 'speaking';
+}
+
+// 4. SRS 智能撈題引擎 (加入語言隔離與雙軌模式隔離)
 try {
     $sql = "
         SELECT s.*, u.next_review_time, u.ease_factor, u.interval_days 
         FROM sentences s 
-        LEFT JOIN user_progress u ON s.id = u.sentence_id 
-        WHERE u.next_review_time <= NOW() OR u.next_review_time IS NULL 
+        LEFT JOIN user_progress u ON s.id = u.sentence_id AND u.review_mode = ?
+        WHERE (u.next_review_time <= NOW() OR u.next_review_time IS NULL) 
+          AND s.target_lang = ?
         ORDER BY u.next_review_time ASC, s.sort_order ASC 
         LIMIT 20
     ";
     
     $stmt = $pdo->prepare($sql);
-    $stmt->execute();
+    $stmt->execute([$currentMode, CURRENT_LANG]);
     $sentences = $stmt->fetchAll();
 } catch (Exception $e) {
     die("資料庫讀取失敗：" . $e->getMessage());
@@ -51,7 +63,7 @@ try {
         }
 
         .navbar { background-color: var(--card-bg); border-bottom: 1px solid var(--border-color); padding: 0 24px; height: 64px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 1px 2px rgba(9, 30, 66, 0.03); flex-shrink: 0; }
-        .navbar-brand { font-size: 1.25rem; font-weight: 600; color: var(--text-main); letter-spacing: 0.02em; }
+        .navbar-brand { font-size: 1.25rem; font-weight: 600; color: var(--text-main); letter-spacing: 0.02em; display: flex; align-items: center; }
         .navbar-nav { display: flex; align-items: center; gap: 20px; }
         .nav-link { color: var(--text-muted); text-decoration: none; font-weight: 500; font-size: 0.95rem; transition: color 0.2s; }
         .nav-link:hover, .nav-link.active { color: var(--primary-color); font-weight: 600; }
@@ -63,10 +75,11 @@ try {
         .header h2 { margin: 0; font-size: 1.25rem; }
         .progress-text { font-size: 0.9rem; color: var(--text-muted); font-weight: 500; }
         
-        /* 模式切換開關 (商務簡約版) */
+        /* 模式切換開關 */
         .mode-switch { display: flex; background: #ebecf0; border-radius: 6px; padding: 4px; margin-bottom: 20px; }
-        .mode-btn { flex: 1; text-align: center; padding: 8px 0; font-size: 0.95rem; font-weight: 600; color: var(--text-muted); cursor: pointer; border-radius: 4px; transition: 0.2s; user-select: none; }
-        .mode-btn.active { background: white; color: var(--primary-color); box-shadow: 0 1px 2px rgba(9,30,66,0.08); }
+        .mode-btn { flex: 1; text-align: center; padding: 8px 0; font-size: 0.95rem; font-weight: 600; color: var(--text-muted); text-decoration: none; border-radius: 4px; transition: 0.2s; user-select: none; }
+        .mode-btn.active { background: white; color: var(--primary-color); box-shadow: 0 1px 2px rgba(9,30,66,0.08); pointer-events: none; }
+        .mode-btn:hover:not(.active) { background: #dfe1e6; }
 
         /* 卡片主體 */
         .flashcard {
@@ -107,13 +120,8 @@ try {
         @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.7; } 100% { opacity: 1; } }
 
         /* 分段按鈕專屬容器 */
-        .segment-container {
-            display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; justify-content: center; width: 100%; display: none; z-index: 10;
-        }
-        .btn-segment {
-            background: #fafbfc; border: 1px dashed var(--border-color); padding: 6px 14px; border-radius: 4px; color: var(--text-muted);
-            font-size: 0.85rem; font-weight: 600; cursor: pointer; transition: 0.2s;
-        }
+        .segment-container { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; justify-content: center; width: 100%; display: none; z-index: 10; }
+        .btn-segment { background: #fafbfc; border: 1px dashed var(--border-color); padding: 6px 14px; border-radius: 4px; color: var(--text-muted); font-size: 0.85rem; font-weight: 600; cursor: pointer; transition: 0.2s; }
         .btn-segment:hover { border-color: var(--primary-color); color: var(--primary-color); background: white; }
 
         /* SRS 評分面板 */
@@ -136,12 +144,19 @@ try {
 <body>
 
     <nav class="navbar">
-        <div class="navbar-brand">知識孵化器</div>
+        <div class="navbar-brand">
+            知識孵化器
+            <div style="display: inline-flex; background: #ebecf0; border-radius: 4px; margin-left: 16px; font-size: 0.8rem; overflow: hidden; vertical-align: middle;">
+                <a href="?mode=<?= $currentMode ?>&set_lang=ja" style="padding: 4px 10px; text-decoration: none; color: <?= CURRENT_LANG === 'ja' ? 'white' : 'var(--text-muted)' ?>; background: <?= CURRENT_LANG === 'ja' ? 'var(--primary-color)' : 'transparent' ?>; font-weight: <?= CURRENT_LANG === 'ja' ? '600' : '500' ?>;">日文</a>
+                <a href="?mode=<?= $currentMode ?>&set_lang=en" style="padding: 4px 10px; text-decoration: none; color: <?= CURRENT_LANG === 'en' ? 'white' : 'var(--text-muted)' ?>; background: <?= CURRENT_LANG === 'en' ? 'var(--primary-color)' : 'transparent' ?>; font-weight: <?= CURRENT_LANG === 'en' ? '600' : '500' ?>;">英文</a>
+            </div>
+        </div>
         <div class="navbar-nav">
             <a href="dashboard.php" class="nav-link">AI 查詢台</a>
             <a href="waitlist.php" class="nav-link">候補清單<span class="badge"><?= $waitlistCount ?></span></a>
             <a href="index.php" class="nav-link">核心特訓</a>
             <a href="review.php" class="nav-link active">智能複習</a>
+            <a href="audio_manager.php" class="nav-link">語音管理</a>
         </div>
     </nav>
 
@@ -152,8 +167,8 @@ try {
         </div>
 
         <div class="mode-switch">
-            <div class="mode-btn active" id="btn-mode-speaking" onclick="switchMode('speaking')">口說模式</div>
-            <div class="mode-btn" id="btn-mode-listening" onclick="switchMode('listening')">聽力模式</div>
+            <a href="?mode=speaking" class="mode-btn <?= $currentMode === 'speaking' ? 'active' : '' ?>">口說模式</a>
+            <a href="?mode=listening" class="mode-btn <?= $currentMode === 'listening' ? 'active' : '' ?>">聽力模式</a>
         </div>
 
         <div class="flashcard" id="card-area" onclick="advanceCardState(event)">
@@ -161,7 +176,7 @@ try {
             
             <div class="content-jp-plain" id="ui-jp-plain"></div>
             <div class="content-jp-html" id="ui-jp-html"></div>
-            <textarea id="dictation-box" class="dictation-box" placeholder="請輸入您聽到的日文..." onclick="event.stopPropagation()"></textarea>
+            <textarea id="dictation-box" class="dictation-box" placeholder="請輸入您聽到的<?= $langName ?>..." onclick="event.stopPropagation()"></textarea>
             <div class="content-tw" id="ui-tw"></div>
             
             <div class="tool-bar" onclick="event.stopPropagation()">
@@ -183,9 +198,11 @@ try {
 
     <script>
         const sentences = <?= json_encode($sentences) ?>;
+        const currentMode = "<?= $currentMode ?>";
+        const currentLang = "<?= CURRENT_LANG ?>";
+        
         let currentIndex = 0;
         let cardState = 0; 
-        let currentMode = 'speaking';
         
         const globalAudioPlayer = new Audio();
         let isRecording = false;
@@ -202,40 +219,34 @@ try {
             }
         };
 
-        function switchMode(mode) {
-            currentMode = mode;
-            document.getElementById('btn-mode-speaking').classList.toggle('active', mode === 'speaking');
-            document.getElementById('btn-mode-listening').classList.toggle('active', mode === 'listening');
-            
-            if (sentences.length > 0 && currentIndex < sentences.length) {
-                loadCard(currentIndex); 
-            }
-        }
-
-        // 智慧分段處理 (根據標點符號與助詞動態切分)
+        // 智慧分段處理 (根據當前語言切換邏輯)
         function setupChunks(text) {
-            // 1. 優先以標點符號與空白切分 (利用 Lookbehind 保留標點)
-            let rawChunks = text.split(/(?<=[、。？！\s　])/g).map(c => c.trim()).filter(c => c.length > 0);
             let chunks = [];
             
-            // 2. 如果沒有標點符號且句子偏長，嘗試根據常見助詞 (は,が,を,に,で,て) 進行粗略切分
-            if (rawChunks.length === 1 && text.length > 10) {
-                let subChunks = text.split(/(?<=[はがをにでて])/g);
-                let currentStr = "";
-                for (let i = 0; i < subChunks.length; i++) {
-                    currentStr += subChunks[i];
-                    // 避免切得太碎：累積字數超過 3 個字才獨立為一段
-                    if (i === subChunks.length - 1 || currentStr.length >= 3) {
-                        chunks.push(currentStr.trim());
-                        currentStr = "";
-                    }
-                }
-                chunks = chunks.filter(c => c.length > 0);
-            } else {
+            if (currentLang === 'en') {
+                // 英文切分邏輯：利用句號、逗號、問號、驚嘆號
+                let rawChunks = text.split(/(?<=[.,?!]\s)/g).map(c => c.trim()).filter(c => c.length > 0);
                 chunks = rawChunks;
+            } else {
+                // 日文切分邏輯：標點與常見助詞
+                let rawChunks = text.split(/(?<=[、。？！\s　])/g).map(c => c.trim()).filter(c => c.length > 0);
+                if (rawChunks.length === 1 && text.length > 10) {
+                    let subChunks = text.split(/(?<=[はがをにでて])/g);
+                    let currentStr = "";
+                    for (let i = 0; i < subChunks.length; i++) {
+                        currentStr += subChunks[i];
+                        if (i === subChunks.length - 1 || currentStr.length >= 3) {
+                            chunks.push(currentStr.trim());
+                            currentStr = "";
+                        }
+                    }
+                    chunks = chunks.filter(c => c.length > 0);
+                } else {
+                    chunks = rawChunks;
+                }
             }
 
-            // 3. 生成按鈕 UI
+            // 生成按鈕 UI
             const container = document.getElementById('segment-container');
             container.innerHTML = '';
             
@@ -270,14 +281,13 @@ try {
         }
 
         function advanceCardState(e) {
-            // 防止點擊按鈕或輸入框時觸發翻面
             if (e.target.closest('.tool-bar') || e.target.closest('.segment-container') || e.target.closest('#dictation-box')) return;
 
             if (currentMode === 'speaking') {
-                if (cardState === 0) cardState = 1; // 顯示無平假名漢字
-                else if (cardState === 1) cardState = 2; // 顯示完整解析
+                if (cardState === 0) cardState = 1; 
+                else if (cardState === 1) cardState = 2; 
             } else if (currentMode === 'listening') {
-                if (cardState === 0) cardState = 1; // 聽力模式直接跳全解
+                if (cardState === 0) cardState = 1; 
             }
             updateUIState();
         }
@@ -291,15 +301,14 @@ try {
             const inst = document.getElementById('instruction-text');
             const srsPanel = document.getElementById('srs-panel');
             
-            // 重置全部隱藏
             uiPlain.style.display = 'none'; uiHtml.style.display = 'none'; uiTw.style.display = 'none'; 
             dictation.style.display = 'none'; srsPanel.style.display = 'none';
 
             if (currentMode === 'speaking') {
                 if (cardState === 0) {
-                    inst.innerText = "【盲說階段】請聽音跟讀 (點擊畫面顯示漢字)";
+                    inst.innerText = `【盲說階段】請聽音跟讀 (點擊畫面顯示${currentLang === 'ja' ? '漢字' : '文字'})`;
                 } else if (cardState === 1) {
-                    inst.innerText = "【漢字提示】(點擊畫面顯示完整解析)";
+                    inst.innerText = `【${currentLang === 'ja' ? '漢字' : '文字'}提示】(點擊畫面顯示完整解析)`;
                     uiPlain.innerText = s.jp_plain;
                     uiPlain.style.display = 'block';
                 } else if (cardState === 2) {
@@ -316,7 +325,7 @@ try {
                 } else if (cardState === 1) {
                     inst.innerText = "【核對與評分】請核對聽寫結果並評估難度";
                     uiHtml.innerHTML = s.jp_html; uiTw.innerText = s.tw_translation;
-                    dictation.style.display = 'block'; // 保留聽寫框供核對
+                    dictation.style.display = 'block'; 
                     uiHtml.style.display = 'block'; uiTw.style.display = 'block'; srsPanel.style.display = 'flex';
                 }
             }
@@ -326,7 +335,8 @@ try {
             const textToPlay = customText || sentences[currentIndex].jp_plain;
             const formData = new FormData();
             formData.append('text', textToPlay);
-            formData.append('lang', 'ja-JP');
+            // 🚀 動態使用 PHP 定義好的語系代碼
+            formData.append('lang', '<?= TTS_LANG_CODE ?>');
             
             try {
                 const res = await fetch('api.php', { method: 'POST', body: formData });
@@ -394,6 +404,8 @@ try {
             const formData = new FormData();
             formData.append('sentence_id', s.id);
             formData.append('score', score);
+            // 🚀 傳遞模式給後端，確保聽力與口說進度獨立
+            formData.append('mode', currentMode);
 
             try {
                 await fetch('srs_api.php', { method: 'POST', body: formData });

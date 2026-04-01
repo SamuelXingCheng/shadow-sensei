@@ -28,17 +28,23 @@ if (empty($apiKey)) {
     exit;
 }
 
-// 3. 取得前端傳來的文字與語言
+// 3. 取得前端傳來的文字與語言 (預設為日文)
 $text = $_POST['text'] ?? '';
-$lang = $_POST['lang'] ?? 'ja-JP'; // ja-JP 或 cmn-TW
+$lang = $_POST['lang'] ?? 'ja-JP'; 
 
 if (empty($text)) {
     echo json_encode(['error' => '沒有提供文字']);
     exit;
 }
 
-// 4. 設定聲音模型 (日文女聲，台灣中文女聲)
-$voiceName = ($lang === 'ja-JP') ? 'ja-JP-Neural2-B' : 'cmn-TW-Standard-A';
+// 4. 動態設定聲音模型 (支援日文、英文、中文)
+if ($lang === 'en-US') {
+    $voiceName = 'en-US-Neural2-F'; // 英文高音質女聲
+} elseif ($lang === 'ja-JP') {
+    $voiceName = 'ja-JP-Neural2-B'; // 日文高音質女聲
+} else {
+    $voiceName = 'cmn-TW-Standard-A'; // 預設台灣中文女聲
+}
 
 // 5. 確保音檔資料夾存在
 $audioDir = 'audio/';
@@ -47,6 +53,7 @@ if (!is_dir($audioDir)) {
 }
 
 // 6. 建立快取機制 (用文字和語言產生獨一無二的 Hash)
+// 注意：英文和日文即使文字一樣，Hash 也會不同，確保音檔不打架
 $hash = md5($text . $lang);
 $filepath = $audioDir . $hash . ".mp3";
 
@@ -75,7 +82,7 @@ try {
     $data = [
         'input' => ['text' => $text],
         'voice' => ['languageCode' => $lang, 'name' => $voiceName],
-        'audioConfig' => ['audioEncoding' => 'MP3', 'speakingRate' => 0.9] // speakingRate 0.9 讓語速稍微慢一點點
+        'audioConfig' => ['audioEncoding' => 'MP3', 'speakingRate' => 0.9] // speakingRate 0.9 讓語速稍微慢一點點，適合語言學習
     ];
     
     $ch = curl_init($url);

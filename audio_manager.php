@@ -4,7 +4,15 @@ require_once 'db.php';
 $successMessage = '';
 $errorMessage = '';
 
-// 1. 處理刪除請求
+// 1. 取得候補清單數量 (供導航列徽章使用)
+$stmtWl = $pdo->prepare("SELECT COUNT(*) FROM waitlist WHERE status = 0 AND target_lang = ?");
+$stmtWl->execute([CURRENT_LANG]);
+$waitlistCount = $stmtWl->fetchColumn();
+
+// 2. 判斷當前語言名稱
+$langName = (CURRENT_LANG === 'en') ? '英文' : '日文';
+
+// 3. 處理刪除請求
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'delete') {
     $deleteId = intval($_POST['delete_id']);
     if ($deleteId > 0) {
@@ -23,40 +31,51 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     }
 }
 
-// 2. 取得資料
+// 4. 取得資料 (🚀 加入 CURRENT_LANG 隔離)
 try {
-    $sentences = $pdo->query("SELECT * FROM sentences ORDER BY id DESC")->fetchAll(PDO::FETCH_ASSOC);
+    $stmt = $pdo->prepare("SELECT * FROM sentences WHERE target_lang = ? ORDER BY id DESC");
+    $stmt->execute([CURRENT_LANG]);
+    $sentences = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    
     $cachedRecords = $pdo->query("SELECT text_hash FROM audio_cache")->fetchAll(PDO::FETCH_COLUMN);
     $cachedHashes = array_flip($cachedRecords);
 } catch (Exception $e) {
     die("資料庫讀取失敗：" . $e->getMessage());
 }
 
-// 3. 切分演算法
-function getChunks($text) {
-    $rawChunks = preg_split('/(?<=[、。？！\s　])/u', $text, -1, PREG_SPLIT_NO_EMPTY);
-    $rawChunks = array_values(array_filter(array_map('trim', $rawChunks), fn($c) => mb_strlen($c, 'UTF-8') > 0));
+// 5. 動態切分演算法 (🚀 支援英文切分)
+function getChunks($text, $lang) {
+    if ($lang === 'en') {
+        // 英文：以標點符號與空白切分
+        $rawChunks = preg_split('/(?<=[.,?!]\s)/u', $text, -1, PREG_SPLIT_NO_EMPTY);
+        return array_values(array_filter(array_map('trim', $rawChunks), fn($c) => mb_strlen($c, 'UTF-8') > 0));
+    } else {
+        // 日文：以標點符號與常見助詞切分
+        $rawChunks = preg_split('/(?<=[、。？！\s　])/u', $text, -1, PREG_SPLIT_NO_EMPTY);
+        $rawChunks = array_values(array_filter(array_map('trim', $rawChunks), fn($c) => mb_strlen($c, 'UTF-8') > 0));
 
-    if (count($rawChunks) === 1 && mb_strlen($text, 'UTF-8') > 10) {
-        $subChunks = preg_split('/(?<=[はがをにでて])/u', $text, -1, PREG_SPLIT_NO_EMPTY);
-        $chunks = [];
-        $currentStr = "";
-        $subCount = count($subChunks);
-        for ($i = 0; $i < $subCount; $i++) {
-            $currentStr .= $subChunks[$i];
-            if ($i === $subCount - 1 || mb_strlen($currentStr, 'UTF-8') >= 3) {
-                $chunks[] = trim($currentStr);
-                $currentStr = "";
+        if (count($rawChunks) === 1 && mb_strlen($text, 'UTF-8') > 10) {
+            $subChunks = preg_split('/(?<=[はがをにでて])/u', $text, -1, PREG_SPLIT_NO_EMPTY);
+            $chunks = [];
+            $currentStr = "";
+            $subCount = count($subChunks);
+            for ($i = 0; $i < $subCount; $i++) {
+                $currentStr .= $subChunks[$i];
+                if ($i === $subCount - 1 || mb_strlen($currentStr, 'UTF-8') >= 3) {
+                    $chunks[] = trim($currentStr);
+                    $currentStr = "";
+                }
             }
+            return array_values(array_filter($chunks, fn($c) => mb_strlen($c, 'UTF-8') > 0));
         }
-        return array_values(array_filter($chunks, fn($c) => mb_strlen($c, 'UTF-8') > 0));
+        return $rawChunks;
     }
-    return $rawChunks;
 }
 
-// 4. 數據分析與狀態盤點
+// 6. 數據分析與狀態盤點
 $allUniqueTexts = [];
 $tableData = [];
+$localCacheCount = 0; // 計算屬於目前語言的有效快取數量
 
 foreach ($sentences as $s) {
     $text = trim($s['jp_plain']);
@@ -65,23 +84,27 @@ foreach ($sentences as $s) {
     $isReady = true;
     $missingCount = 0;
 
-    // 檢查整句
-    $hash = md5($text . 'ja-JP');
+    // 檢查整句 (🚀 動態帶入 TTS_LANG_CODE)
+    $hash = md5($text . TTS_LANG_CODE);
     if (!isset($cachedHashes[$hash])) {
         $allUniqueTexts[$text] = true;
         $isReady = false;
         $missingCount++;
+    } else {
+        $localCacheCount++;
     }
 
     // 檢查分段
-    $chunks = getChunks($text);
+    $chunks = getChunks($text, CURRENT_LANG);
     if (count($chunks) > 1) {
         foreach ($chunks as $chunk) {
-            $chunkHash = md5($chunk . 'ja-JP');
+            $chunkHash = md5($chunk . TTS_LANG_CODE);
             if (!isset($cachedHashes[$chunkHash])) {
                 $allUniqueTexts[$chunk] = true;
                 $isReady = false;
                 $missingCount++;
+            } else {
+                $localCacheCount++;
             }
         }
     }
@@ -96,14 +119,14 @@ foreach ($sentences as $s) {
 }
 
 $missingTasks = array_keys($allUniqueTexts);
-$totalNeeds = count($cachedHashes) + count($missingTasks);
+$totalNeeds = $localCacheCount + count($missingTasks);
 ?>
 <!DOCTYPE html>
 <html lang="zh-TW">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>知識孵化器 - 語音管理中心</title>
+    <title><?= $langName ?>資產管理 - 知識孵化器</title>
     <style>
         :root {
             --primary-color: #0052cc; --primary-hover: #0047b3;
@@ -114,10 +137,11 @@ $totalNeeds = count($cachedHashes) + count($missingTasks);
         body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: var(--bg-color); color: var(--text-main); margin: 0; padding: 0; line-height: 1.5; }
         
         .navbar { background-color: var(--card-bg); border-bottom: 1px solid var(--border-color); padding: 0 24px; height: 64px; display: flex; justify-content: space-between; align-items: center; }
-        .navbar-brand { font-size: 1.25rem; font-weight: 600; color: var(--text-main); }
-        .navbar-nav { display: flex; gap: 20px; }
+        .navbar-brand { font-size: 1.25rem; font-weight: 600; color: var(--text-main); display: flex; align-items: center; }
+        .navbar-nav { display: flex; gap: 20px; align-items: center; }
         .nav-link { color: var(--text-muted); text-decoration: none; font-weight: 500; font-size: 0.95rem; }
-        .nav-link:hover, .nav-link.active { color: var(--primary-color); }
+        .nav-link:hover, .nav-link.active { color: var(--primary-color); font-weight: 600; }
+        .badge { background-color: #e9f2ff; color: var(--primary-color); padding: 2px 8px; border-radius: 12px; font-size: 0.8rem; font-weight: 600; margin-left: 6px; }
 
         .container { max-width: 900px; margin: 40px auto; padding: 0 20px; }
         
@@ -174,10 +198,16 @@ $totalNeeds = count($cachedHashes) + count($missingTasks);
 <body>
 
     <nav class="navbar">
-        <div class="navbar-brand">知識孵化器</div>
+        <div class="navbar-brand">
+            知識孵化器
+            <div style="display: inline-flex; background: #ebecf0; border-radius: 4px; margin-left: 16px; font-size: 0.8rem; overflow: hidden; vertical-align: middle;">
+                <a href="?set_lang=ja" style="padding: 4px 10px; text-decoration: none; color: <?= CURRENT_LANG === 'ja' ? 'white' : 'var(--text-muted)' ?>; background: <?= CURRENT_LANG === 'ja' ? 'var(--primary-color)' : 'transparent' ?>; font-weight: <?= CURRENT_LANG === 'ja' ? '600' : '500' ?>;">日文</a>
+                <a href="?set_lang=en" style="padding: 4px 10px; text-decoration: none; color: <?= CURRENT_LANG === 'en' ? 'white' : 'var(--text-muted)' ?>; background: <?= CURRENT_LANG === 'en' ? 'var(--primary-color)' : 'transparent' ?>; font-weight: <?= CURRENT_LANG === 'en' ? '600' : '500' ?>;">英文</a>
+            </div>
+        </div>
         <div class="navbar-nav">
             <a href="dashboard.php" class="nav-link">AI 查詢台</a>
-            <a href="waitlist.php" class="nav-link">候補清單</a>
+            <a href="waitlist.php" class="nav-link">候補清單<span class="badge"><?= $waitlistCount ?></span></a>
             <a href="index.php" class="nav-link">核心特訓</a>
             <a href="review.php" class="nav-link">智能複習</a>
             <a href="audio_manager.php" class="nav-link active">語音管理</a>
@@ -189,7 +219,7 @@ $totalNeeds = count($cachedHashes) + count($missingTasks);
         <?php if ($errorMessage): ?><div class="alert alert-error"><?= $errorMessage ?></div><?php endif; ?>
 
         <div class="card">
-            <h2 class="card-header">系統資產盤點</h2>
+            <h2 class="card-header"><?= $langName ?>資產盤點</h2>
             
             <div class="stats-grid">
                 <div class="stat-box">
@@ -197,8 +227,8 @@ $totalNeeds = count($cachedHashes) + count($missingTasks);
                     <div class="stat-label">入庫總句數</div>
                 </div>
                 <div class="stat-box">
-                    <div class="stat-val"><?= count($cachedHashes) ?></div>
-                    <div class="stat-label">現有音檔數</div>
+                    <div class="stat-val"><?= $localCacheCount ?></div>
+                    <div class="stat-label">現有音檔段落</div>
                 </div>
                 <div class="stat-box">
                     <div class="stat-val" style="color: var(--success-color);"><?= count($tableData) - count(array_filter($tableData, fn($t) => !$t['is_ready'])) ?></div>
@@ -213,7 +243,7 @@ $totalNeeds = count($cachedHashes) + count($missingTasks);
             <?php if (count($missingTasks) > 0): ?>
                 <button id="btn-start" class="btn btn-primary" onclick="startBatchProcessing()">執行批次生成 (缺漏 <?= count($missingTasks) ?> 段)</button>
             <?php else: ?>
-                <button class="btn btn-primary" disabled>所有語音皆已就緒</button>
+                <button class="btn btn-primary" disabled>目前 <?= $langName ?> 所有語音皆已就緒</button>
             <?php endif; ?>
 
             <div id="progress-area" class="progress-container">
@@ -229,12 +259,12 @@ $totalNeeds = count($cachedHashes) + count($missingTasks);
         </div>
 
         <div class="card" style="padding: 0;">
-            <h2 class="card-header" style="margin: 32px 32px 16px 32px; border-bottom: none; padding-bottom: 0;">句子資產明細</h2>
+            <h2 class="card-header" style="margin: 32px 32px 16px 32px; border-bottom: none; padding-bottom: 0;"><?= $langName ?>句子明細</h2>
             <div style="overflow-x: auto;">
                 <table>
                     <thead>
                         <tr>
-                            <th width="45%">日文內容</th>
+                            <th width="45%"><?= $langName ?>內容</th>
                             <th width="30%">中文翻譯</th>
                             <th width="15%">語音狀態</th>
                             <th width="10%">操作</th>
@@ -243,7 +273,7 @@ $totalNeeds = count($cachedHashes) + count($missingTasks);
                     <tbody>
                         <?php foreach ($tableData as $row): ?>
                             <tr>
-                                <td data-label="日文內容" style="font-size: 1.15rem; font-weight: 500;"><?= $row['jp_html'] ?></td>
+                                <td data-label="<?= $langName ?>內容" style="font-size: 1.15rem; font-weight: 500;"><?= $row['jp_html'] ?></td>
                                 <td data-label="中文翻譯" style="color: var(--text-muted); font-size: 0.95rem;"><?= htmlspecialchars($row['tw_translation']) ?></td>
                                 <td data-label="語音狀態">
                                     <?php if ($row['is_ready']): ?>
@@ -264,7 +294,7 @@ $totalNeeds = count($cachedHashes) + count($missingTasks);
                         
                         <?php if (empty($tableData)): ?>
                             <tr>
-                                <td colspan="4" style="text-align: center; color: var(--text-muted); padding: 32px;">目前資料庫中沒有任何句子。</td>
+                                <td colspan="4" style="text-align: center; color: var(--text-muted); padding: 32px;">目前沒有任何<?= $langName ?>句子。</td>
                             </tr>
                         <?php endif; ?>
                     </tbody>
@@ -308,7 +338,8 @@ $totalNeeds = count($cachedHashes) + count($missingTasks);
                 try {
                     const formData = new FormData();
                     formData.append('text', text);
-                    formData.append('lang', 'ja-JP');
+                    // 🚀 動態傳遞 TTS_LANG_CODE，讓英文也能獲得標準發音
+                    formData.append('lang', '<?= TTS_LANG_CODE ?>');
 
                     const response = await fetch('api.php', { method: 'POST', body: formData });
                     const result = await response.json();
@@ -331,7 +362,6 @@ $totalNeeds = count($cachedHashes) + count($missingTasks);
             btnStart.innerText = "作業完成，即將重新整理...";
             addLog("批次生成作業已全部完成！");
             
-            // 完成後自動重整頁面，更新下方表格的狀態
             setTimeout(() => { window.location.reload(); }, 1500);
         }
     </script>

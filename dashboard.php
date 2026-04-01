@@ -9,6 +9,15 @@ $successMessage = null;
 
 $aiService = new AiService($config);
 
+// 判斷當前語言並設定介面文案變數
+$langName = (CURRENT_LANG === 'en') ? '英文' : '日文';
+$searchPlaceholder = (CURRENT_LANG === 'en') ? '輸入情境句，例如：週末要不要一起去看電影？' : '輸入情境句，例如：晚上要不要去打球？';
+$customPromptPlaceholder = (CURRENT_LANG === 'en') ? '例如：限用 CEFR A2 單字、限用商務正式場合內容...' : '例如：限用 N5 單字、限用大家說日語第一課內容...';
+
+$quickRegen1Text = (CURRENT_LANG === 'en') ? '請用更簡單的單字 (A1程度)' : '請用更簡單的單字 (N5程度)';
+$quickRegen2Text = (CURRENT_LANG === 'en') ? '請用稍微難一點的單字 (B1程度)' : '請用稍微難一點的單字 (N3程度)';
+$quickRegen3Text = (CURRENT_LANG === 'en') ? '請改用極度正式的商務用語' : '請改用極度禮貌的商務敬語';
+
 // 處理「儲存至候補清單」的請求
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'save') {
     try {
@@ -20,8 +29,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         }
         $practiceSentencesJsonToSave = json_encode($finalPracticeArray, JSON_UNESCAPED_UNICODE);
 
-        $stmt = $pdo->prepare("INSERT INTO waitlist (original_input, translated_jp_html, translated_jp_plain, translated_tw, pattern_formula, grammar_point, practice_sentences) VALUES (?, ?, ?, ?, ?, ?, ?)");
+        $stmt = $pdo->prepare("INSERT INTO waitlist (target_lang, original_input, translated_jp_html, translated_jp_plain, translated_tw, pattern_formula, grammar_point, practice_sentences) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
         $stmt->execute([
+            CURRENT_LANG, 
             $_POST['original_input'], $_POST['translated_jp_html'], $_POST['translated_jp_plain'],
             $_POST['translated_tw'], $_POST['pattern_formula'], $_POST['grammar_point'],
             $practiceSentencesJsonToSave
@@ -53,14 +63,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     }
 }
 
-$waitlistCount = $pdo->query("SELECT COUNT(*) FROM waitlist WHERE status = 0")->fetchColumn();
+// 撈取當前語言的候補清單數量
+$stmtWl = $pdo->prepare("SELECT COUNT(*) FROM waitlist WHERE status = 0 AND target_lang = ?");
+$stmtWl->execute([CURRENT_LANG]);
+$waitlistCount = $stmtWl->fetchColumn();
 ?>
 <!DOCTYPE html>
 <html lang="zh-TW">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>語言特訓系統 - 知識孵化器</title>
+    <title><?= $langName ?>特訓系統 - 知識孵化器</title>
     <style>
         :root { 
             --primary-color: #0052cc; --primary-hover: #0047b3; --success-color: #00875a; --success-hover: #006644;
@@ -71,7 +84,7 @@ $waitlistCount = $pdo->query("SELECT COUNT(*) FROM waitlist WHERE status = 0")->
         body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: var(--bg-color); color: var(--text-main); margin: 0; padding: 0; line-height: 1.5; }
 
         .navbar { background-color: var(--card-bg); border-bottom: 1px solid var(--border-color); padding: 0 24px; height: 64px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 1px 2px rgba(9, 30, 66, 0.03); }
-        .navbar-brand { font-size: 1.25rem; font-weight: 600; color: var(--text-main); }
+        .navbar-brand { font-size: 1.25rem; font-weight: 600; color: var(--text-main); display: flex; align-items: center; }
         .navbar-nav { display: flex; align-items: center; gap: 20px; }
         .nav-link { color: var(--text-muted); text-decoration: none; font-weight: 500; font-size: 0.95rem; }
         .nav-link:hover, .nav-link.active { color: var(--primary-color); }
@@ -100,12 +113,10 @@ $waitlistCount = $pdo->query("SELECT COUNT(*) FROM waitlist WHERE status = 0")->
         .advanced-options { background: #fafbfc; border: 1px dashed var(--border-color); border-radius: 4px; padding: 10px 16px; display: flex; align-items: center; gap: 12px; margin-top: 12px; }
         .advanced-options input { flex-grow: 1; border: none; background: transparent; outline: none; font-size: 0.9rem; color: var(--text-main); width: 100%; }
         
-        /* 歷史標籤樣式 */
         .history-container { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
         .history-pill { background: #ebecf0; color: #5e6c84; padding: 4px 12px; border-radius: 12px; font-size: 0.8rem; cursor: pointer; transition: 0.2s; font-weight: 500; }
         .history-pill:hover { background: var(--primary-color); color: white; }
 
-        /* 快捷推薦按鈕樣式 */
         .quick-btn { background: white; border: 1px solid var(--border-color); color: var(--text-muted); padding: 6px 12px; border-radius: 16px; font-size: 0.85rem; cursor: pointer; transition: 0.2s; white-space: nowrap; }
         .quick-btn:hover { border-color: var(--primary-color); color: var(--primary-color); background: #e9f2ff; }
 
@@ -151,8 +162,15 @@ $waitlistCount = $pdo->query("SELECT COUNT(*) FROM waitlist WHERE status = 0")->
     </div>
 
     <nav class="navbar">
-        <div class="navbar-brand">知識孵化器</div>
+        <div class="navbar-brand">
+            知識孵化器
+            <div style="display: inline-flex; background: #ebecf0; border-radius: 4px; margin-left: 16px; font-size: 0.8rem; overflow: hidden; vertical-align: middle;">
+                <a href="?set_lang=ja" style="padding: 4px 10px; text-decoration: none; color: <?= CURRENT_LANG === 'ja' ? 'white' : 'var(--text-muted)' ?>; background: <?= CURRENT_LANG === 'ja' ? 'var(--primary-color)' : 'transparent' ?>; font-weight: <?= CURRENT_LANG === 'ja' ? '600' : '500' ?>;">日文</a>
+                <a href="?set_lang=en" style="padding: 4px 10px; text-decoration: none; color: <?= CURRENT_LANG === 'en' ? 'white' : 'var(--text-muted)' ?>; background: <?= CURRENT_LANG === 'en' ? 'var(--primary-color)' : 'transparent' ?>; font-weight: <?= CURRENT_LANG === 'en' ? '600' : '500' ?>;">英文</a>
+            </div>
+        </div>
         <div class="navbar-nav">
+            <a href="dashboard.php" class="nav-link active">AI 查詢台</a>
             <a href="waitlist.php" class="nav-link">候補清單<span class="badge"><?= $waitlistCount ?></span></a>
             <a href="index.php" class="nav-link">核心特訓</a>
             <a href="review.php" class="nav-link">智能複習</a>
@@ -161,6 +179,13 @@ $waitlistCount = $pdo->query("SELECT COUNT(*) FROM waitlist WHERE status = 0")->
     </nav>
 
     <div class="container">
+        
+        <div style="display: flex; justify-content: flex-end; margin-bottom: 24px;">
+            <a href="audio_manager.php" class="btn" style="background: white; color: var(--text-main); border: 1px solid var(--border-color); font-size: 0.9rem; padding: 8px 16px;">
+                <span style="margin-right: 6px;">⚙️</span> 進入語音資產管理
+            </a>
+        </div>
+
         <?php if ($successMessage): ?>
             <div class='alert alert-success' style="display: flex; justify-content: space-between; align-items: center;">
                 <span><?= $successMessage ?></span>
@@ -170,26 +195,26 @@ $waitlistCount = $pdo->query("SELECT COUNT(*) FROM waitlist WHERE status = 0")->
         <?php if ($errorMessage) echo "<div class='alert alert-error'>{$errorMessage}</div>"; ?>
         <?php if ($waitlistCount > 0 && !$successMessage): ?>
             <div class="alert alert-info" style="display: flex; justify-content: space-between; align-items: center; padding: 16px 24px;">
-                <div><strong style="color: var(--primary-color);">💡 整理提醒：</strong> 您的清單目前有 <strong><?= $waitlistCount ?></strong> 個句型包尚未歸檔。</div>
+                <div><strong style="color: var(--primary-color);">💡 整理提醒：</strong> 您的<?= $langName ?>清單目前有 <strong><?= $waitlistCount ?></strong> 個句型包尚未歸檔。</div>
                 <a href="waitlist.php" class="btn btn-primary" style="padding: 8px 16px; font-size: 0.9rem;">檢視與打包</a>
             </div>
         <?php endif; ?>
 
         <div class="card">
-            <h2 class="card-header">語境查詢與解構</h2>
+            <h2 class="card-header"><?= $langName ?>語境查詢與解構</h2>
             <form method="POST" id="searchForm" onsubmit="saveHistory()">
                 <input type="hidden" name="action" value="search">
                 <div class="form-flex-container" style="margin-bottom: 12px;">
                     <div class="search-group">
                         <button type="button" class="btn-voice" id="btn-voice" onclick="startDictation()"><svg class="icon" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="22"></line></svg></button>
-                        <input type="text" name="sentence" id="searchInput" class="search-input" placeholder="輸入情境句，例如：晚上要不要去打球？" required>
+                        <input type="text" name="sentence" id="searchInput" class="search-input" placeholder="<?= $searchPlaceholder ?>" required>
                     </div>
                     <button type="submit" class="btn btn-primary" onclick="showLoading()">查詢</button>
                 </div>
 
                 <div class="advanced-options">
                     <span style="font-size: 0.85rem; font-weight: 600; color: var(--text-muted); white-space: nowrap;">進階條件</span>
-                    <input type="text" name="custom_prompt" id="customPromptInput" placeholder="例如：限用 N5 單字、限用大家說日語第一課內容...">
+                    <input type="text" name="custom_prompt" id="customPromptInput" placeholder="<?= $customPromptPlaceholder ?>">
                 </div>
                 
                 <div class="history-container" id="history-container"></div>
@@ -223,10 +248,10 @@ $waitlistCount = $pdo->query("SELECT COUNT(*) FROM waitlist WHERE status = 0")->
                         <input type="hidden" name="sentence" value="<?= htmlspecialchars($resultData['original_input']) ?>">
                         
                         <div style="display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap;">
-                            <button type="button" class="quick-btn" onclick="quickRegen('請用更簡單的單字 (N5程度)')">簡單一點</button>
-                            <button type="button" class="quick-btn" onclick="quickRegen('請用稍微難一點的單字 (N3程度)')">難一點</button>
+                            <button type="button" class="quick-btn" onclick="quickRegen('<?= $quickRegen1Text ?>')">簡單一點</button>
+                            <button type="button" class="quick-btn" onclick="quickRegen('<?= $quickRegen2Text ?>')">難一點</button>
                             <button type="button" class="quick-btn" onclick="quickRegen('請換一批完全不同的替換單字')">換單字</button>
-                            <button type="button" class="quick-btn" onclick="quickRegen('請改用極度禮貌的商務敬語')">商務敬語</button>
+                            <button type="button" class="quick-btn" onclick="quickRegen('<?= $quickRegen3Text ?>')">正式商務</button>
                         </div>
                         
                         <div style="display: flex; gap: 8px;">
@@ -261,15 +286,15 @@ $waitlistCount = $pdo->query("SELECT COUNT(*) FROM waitlist WHERE status = 0")->
                             <?php endforeach; ?>
                         </div>
                     </div>
-                    <button type="submit" class="btn btn-success">將主句與勾選的練習句存入候補清單</button>
+                    <button type="submit" class="btn btn-success">將主句與勾選的練習句存入<?= $langName ?>候補清單</button>
                 </form>
             </div>
         <?php endif; ?>
     </div>
 
     <script>
-        // --- LocalStorage 歷史紀錄系統 ---
-        const HISTORY_KEY = 'ai_prompt_history';
+        // 歷史紀錄系統 (針對不同語言使用不同的 Key 儲存，避免日英文混在一起)
+        const HISTORY_KEY = 'ai_prompt_history_<?= CURRENT_LANG ?>';
 
         function loadHistory() {
             const container = document.getElementById('history-container');
@@ -288,7 +313,6 @@ $waitlistCount = $pdo->query("SELECT COUNT(*) FROM waitlist WHERE status = 0")->
                 let pill = document.createElement('span');
                 pill.className = 'history-pill';
                 pill.innerText = item;
-                // 點擊歷史紀錄自動填入輸入框
                 pill.onclick = () => { document.getElementById('customPromptInput').value = item; };
                 container.appendChild(pill);
             });
@@ -297,9 +321,9 @@ $waitlistCount = $pdo->query("SELECT COUNT(*) FROM waitlist WHERE status = 0")->
         function saveHistoryText(val) {
             if (!val) return;
             let history = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
-            history = history.filter(item => item !== val); // 移除重複
-            history.unshift(val); // 加入到最前面
-            if (history.length > 4) history.pop(); // 最多保留 4 筆
+            history = history.filter(item => item !== val); 
+            history.unshift(val); 
+            if (history.length > 4) history.pop(); 
             localStorage.setItem(HISTORY_KEY, JSON.stringify(history));
         }
 
@@ -315,7 +339,6 @@ $waitlistCount = $pdo->query("SELECT COUNT(*) FROM waitlist WHERE status = 0")->
 
         window.onload = loadHistory;
 
-        // --- 快捷重新生成功能 ---
         function quickRegen(promptText) {
             document.getElementById('regenPromptInput').value = promptText;
             showLoading();
@@ -325,11 +348,9 @@ $waitlistCount = $pdo->query("SELECT COUNT(*) FROM waitlist WHERE status = 0")->
 
         function showLoading() { document.getElementById('loadingOverlay').style.display = 'flex'; }
 
-        // --- 靈感推薦功能 (整合進階條件) ---
         function triggerRecommendation() {
             showLoading();
-            saveHistory(); // 觸發靈感前也儲存條件
-            
+            saveHistory(); 
             const form = document.createElement('form');
             form.method = 'POST';
             
@@ -338,7 +359,6 @@ $waitlistCount = $pdo->query("SELECT COUNT(*) FROM waitlist WHERE status = 0")->
             actionInput.name = 'action';
             actionInput.value = 'recommend';
             
-            // 將主輸入框的條件一併送出給靈感 AI
             const customPromptInput = document.createElement('input');
             customPromptInput.type = 'hidden';
             customPromptInput.name = 'custom_prompt';

@@ -4,6 +4,7 @@ require_once 'db.php';
 $successMessage = null;
 $errorMessage = null;
 
+// 1. 處理打包請求
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'pack') {
     $selectedIds = $_POST['waitlist_ids'] ?? [];
     $lessonId = $_POST['lesson_id'] ?? '';
@@ -15,9 +16,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         try {
             $pdo->beginTransaction();
 
+            // 若選擇建立新課程，寫入時一併綁定 target_lang
             if ($lessonId === 'new' && $newLessonName !== '') {
-                $stmt = $pdo->prepare("INSERT INTO lessons (title, description) VALUES (?, ?)");
-                $stmt->execute([$newLessonName, '由候補清單自動建立的課程']);
+                $stmt = $pdo->prepare("INSERT INTO lessons (target_lang, title, description) VALUES (?, ?, ?)");
+                $stmt->execute([CURRENT_LANG, $newLessonName, '由候補清單自動建立的課程']);
                 $lessonId = $pdo->lastInsertId();
             }
 
@@ -28,8 +30,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             $currentMaxSort = (int)$sortQuery->fetchColumn();
 
             foreach ($selectedIds as $wid) {
-                $stmt = $pdo->prepare("SELECT * FROM waitlist WHERE id = ? AND status = 0");
-                $stmt->execute([$wid]);
+                $stmt = $pdo->prepare("SELECT * FROM waitlist WHERE id = ? AND status = 0 AND target_lang = ?");
+                $stmt->execute([$wid, CURRENT_LANG]);
                 $waitlistItem = $stmt->fetch();
 
                 if (!$waitlistItem) continue;
@@ -37,9 +39,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 $aiExplanation = "【公式】" . $waitlistItem['pattern_formula'] . "\n" . $waitlistItem['grammar_point'];
 
                 $currentMaxSort += 10;
-                $insertStmt = $pdo->prepare("INSERT INTO sentences (lesson_id, jp_plain, jp_html, tw_translation, ai_explanation, sort_order) VALUES (?, ?, ?, ?, ?, ?)");
+                $insertStmt = $pdo->prepare("INSERT INTO sentences (lesson_id, target_lang, jp_plain, jp_html, tw_translation, ai_explanation, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?)");
                 $insertStmt->execute([
-                    $lessonId, $waitlistItem['translated_jp_plain'], $waitlistItem['translated_jp_html'],
+                    $lessonId, CURRENT_LANG, $waitlistItem['translated_jp_plain'], $waitlistItem['translated_jp_html'],
                     $waitlistItem['translated_tw'], $aiExplanation, $currentMaxSort
                 ]);
 
@@ -48,7 +50,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                     foreach ($practiceSentences as $ps) {
                         $currentMaxSort += 10;
                         $insertStmt->execute([
-                            $lessonId, $ps['jp_plain'], $ps['jp_html'],
+                            $lessonId, CURRENT_LANG, $ps['jp_plain'], $ps['jp_html'],
                             $ps['tw'], $aiExplanation, $currentMaxSort
                         ]);
                     }
@@ -67,8 +69,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     }
 }
 
-$waitlistItems = $pdo->query("SELECT * FROM waitlist WHERE status = 0 ORDER BY created_at DESC")->fetchAll();
-$lessons = $pdo->query("SELECT * FROM lessons WHERE status = 1 ORDER BY id ASC")->fetchAll();
+// 2. 撈取資料 (完全隔離)
+$stmtWl = $pdo->prepare("SELECT * FROM waitlist WHERE status = 0 AND target_lang = ? ORDER BY created_at DESC");
+$stmtWl->execute([CURRENT_LANG]);
+$waitlistItems = $stmtWl->fetchAll();
+$waitlistCount = count($waitlistItems);
+
+// 3. 撈取目標課程 (只抓取當前語言的課程)
+$stmtL = $pdo->prepare("SELECT * FROM lessons WHERE status = 1 AND target_lang = ? ORDER BY id ASC");
+$stmtL->execute([CURRENT_LANG]);
+$lessons = $stmtL->fetchAll();
 ?>
 <!DOCTYPE html>
 <html lang="zh-TW">
@@ -85,10 +95,11 @@ $lessons = $pdo->query("SELECT * FROM lessons WHERE status = 1 ORDER BY id ASC")
         body { font-family: 'Segoe UI', sans-serif; background: var(--bg-color); color: var(--text-main); margin: 0; padding: 0; line-height: 1.5; }
 
         .navbar { background-color: var(--card-bg); border-bottom: 1px solid var(--border-color); padding: 0 24px; height: 64px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 1px 2px rgba(9, 30, 66, 0.03); }
-        .navbar-brand { font-size: 1.25rem; font-weight: 600; color: var(--text-main); }
+        .navbar-brand { font-size: 1.25rem; font-weight: 600; color: var(--text-main); display: flex; align-items: center; }
         .navbar-nav { display: flex; align-items: center; gap: 20px; }
         .nav-link { color: var(--text-muted); text-decoration: none; font-weight: 500; font-size: 0.95rem; }
         .nav-link:hover, .nav-link.active { color: var(--primary-color); font-weight: 600; }
+        .badge { background-color: #e9f2ff; color: var(--primary-color); padding: 2px 8px; border-radius: 12px; font-size: 0.8rem; font-weight: 600; margin-left: 6px; }
 
         .container { max-width: 900px; margin: 40px auto; padding: 0 20px; }
         
@@ -131,25 +142,16 @@ $lessons = $pdo->query("SELECT * FROM lessons WHERE status = 1 ORDER BY id ASC")
         
         .empty-state { text-align: center; padding: 60px 20px; color: var(--text-muted); }
 
-        /* ==========================================
-           手機版響應式設計 (RWD) 深度優化
-           ========================================== */
         @media (max-width: 600px) {
             .navbar { flex-direction: column; height: auto; padding: 15px 20px; gap: 15px; }
             .navbar-nav { width: 100%; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
             .container { margin: 20px auto; }
-            
-            /* 控制列變成上下堆疊，輸入框撐滿 */
             .bulk-action-bar { flex-direction: column; align-items: flex-start; gap: 15px; padding: 16px; top: 10px; }
             .bulk-controls { width: 100%; flex-direction: column; align-items: stretch; gap: 12px; }
             .bulk-controls select, .bulk-controls input, .bulk-controls button { width: 100%; box-sizing: border-box; }
-            
-            /* 卡片佈局重構 */
             .waitlist-card { flex-direction: column; gap: 12px; padding: 16px; }
             .checkbox-wrapper { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--border-color); padding-bottom: 12px; margin-bottom: 4px; }
             .checkbox-wrapper::after { content: "勾選此句型包"; font-size: 0.9rem; font-weight: 600; color: var(--text-main); }
-            
-            /* 衍生句文字太長時允許換行 */
             .ps-item { flex-direction: column; gap: 4px; padding: 10px 0; }
             .ps-tw { text-align: left; margin-left: 0; }
         }
@@ -158,12 +160,19 @@ $lessons = $pdo->query("SELECT * FROM lessons WHERE status = 1 ORDER BY id ASC")
 <body>
 
     <nav class="navbar">
-        <div class="navbar-brand">知識孵化器</div>
+        <div class="navbar-brand">
+            知識孵化器
+            <div style="display: inline-flex; background: #ebecf0; border-radius: 4px; margin-left: 16px; font-size: 0.8rem; overflow: hidden; vertical-align: middle;">
+                <a href="?set_lang=ja" style="padding: 4px 10px; text-decoration: none; color: <?= CURRENT_LANG === 'ja' ? 'white' : 'var(--text-muted)' ?>; background: <?= CURRENT_LANG === 'ja' ? 'var(--primary-color)' : 'transparent' ?>; font-weight: <?= CURRENT_LANG === 'ja' ? '600' : '500' ?>;">日文</a>
+                <a href="?set_lang=en" style="padding: 4px 10px; text-decoration: none; color: <?= CURRENT_LANG === 'en' ? 'white' : 'var(--text-muted)' ?>; background: <?= CURRENT_LANG === 'en' ? 'var(--primary-color)' : 'transparent' ?>; font-weight: <?= CURRENT_LANG === 'en' ? '600' : '500' ?>;">英文</a>
+            </div>
+        </div>
         <div class="navbar-nav">
             <a href="dashboard.php" class="nav-link">AI 查詢台</a>
-            <a href="waitlist.php" class="nav-link active">候補清單 (<?= count($waitlistItems) ?>)</a>
+            <a href="waitlist.php" class="nav-link active">候補清單<span class="badge"><?= $waitlistCount ?></span></a>
             <a href="index.php" class="nav-link">核心特訓</a>
             <a href="review.php" class="nav-link">智能複習</a>
+            <a href="audio_manager.php" class="nav-link">語音管理</a>
         </div>
     </nav>
 
@@ -171,7 +180,7 @@ $lessons = $pdo->query("SELECT * FROM lessons WHERE status = 1 ORDER BY id ASC")
         <?php if ($successMessage) echo "<div class='alert alert-success'>{$successMessage}</div>"; ?>
         <?php if ($errorMessage) echo "<div class='alert alert-error'>{$errorMessage}</div>"; ?>
 
-        <?php if (count($waitlistItems) > 0): ?>
+        <?php if ($waitlistCount > 0): ?>
             <form method="POST" id="packForm">
                 <input type="hidden" name="action" value="pack">
                 
@@ -226,7 +235,7 @@ $lessons = $pdo->query("SELECT * FROM lessons WHERE status = 1 ORDER BY id ASC")
             </form>
         <?php else: ?>
             <div class="empty-state">
-                <h3 style="margin-top: 0; color: var(--text-main);">目前沒有候補句型</h3>
+                <h3 style="margin-top: 0; color: var(--text-main);">目前沒有<?= CURRENT_LANG === 'ja' ? '日文' : '英文' ?>候補句型</h3>
                 <p>請前往「AI 查詢台」搜尋並收集您感興趣的語境。</p>
                 <a href="dashboard.php" class="btn">前往 AI 查詢台</a>
             </div>

@@ -1,23 +1,36 @@
 <?php
 require_once 'db.php';
 
-// 1. 取得所有課程列表，供下拉選單使用
+// 1. 取得當前語言名稱 (供畫面顯示)
+$langName = (CURRENT_LANG === 'en') ? '英文' : '日文';
+
+// 2. 取得候補清單數量 (加入語言隔離，供導覽列使用)
+$stmtWl = $pdo->prepare("SELECT COUNT(*) FROM waitlist WHERE status = 0 AND target_lang = ?");
+$stmtWl->execute([CURRENT_LANG]);
+$waitlistCount = $stmtWl->fetchColumn();
+
+// 3. 取得符合當前語言的所有課程列表
 try {
-    $lessons = $pdo->query("SELECT * FROM lessons ORDER BY id ASC")->fetchAll();
+    $stmtL = $pdo->prepare("SELECT * FROM lessons WHERE target_lang = ? ORDER BY id ASC");
+    $stmtL->execute([CURRENT_LANG]);
+    $lessons = $stmtL->fetchAll();
 } catch (Exception $e) {
     die("課程讀取失敗：" . $e->getMessage());
 }
 
-// 2. 決定目前要顯示哪個課程 (預設為第一個課程)
-$currentLessonId = $_GET['lesson_id'] ?? ($lessons[0]['id'] ?? 1);
+// 4. 決定目前要顯示哪個課程 (防呆：若該語言尚無課程，設為 0)
+$currentLessonId = isset($_GET['lesson_id']) ? (int)$_GET['lesson_id'] : ($lessons[0]['id'] ?? 0);
 
-// 3. 撈取該課程下的所有句子 (包含剛從候補清單打包進來的)
-try {
-    $stmt = $pdo->prepare("SELECT * FROM sentences WHERE lesson_id = ? ORDER BY sort_order ASC");
-    $stmt->execute([$currentLessonId]);
-    $sentences = $stmt->fetchAll();
-} catch (Exception $e) {
-    die("資料庫讀取失敗：" . $e->getMessage());
+// 5. 撈取該課程下「且符合當前語言」的所有句子
+$sentences = [];
+if ($currentLessonId > 0) {
+    try {
+        $stmt = $pdo->prepare("SELECT * FROM sentences WHERE lesson_id = ? AND target_lang = ? ORDER BY sort_order ASC");
+        $stmt->execute([$currentLessonId, CURRENT_LANG]);
+        $sentences = $stmt->fetchAll();
+    } catch (Exception $e) {
+        die("資料庫讀取失敗：" . $e->getMessage());
+    }
 }
 ?>
 <!DOCTYPE html>
@@ -43,10 +56,11 @@ try {
 
         /* 導航列同步 */
         .navbar { background-color: var(--card-bg); border-bottom: 1px solid var(--border-color); padding: 0 24px; height: 64px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 1px 2px rgba(9, 30, 66, 0.03); }
-        .navbar-brand { font-size: 1.25rem; font-weight: 600; color: var(--text-main); letter-spacing: 0.02em; }
+        .navbar-brand { font-size: 1.25rem; font-weight: 600; color: var(--text-main); letter-spacing: 0.02em; display: flex; align-items: center; }
         .navbar-nav { display: flex; align-items: center; gap: 20px; }
         .nav-link { color: var(--text-muted); text-decoration: none; font-weight: 500; font-size: 0.95rem; transition: color 0.2s; }
         .nav-link:hover, .nav-link.active { color: var(--primary-color); font-weight: 600; }
+        .badge { background-color: #e9f2ff; color: var(--primary-color); padding: 2px 8px; border-radius: 12px; font-size: 0.8rem; font-weight: 600; margin-left: 6px; }
 
         .container { max-width: 800px; margin: 40px auto; padding: 0 20px; }
         
@@ -112,27 +126,38 @@ try {
 <body>
 
     <nav class="navbar">
-        <div class="navbar-brand">知識孵化器</div>
+        <div class="navbar-brand">
+            知識孵化器
+            <div style="display: inline-flex; background: #ebecf0; border-radius: 4px; margin-left: 16px; font-size: 0.8rem; overflow: hidden; vertical-align: middle;">
+                <a href="?set_lang=ja" style="padding: 4px 10px; text-decoration: none; color: <?= CURRENT_LANG === 'ja' ? 'white' : 'var(--text-muted)' ?>; background: <?= CURRENT_LANG === 'ja' ? 'var(--primary-color)' : 'transparent' ?>; font-weight: <?= CURRENT_LANG === 'ja' ? '600' : '500' ?>;">日文</a>
+                <a href="?set_lang=en" style="padding: 4px 10px; text-decoration: none; color: <?= CURRENT_LANG === 'en' ? 'white' : 'var(--text-muted)' ?>; background: <?= CURRENT_LANG === 'en' ? 'var(--primary-color)' : 'transparent' ?>; font-weight: <?= CURRENT_LANG === 'en' ? '600' : '500' ?>;">英文</a>
+            </div>
+        </div>
         <div class="navbar-nav">
             <a href="dashboard.php" class="nav-link">AI 查詢台</a>
-            <a href="waitlist.php" class="nav-link">候補清單</a>
+            <a href="waitlist.php" class="nav-link">候補清單<span class="badge"><?= $waitlistCount ?></span></a>
             <a href="index.php" class="nav-link active">核心特訓</a>
             <a href="review.php" class="nav-link">智能複習</a>
+            <a href="audio_manager.php" class="nav-link">語音管理</a>
         </div>
     </nav>
 
     <div class="container">
         <div class="dashboard">
             <div class="dashboard-header">
-                <h1>系統設定與特訓控制</h1>
+                <h1><?= $langName ?>特訓控制</h1>
                 
-                <select class="lesson-selector" onchange="window.location.href='index.php?lesson_id='+this.value">
-                    <?php foreach ($lessons as $lesson): ?>
-                        <option value="<?= $lesson['id'] ?>" <?= $lesson['id'] == $currentLessonId ? 'selected' : '' ?>>
-                            <?= htmlspecialchars($lesson['title']) ?>
-                        </option>
-                    <?php endforeach; ?>
-                </select>
+                <?php if (count($lessons) > 0): ?>
+                    <select class="lesson-selector" onchange="window.location.href='index.php?lesson_id='+this.value">
+                        <?php foreach ($lessons as $lesson): ?>
+                            <option value="<?= $lesson['id'] ?>" <?= $lesson['id'] == $currentLessonId ? 'selected' : '' ?>>
+                                <?= htmlspecialchars($lesson['title']) ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                <?php else: ?>
+                    <div style="font-size: 0.9rem; color: var(--danger-color); font-weight: 600;">尚未建立任何<?= $langName ?>課程</div>
+                <?php endif; ?>
             </div>
 
             <div class="options-grid">
@@ -143,25 +168,29 @@ try {
             </div>
 
             <div class="global-actions">
-                <button id="btn-start" class="btn btn-primary" onclick="startTraining()">
-                    <svg class="icon" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3" fill="currentColor"></polygon></svg>
-                    開始特訓
-                </button>
-                <button id="btn-resume" class="btn btn-success" onclick="resumeTraining()">
-                    繼續執行
-                    <svg class="icon" viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>
-                </button>
-                <button id="btn-stop" class="btn btn-danger" onclick="stopTraining()">
-                    <svg class="icon" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" fill="currentColor"></rect></svg>
-                    停止特訓
-                </button>
+                <?php if (count($sentences) > 0): ?>
+                    <button id="btn-start" class="btn btn-primary" onclick="startTraining()">
+                        <svg class="icon" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3" fill="currentColor"></polygon></svg>
+                        開始特訓
+                    </button>
+                    <button id="btn-resume" class="btn btn-success" onclick="resumeTraining()">
+                        繼續執行
+                        <svg class="icon" viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>
+                    </button>
+                    <button id="btn-stop" class="btn btn-danger" onclick="stopTraining()">
+                        <svg class="icon" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" fill="currentColor"></rect></svg>
+                        停止特訓
+                    </button>
+                <?php else: ?>
+                    <button class="btn btn-primary" disabled>暫無語料可供特訓</button>
+                <?php endif; ?>
             </div>
         </div>
 
         <div class="list-container" id="lesson-container">
             <?php if (count($sentences) === 0): ?>
                 <div style="text-align: center; padding: 40px; color: var(--text-muted); background: white; border-radius: 6px; border: 1px dashed var(--border-color);">
-                    此課程尚無語料，請前往「候補清單」歸檔匯入。
+                    此課程目前沒有<?= $langName ?>語料，請前往「候補清單」歸檔匯入，或切換至其他課程。
                 </div>
             <?php endif; ?>
 
@@ -174,7 +203,7 @@ try {
                     <?php if (!empty($s['ai_explanation'])): ?>
                         <?php 
                             $lines = explode("\n", $s['ai_explanation']);
-                            $formulaLine = str_replace('【公式】', '', $lines[0]); // 移除舊版的文字標籤，改用 UI 標籤
+                            $formulaLine = str_replace('【公式】', '', $lines[0]); 
                         ?>
                         <div class="ai-hint">
                             <span class="ai-hint-label">解析</span>
@@ -183,7 +212,7 @@ try {
                     <?php endif; ?>
                 </div>
                 <div class="action-group">
-                    <button class="btn-sm" onclick="playSingleAudio('<?= addslashes($s['jp_plain']) ?>', 'ja-JP')">發音</button>
+                    <button class="btn-sm" onclick="playSingleAudio('<?= addslashes($s['jp_plain']) ?>', '<?= TTS_LANG_CODE ?>')">發音</button>
                     <button class="btn-sm btn-record" id="btn-rec-<?= $s['id'] ?>" onclick="handleManualRecord(<?= $s['id'] ?>, this)">單句錄音</button>
                 </div>
             </div>
@@ -199,10 +228,10 @@ try {
 
         const globalAudioPlayer = new Audio();
 
-        document.getElementById('chk-sentence-rec').addEventListener('change', function() {
+        document.getElementById('chk-sentence-rec')?.addEventListener('change', function() {
             if(this.checked) document.getElementById('chk-full-rec').checked = false;
         });
-        document.getElementById('chk-full-rec').addEventListener('change', function() {
+        document.getElementById('chk-full-rec')?.addEventListener('change', function() {
             if(this.checked) document.getElementById('chk-sentence-rec').checked = false;
         });
 
@@ -243,6 +272,8 @@ try {
             const optFullRec = document.getElementById('chk-full-rec').checked;
             const optTwAudio = document.getElementById('chk-tw-audio').checked;
 
+            const targetLangCode = '<?= TTS_LANG_CODE ?>';
+
             for (let i = 0; i < globalSentences.length; i++) {
                 if (!isTraining) break;
                 
@@ -253,10 +284,10 @@ try {
                 card.scrollIntoView({ behavior: 'smooth', block: 'center' });
                 card.classList.add('active-row');
 
-                await playSingleAudio(s.jp_plain, 'ja-JP', 0.8);
+                await playSingleAudio(s.jp_plain, targetLangCode, 0.8);
                 await wait(600);
                 if (!isTraining) break;
-                await playSingleAudio(s.jp_plain, 'ja-JP', 1.0);
+                await playSingleAudio(s.jp_plain, targetLangCode, 1.0);
 
                 if (optSentenceRec || optFullRec) {
                     await handleRecording(s.id, recBtn, true);
