@@ -156,6 +156,7 @@ $waitlistCount = $pdo->query("SELECT COUNT(*) FROM waitlist WHERE status = 0")->
             <a href="waitlist.php" class="nav-link">候補清單<span class="badge"><?= $waitlistCount ?></span></a>
             <a href="index.php" class="nav-link">核心特訓</a>
             <a href="review.php" class="nav-link">智能複習</a>
+            <a href="audio_manager.php" class="nav-link">語音管理</a>
         </div>
     </nav>
 
