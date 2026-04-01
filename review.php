@@ -6,8 +6,6 @@ $waitlistCount = $pdo->query("SELECT COUNT(*) FROM waitlist WHERE status = 0")->
 
 // 2. SRS 智能撈題引擎
 try {
-    // 條件：(1) 從未複習過 (next_review_time IS NULL) 或者 (2) 複習時間已經到了 (<= NOW())
-    // 排序：最急迫需要複習的排前面，沒複習過的新卡片排後面
     $sql = "
         SELECT s.*, u.next_review_time, u.ease_factor, u.interval_days 
         FROM sentences s 
@@ -40,25 +38,18 @@ try {
             --text-muted: #5e6c84;
             --border-color: #dfe1e6;
             
-            --btn-again: #de350b;
-            --btn-hard: #ff991f;
-            --btn-good: #00875a;
-            --btn-easy: #00b8d9;
+            --btn-again: #de350b;  /* 困難 */
+            --btn-hard: #ff991f;   /* 勉強 */
+            --btn-good: #00875a;   /* 流利 */
+            --btn-easy: #00b8d9;   /* 太簡單 */
         }
 
         body { 
             font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
-            background-color: var(--bg-color); 
-            color: var(--text-main);
-            margin: 0; 
-            padding: 0;
-            display: flex;
-            flex-direction: column;
-            height: 100vh;
-            box-sizing: border-box;
+            background-color: var(--bg-color); color: var(--text-main);
+            margin: 0; padding: 0; display: flex; flex-direction: column; min-height: 100vh;
         }
 
-        /* 導航列同步 */
         .navbar { background-color: var(--card-bg); border-bottom: 1px solid var(--border-color); padding: 0 24px; height: 64px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 1px 2px rgba(9, 30, 66, 0.03); flex-shrink: 0; }
         .navbar-brand { font-size: 1.25rem; font-weight: 600; color: var(--text-main); letter-spacing: 0.02em; }
         .navbar-nav { display: flex; align-items: center; gap: 20px; }
@@ -66,101 +57,79 @@ try {
         .nav-link:hover, .nav-link.active { color: var(--primary-color); font-weight: 600; }
         .badge { background-color: #e9f2ff; color: var(--primary-color); padding: 2px 8px; border-radius: 12px; font-size: 0.8rem; font-weight: 600; margin-left: 6px; }
 
-        .container {
-            max-width: 600px;
-            margin: 0 auto;
-            padding: 24px 20px;
-            flex-grow: 1;
-            display: flex;
-            flex-direction: column;
-            width: 100%;
-            box-sizing: border-box;
-        }
+        .container { max-width: 650px; margin: 0 auto; padding: 24px 20px; flex-grow: 1; display: flex; flex-direction: column; width: 100%; box-sizing: border-box; }
 
         .header { margin-bottom: 20px; display: flex; justify-content: space-between; align-items: flex-end; }
         .header h2 { margin: 0; font-size: 1.25rem; }
         .progress-text { font-size: 0.9rem; color: var(--text-muted); font-weight: 500; }
         
-        .flashcard {
-            background: var(--card-bg);
-            border: 1px solid var(--border-color);
-            border-radius: 8px;
-            flex-grow: 1;
-            display: flex;
-            flex-direction: column;
-            justify-content: center;
-            align-items: center;
-            cursor: pointer;
-            box-shadow: 0 4px 12px rgba(9, 30, 66, 0.04);
-            padding: 30px;
-            text-align: center;
-            position: relative;
-            transition: all 0.2s ease;
-            -webkit-tap-highlight-color: transparent;
-            min-height: 250px;
-        }
-        
-        .flashcard:hover { border-color: var(--primary-color); }
-        .instruction { position: absolute; top: 15px; font-size: 0.85rem; color: #a5adba; font-weight: 500; }
+        /* 模式切換開關 (商務簡約版) */
+        .mode-switch { display: flex; background: #ebecf0; border-radius: 6px; padding: 4px; margin-bottom: 20px; }
+        .mode-btn { flex: 1; text-align: center; padding: 8px 0; font-size: 0.95rem; font-weight: 600; color: var(--text-muted); cursor: pointer; border-radius: 4px; transition: 0.2s; user-select: none; }
+        .mode-btn.active { background: white; color: var(--primary-color); box-shadow: 0 1px 2px rgba(9,30,66,0.08); }
 
-        .content-jp-plain { font-size: 1.5rem; font-weight: 600; margin-bottom: 15px; color: var(--text-main); display: none; }
-        .content-jp-html { font-size: 1.8rem; font-weight: 600; margin-bottom: 15px; display: none; }
-        .content-tw { font-size: 1.05rem; color: var(--text-muted); margin-top: 15px; display: none; border-top: 1px dashed var(--border-color); padding-top: 15px; width: 100%; }
+        /* 卡片主體 */
+        .flashcard {
+            background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 6px; flex-grow: 1;
+            display: flex; flex-direction: column; justify-content: center; align-items: center;
+            cursor: pointer; box-shadow: 0 4px 12px rgba(9, 30, 66, 0.04); padding: 40px 30px;
+            text-align: center; position: relative; transition: all 0.2s ease; -webkit-tap-highlight-color: transparent; min-height: 280px;
+        }
+        .flashcard:hover { border-color: var(--primary-color); }
+        .instruction { position: absolute; top: 15px; font-size: 0.85rem; color: #a5adba; font-weight: 600; letter-spacing: 0.05em; pointer-events: none; }
+
+        /* 內容顯示區 */
+        .content-jp-plain { font-size: 2rem; font-weight: 600; margin-bottom: 15px; color: var(--text-main); display: none; }
+        .content-jp-html { font-size: 2rem; font-weight: 600; margin-bottom: 15px; display: none; }
+        .content-tw { font-size: 1.1rem; color: var(--text-muted); margin-top: 20px; display: none; border-top: 1px dashed var(--border-color); padding-top: 20px; width: 100%; }
         
         ruby { ruby-position: over; margin-right: 0.05em; }
-        rt { font-size: 0.55em; font-weight: 500; color: var(--primary-color); letter-spacing: 0; }
+        rt { font-size: 0.5em; font-weight: 500; color: var(--primary-color); letter-spacing: 0; }
 
-        .action-group {
-            display: flex; gap: 12px; margin-top: 24px;
+        /* 聽寫框 */
+        .dictation-box {
+            width: 100%; max-width: 400px; padding: 12px; margin-top: 20px; font-size: 1.1rem; border: 1px dashed var(--border-color);
+            border-radius: 4px; resize: none; text-align: center; display: none; outline: none; transition: 0.2s; background: #fafbfc;
         }
+        .dictation-box:focus { border-color: var(--primary-color); background: white; }
 
-        .action-btn {
-            background: transparent; border: 1px solid var(--border-color);
-            padding: 10px 20px; border-radius: 4px; color: var(--text-main);
-            cursor: pointer; font-size: 0.95rem; font-weight: 600; transition: all 0.2s;
+        /* 全時段工具列 */
+        .tool-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 30px; justify-content: center; width: 100%; z-index: 10; }
+        .btn-tool {
+            background: white; border: 1px solid var(--border-color); padding: 8px 16px; border-radius: 4px; color: var(--text-main);
+            cursor: pointer; font-size: 0.9rem; font-weight: 600; transition: all 0.2s;
         }
-        .action-btn:hover:not(:disabled) { background: #fafbfc; border-color: #c1c7d0; }
-        .action-btn:disabled { color: #a5adba; cursor: not-allowed; background: #fafbfc; border-color: #dfe1e6; }
+        .btn-tool:hover { background: #fafbfc; border-color: #c1c7d0; }
         
-        /* 錄音按鈕狀態 */
-        .action-btn.recording-active { color: white; background-color: var(--danger-color); border-color: var(--danger-color); animation: pulse 1.5s infinite; }
-        .action-btn.has-audio { color: var(--primary-color); border-color: var(--primary-color); background: #e9f2ff; }
-
+        .btn-record { border-color: var(--primary-color); color: var(--primary-color); background: #e9f2ff; }
+        .btn-record.recording { background: var(--danger-color); color: white; border-color: var(--danger-color); animation: pulse 1.5s infinite; }
+        
         @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.7; } 100% { opacity: 1; } }
 
-        .srs-panel {
-            margin-top: 24px;
-            display: flex;
-            flex-wrap: wrap;
-            gap: 12px;
-            justify-content: space-between;
+        /* 分段按鈕專屬容器 */
+        .segment-container {
+            display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; justify-content: center; width: 100%; display: none; z-index: 10;
         }
+        .btn-segment {
+            background: #fafbfc; border: 1px dashed var(--border-color); padding: 6px 14px; border-radius: 4px; color: var(--text-muted);
+            font-size: 0.85rem; font-weight: 600; cursor: pointer; transition: 0.2s;
+        }
+        .btn-segment:hover { border-color: var(--primary-color); color: var(--primary-color); background: white; }
 
-        .srs-btn {
-            flex: 1 1 calc(25% - 12px);
-            padding: 14px 0;
-            border: none;
-            border-radius: 4px;
-            color: white;
-            font-weight: 600;
-            font-size: 0.95rem;
-            cursor: pointer;
-            transition: filter 0.2s, opacity 0.2s;
-        }
-        
-        .srs-btn:hover:not(:disabled) { filter: brightness(0.9); }
-        .srs-btn:disabled { opacity: 0.4; cursor: not-allowed; }
-        
+        /* SRS 評分面板 */
+        .srs-panel { margin-top: 20px; display: flex; gap: 10px; justify-content: space-between; display: none; }
+        .srs-btn { flex: 1; padding: 14px 0; border: none; border-radius: 4px; color: white; font-weight: 600; font-size: 0.95rem; cursor: pointer; transition: 0.2s; }
+        .srs-btn:hover { filter: brightness(0.9); }
         .btn-again { background-color: var(--btn-again); }
         .btn-hard { background-color: var(--btn-hard); }
         .btn-good { background-color: var(--btn-good); }
         .btn-easy { background-color: var(--btn-easy); }
-        
-        /* RWD */
+
         @media (max-width: 600px) {
             .navbar { flex-direction: column; height: auto; padding: 15px 20px; gap: 15px; }
             .navbar-nav { width: 100%; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
-            .srs-btn { flex: 1 1 calc(50% - 12px); }
+            .srs-panel { flex-wrap: wrap; }
+            .srs-btn { flex: 1 1 calc(50% - 10px); }
         }
     </style>
 </head>
@@ -170,9 +139,7 @@ try {
         <div class="navbar-brand">知識孵化器</div>
         <div class="navbar-nav">
             <a href="dashboard.php" class="nav-link">AI 查詢台</a>
-            <a href="waitlist.php" class="nav-link">
-                候補清單<span class="badge"><?= $waitlistCount ?></span>
-            </a>
+            <a href="waitlist.php" class="nav-link">候補清單<span class="badge"><?= $waitlistCount ?></span></a>
             <a href="index.php" class="nav-link">核心特訓</a>
             <a href="review.php" class="nav-link active">智能複習</a>
         </div>
@@ -180,28 +147,37 @@ try {
 
     <div class="container">
         <div class="header">
-            <h2>智能複習模式</h2>
+            <h2>特訓場</h2>
             <div class="progress-text" id="progress-indicator">進度: 0 / 0</div>
         </div>
 
-        <div class="flashcard" id="card-area" onclick="advanceCardState()">
+        <div class="mode-switch">
+            <div class="mode-btn active" id="btn-mode-speaking" onclick="switchMode('speaking')">口說模式</div>
+            <div class="mode-btn" id="btn-mode-listening" onclick="switchMode('listening')">聽力模式</div>
+        </div>
+
+        <div class="flashcard" id="card-area" onclick="advanceCardState(event)">
             <div class="instruction" id="instruction-text">系統載入中...</div>
             
             <div class="content-jp-plain" id="ui-jp-plain"></div>
             <div class="content-jp-html" id="ui-jp-html"></div>
+            <textarea id="dictation-box" class="dictation-box" placeholder="請輸入您聽到的日文..." onclick="event.stopPropagation()"></textarea>
             <div class="content-tw" id="ui-tw"></div>
             
-            <div class="action-group" id="action-group" style="display: none;">
-                <button class="action-btn" id="btn-replay" onclick="event.stopPropagation(); replayAudio();">聽發音</button>
-                <button class="action-btn" id="btn-record" onclick="event.stopPropagation(); handleRecordClick();">錄音練習</button>
+            <div class="tool-bar" onclick="event.stopPropagation()">
+                <button class="btn-tool" onclick="playAudio(1.0)">原音播放</button>
+                <button class="btn-tool" onclick="playAudio(0.75)">慢速播放</button>
+                <button class="btn-tool btn-record" id="btn-record" onclick="toggleRecord()">開始錄音</button>
             </div>
+
+            <div id="segment-container" class="segment-container" onclick="event.stopPropagation()"></div>
         </div>
 
-        <div class="srs-panel">
-            <button class="srs-btn btn-again" id="rate-1" onclick="submitRating(1)">忘記</button>
-            <button class="srs-btn btn-hard"  id="rate-2" onclick="submitRating(2)">困難</button>
-            <button class="srs-btn btn-good"  id="rate-3" onclick="submitRating(3)">記得</button>
-            <button class="srs-btn btn-easy"  id="rate-4" onclick="submitRating(4)">太簡單</button>
+        <div class="srs-panel" id="srs-panel">
+            <button class="srs-btn btn-again" onclick="submitRating(1)">困難</button>
+            <button class="srs-btn btn-hard"  onclick="submitRating(2)">勉強</button>
+            <button class="srs-btn btn-good"  onclick="submitRating(3)">流利</button>
+            <button class="srs-btn btn-easy"  onclick="submitRating(4)">太簡單</button>
         </div>
     </div>
 
@@ -209,45 +185,101 @@ try {
         const sentences = <?= json_encode($sentences) ?>;
         let currentIndex = 0;
         let cardState = 0; 
+        let currentMode = 'speaking';
         
         const globalAudioPlayer = new Audio();
-        let playTwiceTimeout = null; 
-        
-        let currentRecordUrl = null; 
         let isRecording = false;
         let mediaRecorder = null;
-        let audioStream = null;
-        let recordedChunks = [];
+        let audioChunks = [];
+        let userAudioUrl = null;
 
         window.onload = () => {
             if (sentences.length > 0) {
-                document.getElementById('action-group').style.display = 'flex';
                 loadCard(currentIndex);
             } else {
-                document.getElementById('instruction-text').innerText = "太棒了！今日無複習任務";
-                setAllButtonsDisabled(true);
+                document.getElementById('instruction-text').innerText = "今日無特訓任務";
+                document.querySelector('.tool-bar').style.display = 'none';
             }
         };
+
+        function switchMode(mode) {
+            currentMode = mode;
+            document.getElementById('btn-mode-speaking').classList.toggle('active', mode === 'speaking');
+            document.getElementById('btn-mode-listening').classList.toggle('active', mode === 'listening');
+            
+            if (sentences.length > 0 && currentIndex < sentences.length) {
+                loadCard(currentIndex); 
+            }
+        }
+
+        // 智慧分段處理 (根據標點符號與助詞動態切分)
+        function setupChunks(text) {
+            // 1. 優先以標點符號與空白切分 (利用 Lookbehind 保留標點)
+            let rawChunks = text.split(/(?<=[、。？！\s　])/g).map(c => c.trim()).filter(c => c.length > 0);
+            let chunks = [];
+            
+            // 2. 如果沒有標點符號且句子偏長，嘗試根據常見助詞 (は,が,を,に,で,て) 進行粗略切分
+            if (rawChunks.length === 1 && text.length > 10) {
+                let subChunks = text.split(/(?<=[はがをにでて])/g);
+                let currentStr = "";
+                for (let i = 0; i < subChunks.length; i++) {
+                    currentStr += subChunks[i];
+                    // 避免切得太碎：累積字數超過 3 個字才獨立為一段
+                    if (i === subChunks.length - 1 || currentStr.length >= 3) {
+                        chunks.push(currentStr.trim());
+                        currentStr = "";
+                    }
+                }
+                chunks = chunks.filter(c => c.length > 0);
+            } else {
+                chunks = rawChunks;
+            }
+
+            // 3. 生成按鈕 UI
+            const container = document.getElementById('segment-container');
+            container.innerHTML = '';
+            
+            if (chunks.length > 1) {
+                chunks.forEach((chunk, idx) => {
+                    const btn = document.createElement('button');
+                    btn.className = 'btn-segment';
+                    btn.innerText = `段落 ${idx + 1}`;
+                    btn.title = chunk; // 滑鼠懸停可預覽文字
+                    btn.onclick = (e) => {
+                        e.stopPropagation();
+                        playAudio(1.0, chunk);
+                    };
+                    container.appendChild(btn);
+                });
+                container.style.display = 'flex';
+            } else {
+                container.style.display = 'none';
+            }
+        }
 
         function loadCard(index) {
             document.getElementById('progress-indicator').innerText = `進度: ${index + 1} / ${sentences.length}`;
             cardState = 0;
+            
             resetRecordState();
+            setupChunks(sentences[index].jp_plain);
             updateUIState();
-            playSentenceTwice(sentences[index].jp_plain);
+            
+            // 載入時自動原速播放一次
+            playAudio(1.0);
         }
 
-        function advanceCardState() {
-            if (isRecording) return;
-            if (cardState === 0) {
-                cardState = 1;
-                updateUIState();
-                replayAudio(); 
-            } else if (cardState === 1) {
-                cardState = 2;
-                updateUIState();
-                replayAudio(); 
+        function advanceCardState(e) {
+            // 防止點擊按鈕或輸入框時觸發翻面
+            if (e.target.closest('.tool-bar') || e.target.closest('.segment-container') || e.target.closest('#dictation-box')) return;
+
+            if (currentMode === 'speaking') {
+                if (cardState === 0) cardState = 1; // 顯示無平假名漢字
+                else if (cardState === 1) cardState = 2; // 顯示完整解析
+            } else if (currentMode === 'listening') {
+                if (cardState === 0) cardState = 1; // 聽力模式直接跳全解
             }
+            updateUIState();
         }
 
         function updateUIState() {
@@ -255,162 +287,127 @@ try {
             const uiPlain = document.getElementById('ui-jp-plain');
             const uiHtml = document.getElementById('ui-jp-html');
             const uiTw = document.getElementById('ui-tw');
-            const instruction = document.getElementById('instruction-text');
+            const dictation = document.getElementById('dictation-box');
+            const inst = document.getElementById('instruction-text');
+            const srsPanel = document.getElementById('srs-panel');
             
-            uiPlain.style.display = 'none';
-            uiHtml.style.display = 'none';
-            uiTw.style.display = 'none';
+            // 重置全部隱藏
+            uiPlain.style.display = 'none'; uiHtml.style.display = 'none'; uiTw.style.display = 'none'; 
+            dictation.style.display = 'none'; srsPanel.style.display = 'none';
 
-            if (cardState === 0) {
-                instruction.innerText = "請聆聽語音並試著回想... (點擊卡片看提示)";
-            } 
-            else if (cardState === 1) {
-                instruction.innerText = "漢字提示 (點擊卡片顯示解答)";
-                uiPlain.innerText = s.jp_plain;
-                uiPlain.style.display = 'block';
-            } 
-            else if (cardState === 2) {
-                instruction.innerText = "完整解答 (請依據您的記憶程度評分)";
-                uiHtml.innerHTML = s.jp_html;
-                uiTw.innerText = s.tw_translation;
-                uiHtml.style.display = 'block';
-                uiTw.style.display = 'block';
+            if (currentMode === 'speaking') {
+                if (cardState === 0) {
+                    inst.innerText = "【盲說階段】請聽音跟讀 (點擊畫面顯示漢字)";
+                } else if (cardState === 1) {
+                    inst.innerText = "【漢字提示】(點擊畫面顯示完整解析)";
+                    uiPlain.innerText = s.jp_plain;
+                    uiPlain.style.display = 'block';
+                } else if (cardState === 2) {
+                    inst.innerText = "【核對與評分】請依據您的順暢度進行評估";
+                    uiHtml.innerHTML = s.jp_html; uiTw.innerText = s.tw_translation;
+                    uiHtml.style.display = 'block'; uiTw.style.display = 'block'; srsPanel.style.display = 'flex';
+                }
+            } else if (currentMode === 'listening') {
+                if (cardState === 0) {
+                    inst.innerText = "【聽寫階段】請聽音並輸入內容 (點擊空白處看解答)";
+                    dictation.value = "";
+                    dictation.style.display = 'block';
+                    dictation.focus();
+                } else if (cardState === 1) {
+                    inst.innerText = "【核對與評分】請核對聽寫結果並評估難度";
+                    uiHtml.innerHTML = s.jp_html; uiTw.innerText = s.tw_translation;
+                    dictation.style.display = 'block'; // 保留聽寫框供核對
+                    uiHtml.style.display = 'block'; uiTw.style.display = 'block'; srsPanel.style.display = 'flex';
+                }
             }
         }
 
-        function setAllButtonsDisabled(disabled) {
-            document.querySelectorAll('.srs-btn, .action-btn').forEach(btn => {
-                btn.disabled = disabled;
-            });
-        }
-
-        async function playSentenceTwice(text) {
-            clearTimeout(playTwiceTimeout);
-            globalAudioPlayer.onended = null;
+        async function playAudio(speed = 1.0, customText = null) {
+            const textToPlay = customText || sentences[currentIndex].jp_plain;
             const formData = new FormData();
-            formData.append('text', text);
+            formData.append('text', textToPlay);
             formData.append('lang', 'ja-JP');
             
             try {
                 const res = await fetch('api.php', { method: 'POST', body: formData });
                 const data = await res.json();
                 globalAudioPlayer.src = data.audioUrl;
-                globalAudioPlayer.playbackRate = 1.0;
-                globalAudioPlayer.onended = () => {
-                    globalAudioPlayer.onended = null;
-                    playTwiceTimeout = setTimeout(() => {
-                        globalAudioPlayer.play().catch(e => console.log(e));
-                    }, 800);
-                };
-                globalAudioPlayer.play().catch(e => console.log("需互動:", e));
-            } catch (err) {
-                console.error("語音載入失敗", err);
-            }
+                globalAudioPlayer.playbackRate = speed;
+                globalAudioPlayer.play().catch(e => console.log("播放需使用者互動:", e));
+            } catch (err) { console.error("語音載入失敗", err); }
         }
 
-        function replayAudio() {
-            clearTimeout(playTwiceTimeout);
-            globalAudioPlayer.onended = null;
-            globalAudioPlayer.currentTime = 0;
-            globalAudioPlayer.play().catch(e => console.log(e));
-        }
-
-        async function handleRecordClick() {
+        async function toggleRecord() {
             const btn = document.getElementById('btn-record');
             
-            if (currentRecordUrl) {
-                btn.disabled = true;
+            if (userAudioUrl && !isRecording) {
                 const originalText = btn.innerText;
                 btn.innerText = "播放中...";
-                const userAudio = new Audio(currentRecordUrl);
-                userAudio.onended = () => { btn.disabled = false; btn.innerText = originalText; };
-                userAudio.play().catch(e => { btn.disabled = false; btn.innerText = originalText; });
+                const audio = new Audio(userAudioUrl);
+                audio.onended = () => { btn.innerText = "播放錄音"; };
+                audio.play();
                 return;
             }
 
             if (isRecording) {
-                if (mediaRecorder && mediaRecorder.state !== 'inactive') {
-                    mediaRecorder.stop();
-                    if (audioStream) audioStream.getTracks().forEach(t => t.stop());
-                }
+                mediaRecorder.stop();
+                isRecording = false;
+                btn.classList.remove('recording');
                 return;
             }
 
             try {
-                audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-                recordedChunks = [];
-                mediaRecorder = new MediaRecorder(audioStream);
-                mediaRecorder.ondataavailable = e => { if (e.data.size > 0) recordedChunks.push(e.data); };
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                audioChunks = [];
+                mediaRecorder = new MediaRecorder(stream);
+                mediaRecorder.ondataavailable = e => { if (e.data.size > 0) audioChunks.push(e.data); };
                 mediaRecorder.onstop = () => {
-                    isRecording = false;
-                    document.getElementById('btn-replay').disabled = false;
-                    btn.classList.remove('recording-active');
-                    if (recordedChunks.length > 0) {
-                        const blob = new Blob(recordedChunks, { type: mediaRecorder.mimeType });
-                        currentRecordUrl = URL.createObjectURL(blob);
-                        btn.innerText = "播放錄音";
-                        btn.classList.add('has-audio');
-                    } else {
-                        btn.innerText = "錄音練習";
-                    }
+                    const blob = new Blob(audioChunks, { type: 'audio/webm' });
+                    if (userAudioUrl) URL.revokeObjectURL(userAudioUrl);
+                    userAudioUrl = URL.createObjectURL(blob);
+                    btn.innerText = "播放錄音";
+                    stream.getTracks().forEach(t => t.stop());
                 };
                 mediaRecorder.start();
                 isRecording = true;
-                btn.innerText = "停止錄音";
-                btn.classList.add('recording-active');
-                document.getElementById('btn-replay').disabled = true;
+                btn.innerText = "結束錄音";
+                btn.classList.add('recording');
             } catch (e) {
-                alert("麥克風存取失敗。");
+                alert("麥克風存取失敗，請確認瀏覽器權限。");
             }
         }
 
         function resetRecordState() {
             const btn = document.getElementById('btn-record');
-            if (isRecording) {
-                if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
-                if (audioStream) audioStream.getTracks().forEach(t => t.stop());
-                isRecording = false;
-            }
-            if (currentRecordUrl) {
-                URL.revokeObjectURL(currentRecordUrl);
-                currentRecordUrl = null;
-            }
-            recordedChunks = [];
-            btn.innerText = "錄音練習";
-            btn.classList.remove('has-audio', 'recording-active');
-            btn.disabled = false;
+            if (isRecording && mediaRecorder) mediaRecorder.stop();
+            isRecording = false;
+            if (userAudioUrl) URL.revokeObjectURL(userAudioUrl);
+            userAudioUrl = null;
+            btn.innerText = "開始錄音";
+            btn.classList.remove('recording');
         }
 
-        // 串接 SRS API 的評分功能
         async function submitRating(score) {
-            const currentSentenceId = sentences[currentIndex].id;
-            
-            clearTimeout(playTwiceTimeout);
+            const s = sentences[currentIndex];
             globalAudioPlayer.pause();
-            resetRecordState();
-            setAllButtonsDisabled(true);
-
+            
             const formData = new FormData();
-            formData.append('sentence_id', currentSentenceId);
+            formData.append('sentence_id', s.id);
             formData.append('score', score);
 
             try {
-                // 送出資料給 SRS API
-                const response = await fetch('srs_api.php', { method: 'POST', body: formData });
-                const result = await response.json();
-                if (!result.success) console.error("SRS 記錄失敗:", result.error);
-            } catch (err) {
-                console.error("API 連線異常:", err);
-            }
+                await fetch('srs_api.php', { method: 'POST', body: formData });
+            } catch (err) { console.error("評分上傳失敗:", err); }
             
             currentIndex++;
             if (currentIndex < sentences.length) {
                 loadCard(currentIndex);
-                setAllButtonsDisabled(false);
             } else {
-                document.getElementById('card-area').innerHTML = "<div class='content-jp-plain' style='display:block;'>今日複習完成！</div>";
+                document.getElementById('card-area').innerHTML = "<div class='content-jp-plain' style='display:block;'>今日複習完成</div>";
                 document.getElementById('instruction-text').innerText = "";
-                document.getElementById('action-group').style.display = 'none';
+                document.querySelector('.tool-bar').style.display = 'none';
+                document.getElementById('segment-container').style.display = 'none';
+                document.getElementById('srs-panel').style.display = 'none';
             }
         }
     </script>
