@@ -64,6 +64,45 @@ PROMPT;
     }
 
     /**
+     * 核心功能 2：隨機推薦高頻實用句型
+     * @return array 解析後的陣列資料
+     * @throws Exception 當 API 呼叫失敗時拋出例外
+     */
+    public function generateRecommendation() {
+        if (empty($this->apiKey)) {
+            throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        }
+
+        $prompt = <<<PROMPT
+你是一位精通中日雙語的資深母語教師與語料庫專家。請隨機挑選一個「生活、職場、旅遊或社交中最常用、最實用，但外國學習者常忽略」的日文句型（難度約 N5 到 N3 之間），自行擬定一句母語人士常用的母句，並進行語意解構，接著自動生成 3 句替換單字的練習句。
+
+【原則】
+1. 實用至上：必須是日本人每天都在用的句型（例如：委託、婉拒、確認、緩解尷尬的客套話等）。
+2. 避免冷門：不要給太像教科書死板的文法，要給有「真實語境」的句子。
+
+【格式與標籤嚴格限制 (CRITICAL)】
+1. 只有在「日文」欄位裡的漢字才可以使用 <ruby> 與 <rt> 標籤。
+2. 中文翻譯、句型公式與文法解說必須是「純文字」，絕對不可包含 HTML 標籤。
+3. 嚴格回傳 JSON 物件，開頭與結尾直接是大括號 {}，不要包含 ```json 標記。
+
+【JSON 結構】
+{
+  "original_input": "AI 隨機推薦：請在這裡用繁體中文簡述情境 (例如: 委婉拒絕邀約)",
+  "translated_jp_html": "標準日文翻譯 (含 ruby)",
+  "translated_jp_plain": "標準日文翻譯 (純文字)",
+  "translated_tw": "繁體中文翻譯 (純文字)",
+  "pattern_formula": "提取出的句型公式 (純文字)",
+  "grammar_point": "文法解說 (純文字)",
+  "practice_sentences": [
+    {"jp_html": "衍生句1(含ruby)", "jp_plain": "衍生句1(純文字)", "tw": "中文翻譯1(純文字)"}
+  ]
+}
+PROMPT;
+
+        return $this->callGeminiApi($prompt);
+    }
+
+    /**
      * 未來擴充準備：您可以隨時在這裡新增更多方法
      * 例如 public function generateVocabSwaps($pattern) { ... }
      */
@@ -104,12 +143,32 @@ PROMPT;
         if ($httpCode === 200) {
             $responseData = json_decode($response, true);
             if (isset($responseData['candidates'][0]['content']['parts'][0]['text'])) {
+                
                 $rawJson = $responseData['candidates'][0]['content']['parts'][0]['text'];
+                
+                // 🚀 關鍵淨化器：自動清除 Gemini 亂加的標記
+                $rawJson = trim($rawJson);
+                
+                // 判斷是否以三個反引號開頭
+                if (strpos(trim($rawJson), '```') === 0) {
+                    // 移除開頭的標記（處理 ``` 或 ```json 並移除後隨空白）
+                    $rawJson = preg_replace('/^[`]{3}(?:json)?\s*/i', '', trim($rawJson));
+                    
+                    // 移除結尾的標記（移除結尾的 ``` 及其前置空白）
+                    $rawJson = preg_replace('/\s*[`]{3}$/', '', $rawJson);
+                    
+                    // 再次去除前後空白確保乾淨
+                    $rawJson = trim($rawJson);
+                }
+
                 $result = json_decode($rawJson, true);
+                
                 if (json_last_error() === JSON_ERROR_NONE) {
                     return $result;
                 }
-                throw new Exception("Gemini 回傳的 JSON 格式錯誤：" . json_last_error_msg());
+                
+                // 錯誤顯影劑：如果解析失敗，印出原始內容方便除錯
+                throw new Exception("JSON 格式錯誤：" . json_last_error_msg() . "。AI 回傳內容：" . htmlspecialchars($rawJson));
             }
         }
         

@@ -55,6 +55,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     }
 }
 
+// 處理「AI 靈感推薦」的請求
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'recommend') {
+    try {
+        // 直接呼叫我們剛寫好的推薦函數，不需要傳入句子
+        $resultData = $aiService->generateRecommendation();
+    } catch (Exception $e) {
+        $errorMessage = "靈感生成失敗：" . $e->getMessage();
+    }
+}
+
 // 撈取目前的候補清單數量
 $waitlistCount = $pdo->query("SELECT COUNT(*) FROM waitlist WHERE status = 0")->fetchColumn();
 ?>
@@ -278,6 +288,16 @@ $waitlistCount = $pdo->query("SELECT COUNT(*) FROM waitlist WHERE status = 0")->
                     <span style="font-size: 0.85rem; font-weight: 600; color: var(--text-muted); white-space: nowrap;">進階生成條件 (選填)</span>
                     <input type="text" name="custom_prompt" placeholder="例如：限用 N5 單字、加入「咖啡廳」場景...">
                 </div>
+                <div style="margin-top: 16px; display: flex; justify-content: flex-end;">
+                    <button type="button" class="btn" style="background: transparent; color: var(--primary-color); border: 1px solid var(--primary-color); padding: 8px 16px; font-size: 0.9rem;" onclick="triggerRecommendation()">
+                        <svg class="icon" viewBox="0 0 24 24" style="margin-right: 6px;">
+                            <path d="M9 21h6"></path>
+                            <path d="M10 21v-2c0-1.1.9-2 2-2h0c1.1 0 2 .9 2 2v2"></path>
+                            <path d="M12 17c-2.76 0-5-2.24-5-5 0-1.42.59-2.7 1.54-3.61C9.47 7.49 10 6.27 10 5c0-1.1.9-2 2-2h0c1.1 0 2 .9 2 2 0 1.27.53 2.49 1.46 3.39C16.41 9.3 17 10.58 17 12c0 2.76-2.24 5-5 5z"></path>
+                        </svg>
+                        不知道查什麼？給點靈感
+                    </button>
+                </div>
             </form>
         </div>
 
@@ -381,6 +401,24 @@ $waitlistCount = $pdo->query("SELECT COUNT(*) FROM waitlist WHERE status = 0")->
             } else {
                 alert("您的瀏覽器尚未支援語音辨識功能，請使用文字輸入。");
             }
+        }
+
+        // 🌟 觸發 AI 靈感推薦
+        function triggerRecommendation() {
+            showLoading(); // 顯示轉轉圈
+            
+            // 動態建立一個隱藏表單送出請求
+            const form = document.createElement('form');
+            form.method = 'POST';
+            
+            const actionInput = document.createElement('input');
+            actionInput.type = 'hidden';
+            actionInput.name = 'action';
+            actionInput.value = 'recommend';
+            
+            form.appendChild(actionInput);
+            document.body.appendChild(form);
+            form.submit();
         }
     </script>
 </body>
