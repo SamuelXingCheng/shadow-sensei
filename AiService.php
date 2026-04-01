@@ -65,25 +65,32 @@ PROMPT;
 
     /**
      * 核心功能 2：隨機推薦高頻實用句型
+     * @param string $customPrompt 使用者自訂的生成條件 (選填)
      * @return array 解析後的陣列資料
      * @throws Exception 當 API 呼叫失敗時拋出例外
      */
-    public function generateRecommendation() {
+    public function generateRecommendation($customPrompt = '') {
         if (empty($this->apiKey)) {
             throw new Exception("系統錯誤：找不到 Gemini API Key。");
         }
 
+        $extraRule = "";
+        if (!empty($customPrompt)) {
+            $extraRule = "3. 【特別客製化條件】：使用者特別指示「{$customPrompt}」。請務必在挑選情境與生成練習句時，嚴格貫徹此條件。";
+        }
+
         $prompt = <<<PROMPT
-你是一位精通中日雙語的資深母語教師與語料庫專家。請隨機挑選一個「生活、職場、旅遊或社交中最常用、最實用，但外國學習者常忽略」的日文句型（難度約 N5 到 N3 之間），自行擬定一句母語人士常用的母句，並進行語意解構，接著自動生成 3 句替換單字的練習句。
+你是一位精通中日雙語的資深母語教師。請隨機挑選一個「生活、職場、旅遊或社交中最常用，但外國學習者常忽略」的日文句型（難度約 N5 到 N3 之間），擬定一句常用母句並解構，接著生成 3 句練習句。
 
 【原則】
-1. 實用至上：必須是日本人每天都在用的句型（例如：委託、婉拒、確認、緩解尷尬的客套話等）。
+1. 實用至上：必須是日本人每天都在用的句型（例如：委託、婉拒、確認、緩解尷尬等）。
 2. 避免冷門：不要給太像教科書死板的文法，要給有「真實語境」的句子。
+{$extraRule}
 
 【格式與標籤嚴格限制 (CRITICAL)】
 1. 只有在「日文」欄位裡的漢字才可以使用 <ruby> 與 <rt> 標籤。
 2. 中文翻譯、句型公式與文法解說必須是「純文字」，絕對不可包含 HTML 標籤。
-3. 嚴格回傳 JSON 物件，開頭與結尾直接是大括號 {}，不要包含 ```json 標記。
+3. 嚴格回傳 JSON 物件，開頭與結尾直接是大括號 {}，絕對不要包含 ```json 標記。
 
 【JSON 結構】
 {
