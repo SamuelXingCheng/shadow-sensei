@@ -37,14 +37,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 if (!$waitlistItem) continue;
 
                 $aiExplanation = "【公式】" . $waitlistItem['pattern_formula'] . "\n" . $waitlistItem['grammar_point'];
-
-                $currentMaxSort += 10;
                 $insertStmt = $pdo->prepare("INSERT INTO sentences (lesson_id, target_lang, jp_plain, jp_html, tw_translation, ai_explanation, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?)");
-                $insertStmt->execute([
-                    $lessonId, CURRENT_LANG, $waitlistItem['translated_jp_plain'], $waitlistItem['translated_jp_html'],
-                    $waitlistItem['translated_tw'], $aiExplanation, $currentMaxSort
-                ]);
 
+                // 核心防護：判斷是否為「單字壓縮特訓」
+                $isVocabCompression = (strpos($waitlistItem['original_input'], '單字壓縮特訓') !== false);
+
+                // 若為一般句型，才將主句寫入資料庫
+                if (!$isVocabCompression) {
+                    $currentMaxSort += 10;
+                    $insertStmt->execute([
+                        $lessonId, CURRENT_LANG, $waitlistItem['translated_jp_plain'], $waitlistItem['translated_jp_html'],
+                        $waitlistItem['translated_tw'], $aiExplanation, $currentMaxSort
+                    ]);
+                }
+
+                // 處理衍生練習句
                 $practiceSentences = json_decode($waitlistItem['practice_sentences'], true);
                 if (is_array($practiceSentences)) {
                     foreach ($practiceSentences as $ps) {
@@ -168,11 +175,12 @@ $lessons = $stmtL->fetchAll();
             </div>
         </div>
         <div class="navbar-nav">
-            <a href="dashboard.php" class="nav-link">AI 查詢台</a>
-            <a href="waitlist.php" class="nav-link active">候補清單<span class="badge"><?= $waitlistCount ?></span></a>
-            <a href="index.php" class="nav-link">核心特訓</a>
-            <a href="review.php" class="nav-link">智能複習</a>
-            <a href="audio_manager.php" class="nav-link">語音管理</a>
+            <a href="dashboard.php" class="nav-link">處理中樞</a>
+            <a href="waitlist.php" class="nav-link active">資料歸檔<span class="badge"><?= $waitlistCount ?></span></a>
+            <a href="index.php" class="nav-link">系統特訓</a>
+            <a href="review.php" class="nav-link">排程複習</a>
+            <a href="vocab_manager.php" class="nav-link">單字金庫</a>
+            <a href="audio_manager.php" class="nav-link">資產管理</a>
         </div>
     </nav>
 
@@ -235,19 +243,22 @@ $lessons = $stmtL->fetchAll();
             </form>
         <?php else: ?>
             <div class="empty-state">
-                <h3 style="margin-top: 0; color: var(--text-main);">目前沒有<?= CURRENT_LANG === 'ja' ? '日文' : '英文' ?>候補句型</h3>
-                <p>請前往「AI 查詢台」搜尋並收集您感興趣的語境。</p>
-                <a href="dashboard.php" class="btn">前往 AI 查詢台</a>
+                <h3 style="margin-top: 0; color: var(--text-main);">目前沒有<?= CURRENT_LANG === 'ja' ? '日文' : '英文' ?>候補項目</h3>
+                <p>請前往「處理中樞」執行資料解析以建立新內容。</p>
+                <a href="dashboard.php" class="btn">前往處理中樞</a>
             </div>
         <?php endif; ?>
     </div>
 
     <script>
-        document.getElementById('selectAll')?.addEventListener('change', function(e) {
-            document.querySelectorAll('.item-checkbox').forEach(cb => {
-                cb.checked = e.target.checked;
+        const selectAllCheckbox = document.getElementById('selectAll');
+        if (selectAllCheckbox) {
+            selectAllCheckbox.addEventListener('change', function(e) {
+                document.querySelectorAll('.item-checkbox').forEach(cb => {
+                    cb.checked = e.target.checked;
+                });
             });
-        });
+        }
 
         function toggleNewLessonInput() {
             const select = document.getElementById('lessonSelect');

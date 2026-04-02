@@ -3,12 +3,26 @@ require_once 'db.php';
 $config = require 'config.php';
 require_once 'AiService.php'; 
 
-// 型態安全防護網 (防止 AI 擅自將字串欄位變成陣列)
+// 型態安全防護網
 function safeString($value) {
-    if (is_array($value)) {
-        return implode(' / ', $value);
-    }
+    if (is_array($value)) return implode(' / ', $value);
     return (string)$value;
+}
+
+// 安全解析 JSON 陣列 (防止引號跳脫錯誤)
+function safeParseJsonArray($jsonStr) {
+    $decoded = json_decode($jsonStr, true);
+    if (json_last_error() !== JSON_ERROR_NONE) {
+        $decoded = json_decode(stripslashes($jsonStr), true);
+    }
+    if (!is_array($decoded)) {
+        if (is_string($decoded) && trim($decoded) !== '') {
+            $decoded = array_map('trim', explode(',', $decoded));
+        } else {
+            $decoded = [];
+        }
+    }
+    return $decoded;
 }
 
 $aiService = new AiService($config);
@@ -19,13 +33,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     try {
         $base64 = $_POST['image_base64'] ?? '';
         $mimeType = $_POST['mime_type'] ?? 'image/jpeg';
-        
         if (empty($base64)) throw new Exception("未接收到影像資料。");
-        
-        if (strpos($base64, ',') !== false) {
-            $base64 = explode(',', $base64)[1];
-        }
-        
+        if (strpos($base64, ',') !== false) $base64 = explode(',', $base64)[1];
         $extractedText = $aiService->extractTextFromImage($base64, $mimeType);
         echo json_encode(['success' => true, 'text' => $extractedText]);
     } catch (Exception $e) {
@@ -45,6 +54,37 @@ $customPromptPlaceholder = (CURRENT_LANG === 'en') ? '例如：限用 CEFR B1 �
 $quickRegen1Text = (CURRENT_LANG === 'en') ? '請使用更基礎的單字 (A1程度)' : '請使用更基礎的單字 (N5程度)';
 $quickRegen2Text = (CURRENT_LANG === 'en') ? '請使用進階商務單字 (B2程度)' : '請使用進階商務單字 (N2程度)';
 $quickRegen3Text = (CURRENT_LANG === 'en') ? '請改用極度正式的商務用語' : '請改用極度禮貌的商務敬語';
+
+// 處理「直接存入單字金庫」的請求
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'save_vocab_direct') {
+    $text = $_POST['vocab_text'] ?? '';
+    $words = preg_split('/[,\n、\s]+/', $text);
+    $words = array_filter(array_map('trim', $words));
+    $addedCount = 0;
+    
+    if (!empty($words)) {
+        try {
+            $pdo->beginTransaction();
+            $stmt = $pdo->prepare("
+                INSERT IGNORE INTO vocabulary (target_lang, word, reading, meaning, sentence_count, last_used_at) 
+                VALUES (?, ?, '', '', 0, NOW())
+            ");
+            foreach ($words as $w) {
+                if (mb_strlen($w) > 0) {
+                    $stmt->execute([CURRENT_LANG, $w]);
+                    if ($stmt->rowCount() > 0) $addedCount++;
+                }
+            }
+            $pdo->commit();
+            $successMessage = "已將 {$addedCount} 個單字直接建檔存入金庫。";
+        } catch (Exception $e) {
+            $pdo->rollBack();
+            $errorMessage = "寫入失敗：" . $e->getMessage();
+        }
+    } else {
+        $errorMessage = "沒有偵測到可存入的單字。";
+    }
+}
 
 // 處理「儲存至候補清單」與「更新單字金庫」的請求
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'save') {
@@ -68,27 +108,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             $practiceSentencesJsonToSave
         ]);
 
-        // 2. 更新單字金庫 (Vocabulary Bank) - 強化容錯機制
-        $usedWordsJson = $_POST['used_words_json'] ?? '[]';
-        
-        $usedWords = json_decode($usedWordsJson, true);
-        if (json_last_error() !== JSON_ERROR_NONE) {
-            $usedWords = json_decode(stripslashes($usedWordsJson), true);
-        }
+        // 2. 更新單字金庫 (Vocabulary Bank) - 雙重打撈
+        $usedWords = safeParseJsonArray($_POST['used_words_json'] ?? '[]');
+        $missedWords = safeParseJsonArray($_POST['missed_words_json'] ?? '[]');
 
-        if (!is_array($usedWords)) {
-            if (is_string($usedWords) && trim($usedWords) !== '') {
-                $usedWords = array_map('trim', explode(',', $usedWords));
-            } else {
-                $usedWords = [];
-            }
-        }
-
+        // 寫入「已使用」單字 (增加句數覆蓋率)
         if (!empty($usedWords)) {
             foreach ($usedWords as $word) {
                 $word = trim($word);
                 if (empty($word)) continue;
-                
                 $vStmt = $pdo->prepare("
                     INSERT INTO vocabulary (target_lang, word, reading, meaning, sentence_count, last_used_at) 
                     VALUES (?, ?, '', '', 1, NOW()) 
@@ -99,9 +127,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 $vStmt->execute([CURRENT_LANG, $word]);
             }
         }
+        
+        // 寫入「未涵蓋」單字 (僅建檔，句數覆蓋率為 0)
+        if (!empty($missedWords)) {
+            foreach ($missedWords as $word) {
+                $word = trim($word);
+                if (empty($word)) continue;
+                $vStmt = $pdo->prepare("
+                    INSERT IGNORE INTO vocabulary (target_lang, word, reading, meaning, sentence_count, last_used_at) 
+                    VALUES (?, ?, '', '', 0, NOW())
+                ");
+                $vStmt->execute([CURRENT_LANG, $word]);
+            }
+        }
 
         $pdo->commit();
-        $successMessage = "資料已成功歸檔至候補清單，單字庫同步更新。";
+        $successMessage = "資料已成功歸檔至候補清單，涵蓋與遺珠單字皆已同步存入金庫。";
     } catch (Exception $e) {
         $pdo->rollBack();
         $errorMessage = "系統寫入失敗：" . $e->getMessage();
@@ -258,15 +299,14 @@ $waitlistCount = $stmtWl->fetchColumn();
     <div class="container">
         
         <div style="display: flex; justify-content: flex-end; margin-bottom: 24px;">
-            <a href="audio_manager.php" class="btn btn-secondary" style="font-size: 0.9rem; padding: 8px 16px;">
-                進入語音資產管理
+            <a href="vocab_manager.php" class="btn btn-secondary" style="font-size: 0.9rem; padding: 8px 16px;">
+                進入單字金庫管理
             </a>
         </div>
 
         <?php if ($successMessage): ?>
             <div class='alert alert-success' style="display: flex; justify-content: space-between; align-items: center;">
                 <span><?= $successMessage ?></span>
-                <a href="waitlist.php" class="btn btn-success" style="padding: 6px 12px; font-size: 0.85rem;">前往資料歸檔</a>
             </div>
         <?php endif; ?>
         <?php if ($errorMessage) echo "<div class='alert alert-error'>{$errorMessage}</div>"; ?>
@@ -312,6 +352,10 @@ $waitlistCount = $stmtWl->fetchColumn();
                     <button type="button" class="btn btn-primary" style="flex: 1;" onclick="routeToAction('vocab_compress')">送入單字壓縮引擎</button>
                     <button type="button" class="btn btn-secondary" style="flex: 1;" onclick="routeToAction('search')">送入句型解構引擎</button>
                 </div>
+                
+                <div style="margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--border-color);">
+                    <button type="button" class="btn btn-success" style="width: 100%;" onclick="routeToAction('save_vocab_direct')">僅直接存入單字金庫 (不生成句子)</button>
+                </div>
             </div>
         </div>
 
@@ -322,6 +366,7 @@ $waitlistCount = $stmtWl->fetchColumn();
             <input type="hidden" name="lesson_context" id="routeContext1">
             <input type="hidden" name="custom_prompt" id="routeContext2">
             <input type="hidden" name="generate_count" id="routeCount">
+            <input type="hidden" name="vocab_text" id="routeVocabText">
         </form>
 
         <div class="card">
@@ -422,6 +467,7 @@ $waitlistCount = $stmtWl->fetchColumn();
                     <input type="hidden" name="grammar_point" value="<?= htmlspecialchars(safeString($resultData['grammar_point']), ENT_QUOTES, 'UTF-8') ?>">
                     
                     <input type="hidden" name="used_words_json" value="<?= htmlspecialchars(json_encode($resultData['usage_analysis']['used_words'] ?? [], JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8') ?>">
+                    <input type="hidden" name="missed_words_json" value="<?= htmlspecialchars(json_encode($resultData['usage_analysis']['missed_words'] ?? [], JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8') ?>">
 
                     <div class="result-section">
                         <div class="section-title">生成資料庫明細</div>
@@ -451,7 +497,6 @@ $waitlistCount = $stmtWl->fetchColumn();
     </div>
 
     <script>
-        // 歷史紀錄系統
         const HISTORY_KEY = 'ai_prompt_history_<?= CURRENT_LANG ?>';
 
         function loadHistory() {
@@ -528,7 +573,6 @@ $waitlistCount = $stmtWl->fetchColumn();
             form.submit();
         }
 
-        // 視覺擷取引擎 (OCR) 處理邏輯
         function previewAndProcessImage(input) {
             if (input.files && input.files[0]) {
                 const file = input.files[0];
@@ -565,7 +609,6 @@ $waitlistCount = $stmtWl->fetchColumn();
             }
         }
 
-        // 路由發射台邏輯
         function routeToAction(actionType) {
             const textContent = document.getElementById('extractedText').value.trim();
             const contextContent = document.getElementById('commonContext').value.trim();
@@ -577,17 +620,22 @@ $waitlistCount = $stmtWl->fetchColumn();
             }
 
             document.getElementById('routeAction').value = actionType;
-            document.getElementById('routeCount').value = genCount;
-
+            
             if (actionType === 'vocab_compress') {
                 document.getElementById('routeVocab').value = textContent;
                 document.getElementById('routeContext1').value = contextContent;
+                document.getElementById('routeCount').value = genCount;
+                showLoading();
             } else if (actionType === 'search') {
                 document.getElementById('routeSentence').value = textContent;
                 document.getElementById('routeContext2').value = contextContent;
+                document.getElementById('routeCount').value = genCount;
+                showLoading();
+            } else if (actionType === 'save_vocab_direct') {
+                document.getElementById('routeVocabText').value = textContent;
+                // 此處不需 Loading 畫面，因為處理速度極快
             }
 
-            showLoading();
             document.getElementById('routingForm').submit();
         }
     </script>
