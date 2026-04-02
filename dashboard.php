@@ -3,7 +3,7 @@ require_once 'db.php';
 $config = require 'config.php';
 require_once 'AiService.php'; 
 
-// 🚀 新增：型態安全防護網 (防止 AI 擅自將字串欄位變成陣列)
+// 型態安全防護網 (防止 AI 擅自將字串欄位變成陣列)
 function safeString($value) {
     if (is_array($value)) {
         return implode(' / ', $value);
@@ -46,9 +46,11 @@ $quickRegen1Text = (CURRENT_LANG === 'en') ? '請使用更基礎的單字 (A1程
 $quickRegen2Text = (CURRENT_LANG === 'en') ? '請使用進階商務單字 (B2程度)' : '請使用進階商務單字 (N2程度)';
 $quickRegen3Text = (CURRENT_LANG === 'en') ? '請改用極度正式的商務用語' : '請改用極度禮貌的商務敬語';
 
-// 處理「儲存至候補清單」的請求
+// 處理「儲存至候補清單」與「更新單字金庫」的請求
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'save') {
     try {
+        $pdo->beginTransaction();
+
         $selectedPractice = $_POST['selected_practice'] ?? [];
         $finalPracticeArray = [];
         foreach ($selectedPractice as $jsonStr) {
@@ -57,6 +59,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         }
         $practiceSentencesJsonToSave = json_encode($finalPracticeArray, JSON_UNESCAPED_UNICODE);
 
+        // 1. 儲存至候補清單
         $stmt = $pdo->prepare("INSERT INTO waitlist (target_lang, original_input, translated_jp_html, translated_jp_plain, translated_tw, pattern_formula, grammar_point, practice_sentences) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
         $stmt->execute([
             CURRENT_LANG, 
@@ -64,8 +67,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             $_POST['translated_tw'], $_POST['pattern_formula'], $_POST['grammar_point'],
             $practiceSentencesJsonToSave
         ]);
-        $successMessage = "資料已成功歸檔至候補清單。";
+
+        // 2. 🚀 更新單字金庫 (Vocabulary Bank)
+        $usedWordsJson = $_POST['used_words_json'] ?? '[]';
+        $usedWords = json_decode($usedWordsJson, true);
+
+        if (is_array($usedWords)) {
+            foreach ($usedWords as $word) {
+                $word = trim($word);
+                if (empty($word)) continue;
+                
+                // 使用 ON DUPLICATE KEY UPDATE 同步更新計數
+                $vStmt = $pdo->prepare("
+                    INSERT INTO vocabulary (target_lang, word, sentence_count, last_used_at) 
+                    VALUES (?, ?, 1, NOW()) 
+                    ON DUPLICATE KEY UPDATE 
+                    sentence_count = sentence_count + 1,
+                    last_used_at = NOW()
+                ");
+                $vStmt->execute([CURRENT_LANG, $word]);
+            }
+        }
+
+        $pdo->commit();
+        $successMessage = "資料已成功歸檔至候補清單，單字庫同步更新。";
     } catch (Exception $e) {
+        $pdo->rollBack();
         $errorMessage = "系統寫入失敗：" . $e->getMessage();
     }
 }
@@ -104,9 +131,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     }
 }
 
+// 取得候補清單數量
 $stmtWl = $pdo->prepare("SELECT COUNT(*) FROM waitlist WHERE status = 0 AND target_lang = ?");
 $stmtWl->execute([CURRENT_LANG]);
 $waitlistCount = $stmtWl->fetchColumn();
+
+// 取得單字金庫資料 (以頻率排序，最多顯示 50 個供快速點選)
+$vBankStmt = $pdo->prepare("SELECT * FROM vocabulary WHERE target_lang = ? ORDER BY sentence_count DESC LIMIT 50");
+$vBankStmt->execute([CURRENT_LANG]);
+$vBankItems = $vBankStmt->fetchAll();
 ?>
 <!DOCTYPE html>
 <html lang="zh-TW">
@@ -274,6 +307,35 @@ $waitlistCount = $stmtWl->fetchColumn();
             </div>
         </div>
 
+        <?php if (!empty($vBankItems)): ?>
+        <div class="card" style="border-left: 4px solid var(--success-color);">
+            <h2 class="card-header">單字金庫 (已收錄)</h2>
+            <div style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 12px;">點選下方單字可直接加入「擷取中樞」編輯框，進行再次生成：</div>
+            
+            <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+                <?php foreach ($vBankItems as $item): ?>
+                    <div class="history-pill" onclick="addWordToInput('<?= htmlspecialchars(safeString($item['word']), ENT_QUOTES, 'UTF-8') ?>')" style="padding: 6px 12px; position: relative; padding-right: 35px; margin-bottom: 6px; margin-right: 6px;">
+                        <?= htmlspecialchars(safeString($item['word']), ENT_QUOTES, 'UTF-8') ?>
+                        <span style="position: absolute; right: 8px; font-size: 0.7rem; color: var(--primary-color); font-weight: 700; background: #fff; padding: 1px 4px; border-radius: 4px; border: 1px solid var(--border-color);">
+                            <?= $item['sentence_count'] ?>
+                        </span>
+                    </div>
+                <?php endforeach; ?>
+            </div>
+        </div>
+        <script>
+        function addWordToInput(word) {
+            const editor = document.getElementById('extractedText');
+            const area = document.getElementById('editorArea');
+            if (area.style.display === 'none') area.style.display = 'block';
+            
+            const currentVal = editor.value.trim();
+            editor.value = currentVal ? (currentVal + ", " + word) : word;
+            editor.focus();
+        }
+        </script>
+        <?php endif; ?>
+
         <form id="routingForm" method="POST" style="display: none;">
             <input type="hidden" name="action" id="routeAction">
             <input type="hidden" name="sentence" id="routeSentence">
@@ -317,13 +379,13 @@ $waitlistCount = $stmtWl->fetchColumn();
             <div class="card" id="resultCard">
                 <div class="result-section">
                     <div class="jp-main-text"><?= safeString($resultData['translated_jp_html']) ?></div>
-                    <div class="tw-sub-text"><?= htmlspecialchars(safeString($resultData['translated_tw'])) ?></div>
+                    <div class="tw-sub-text"><?= htmlspecialchars(safeString($resultData['translated_tw']), ENT_QUOTES, 'UTF-8') ?></div>
                 </div>
 
                 <div class="result-section formula-box">
                     <div class="formula-label">系統分析模型</div>
-                    <div class="formula-content"><?= htmlspecialchars(safeString($resultData['pattern_formula'])) ?></div>
-                    <p style="font-size: 0.95rem; color: var(--text-muted); margin: 0;"><?= htmlspecialchars(safeString($resultData['grammar_point'])) ?></p>
+                    <div class="formula-content"><?= htmlspecialchars(safeString($resultData['pattern_formula']), ENT_QUOTES, 'UTF-8') ?></div>
+                    <p style="font-size: 0.95rem; color: var(--text-muted); margin: 0;"><?= htmlspecialchars(safeString($resultData['grammar_point']), ENT_QUOTES, 'UTF-8') ?></p>
                 </div>
 
                 <?php if (!empty($resultData['usage_analysis'])): ?>
@@ -334,7 +396,7 @@ $waitlistCount = $stmtWl->fetchColumn();
                             <div style="margin-bottom: 10px;">
                                 <span style="font-size: 0.85rem; color: var(--success-color); font-weight: 600; margin-right: 8px;">已涵蓋單字：</span>
                                 <?php foreach ($resultData['usage_analysis']['used_words'] as $w): ?>
-                                    <span style="display: inline-block; background: #e3fcef; color: #006644; padding: 4px 10px; border-radius: 4px; font-size: 0.85rem; margin-right: 6px; margin-bottom: 6px; font-weight: 500;"><?= htmlspecialchars(safeString($w)) ?></span>
+                                    <span style="display: inline-block; background: #e3fcef; color: #006644; padding: 4px 10px; border-radius: 4px; font-size: 0.85rem; margin-right: 6px; margin-bottom: 6px; font-weight: 500;"><?= htmlspecialchars(safeString($w), ENT_QUOTES, 'UTF-8') ?></span>
                                 <?php endforeach; ?>
                             </div>
                         <?php endif; ?>
@@ -343,7 +405,7 @@ $waitlistCount = $stmtWl->fetchColumn();
                             <div>
                                 <span style="font-size: 0.85rem; color: var(--danger-color); font-weight: 600; margin-right: 8px;">未涵蓋單字：</span>
                                 <?php foreach ($resultData['usage_analysis']['missed_words'] as $w): ?>
-                                    <span style="display: inline-block; background: #ffebe6; color: #de350b; padding: 4px 10px; border-radius: 4px; font-size: 0.85rem; margin-right: 6px; margin-bottom: 6px; font-weight: 500;"><?= htmlspecialchars(safeString($w)) ?></span>
+                                    <span style="display: inline-block; background: #ffebe6; color: #de350b; padding: 4px 10px; border-radius: 4px; font-size: 0.85rem; margin-right: 6px; margin-bottom: 6px; font-weight: 500;"><?= htmlspecialchars(safeString($w), ENT_QUOTES, 'UTF-8') ?></span>
                                 <?php endforeach; ?>
                             </div>
                         <?php endif; ?>
@@ -354,7 +416,7 @@ $waitlistCount = $stmtWl->fetchColumn();
                     <div class="section-title" style="border:none; margin-bottom: 8px;">參數調整與重試</div>
                     <form method="POST" id="regenerateForm" onsubmit="saveRegenHistory()">
                         <input type="hidden" name="action" value="search">
-                        <input type="hidden" name="sentence" value="<?= htmlspecialchars(safeString($resultData['original_input'])) ?>">
+                        <input type="hidden" name="sentence" value="<?= htmlspecialchars(safeString($resultData['original_input']), ENT_QUOTES, 'UTF-8') ?>">
                         
                         <div style="display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap;">
                             <button type="button" class="quick-btn" onclick="quickRegen('<?= $quickRegen1Text ?>')">基礎單字</button>
@@ -373,12 +435,14 @@ $waitlistCount = $stmtWl->fetchColumn();
 
                 <form method="POST">
                     <input type="hidden" name="action" value="save">
-                    <input type="hidden" name="original_input" value="<?= htmlspecialchars(safeString($resultData['original_input'])) ?>">
-                    <input type="hidden" name="translated_jp_html" value="<?= htmlspecialchars(safeString($resultData['translated_jp_html'])) ?>">
-                    <input type="hidden" name="translated_jp_plain" value="<?= htmlspecialchars(safeString($resultData['translated_jp_plain'])) ?>">
-                    <input type="hidden" name="translated_tw" value="<?= htmlspecialchars(safeString($resultData['translated_tw'])) ?>">
-                    <input type="hidden" name="pattern_formula" value="<?= htmlspecialchars(safeString($resultData['pattern_formula'])) ?>">
-                    <input type="hidden" name="grammar_point" value="<?= htmlspecialchars(safeString($resultData['grammar_point'])) ?>">
+                    <input type="hidden" name="original_input" value="<?= htmlspecialchars(safeString($resultData['original_input']), ENT_QUOTES, 'UTF-8') ?>">
+                    <input type="hidden" name="translated_jp_html" value="<?= htmlspecialchars(safeString($resultData['translated_jp_html']), ENT_QUOTES, 'UTF-8') ?>">
+                    <input type="hidden" name="translated_jp_plain" value="<?= htmlspecialchars(safeString($resultData['translated_jp_plain']), ENT_QUOTES, 'UTF-8') ?>">
+                    <input type="hidden" name="translated_tw" value="<?= htmlspecialchars(safeString($resultData['translated_tw']), ENT_QUOTES, 'UTF-8') ?>">
+                    <input type="hidden" name="pattern_formula" value="<?= htmlspecialchars(safeString($resultData['pattern_formula']), ENT_QUOTES, 'UTF-8') ?>">
+                    <input type="hidden" name="grammar_point" value="<?= htmlspecialchars(safeString($resultData['grammar_point']), ENT_QUOTES, 'UTF-8') ?>">
+                    
+                    <input type="hidden" name="used_words_json" value="<?= htmlspecialchars(json_encode($resultData['usage_analysis']['used_words'] ?? []), ENT_QUOTES, 'UTF-8') ?>">
 
                     <div class="result-section">
                         <div class="section-title">生成資料庫明細</div>
@@ -386,11 +450,11 @@ $waitlistCount = $stmtWl->fetchColumn();
                             <?php foreach ($resultData['practice_sentences'] as $ps): ?>
                                 <label style="display: flex; align-items: flex-start; gap: 12px; padding: 16px; border: 1px solid var(--border-color); border-radius: 4px; cursor: pointer; background: #fafbfc;">
                                     <div style="padding-top: 2px;">
-                                        <input type="checkbox" name="selected_practice[]" value="<?= htmlspecialchars(json_encode($ps, JSON_UNESCAPED_UNICODE)) ?>" checked style="width: 16px; height: 16px; cursor: pointer;">
+                                        <input type="checkbox" name="selected_practice[]" value="<?= htmlspecialchars(json_encode($ps), ENT_QUOTES, 'UTF-8') ?>" checked style="width: 16px; height: 16px; cursor: pointer;">
                                     </div>
                                     <div style="flex-grow: 1;">
                                         <div style="font-size: 1.15rem; font-weight: 600; margin-bottom: 4px;"><?= safeString($ps['jp_html']) ?></div>
-                                        <div style="font-size: 0.95rem; color: var(--text-muted);"><?= htmlspecialchars(safeString($ps['tw'])) ?></div>
+                                        <div style="font-size: 0.95rem; color: var(--text-muted);"><?= htmlspecialchars(safeString($ps['tw']), ENT_QUOTES, 'UTF-8') ?></div>
                                     </div>
                                 </label>
                             <?php endforeach; ?>
