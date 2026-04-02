@@ -4,23 +4,19 @@ require_once 'db.php';
 $successMessage = '';
 $errorMessage = '';
 
-// 1. 取得候補清單數量 (供導航列徽章使用)
 $stmtWl = $pdo->prepare("SELECT COUNT(*) FROM waitlist WHERE status = 0 AND target_lang = ?");
 $stmtWl->execute([CURRENT_LANG]);
 $waitlistCount = $stmtWl->fetchColumn();
 
-// 2. 判斷當前語言名稱
 $langName = (CURRENT_LANG === 'en') ? '英文' : '日文';
 
-// 3. 處理刪除請求
+// 1. 處理刪除請求
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'delete') {
     $deleteId = intval($_POST['delete_id']);
     if ($deleteId > 0) {
         try {
             $pdo->beginTransaction();
-            // 先刪除該句子的學習進度，避免孤兒資料
             $pdo->prepare("DELETE FROM user_progress WHERE sentence_id = ?")->execute([$deleteId]);
-            // 再刪除句子本身
             $pdo->prepare("DELETE FROM sentences WHERE id = ?")->execute([$deleteId]);
             $pdo->commit();
             $successMessage = "句子已成功刪除。";
@@ -31,9 +27,50 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     }
 }
 
-// 4. 取得資料 (🚀 加入 CURRENT_LANG 隔離)
+// 2. 🚀 新增：處理批次移動課程請求
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'move_lessons') {
+    $moveIds = $_POST['sentence_ids'] ?? [];
+    $targetLessonId = intval($_POST['target_lesson_id'] ?? 0);
+
+    if (!empty($moveIds) && $targetLessonId > 0) {
+        try {
+            $pdo->beginTransaction();
+            // 動態產生問號佔位符 (?, ?, ?)
+            $placeholders = implode(',', array_fill(0, count($moveIds), '?'));
+            $params = array_merge([$targetLessonId], $moveIds);
+            
+            $stmt = $pdo->prepare("UPDATE sentences SET lesson_id = ? WHERE id IN ($placeholders)");
+            $stmt->execute($params);
+            
+            $pdo->commit();
+            $successMessage = "成功將 " . count($moveIds) . " 個句子移動至新課程！";
+        } catch (Exception $e) {
+            $pdo->rollBack();
+            $errorMessage = "移動失敗：" . $e->getMessage();
+        }
+    } else {
+        $errorMessage = "請選擇要移動的句子與目標課程。";
+    }
+}
+
+// 3. 取得目前語言的所有課程 (供下拉選單與標籤對應使用)
 try {
-    $stmt = $pdo->prepare("SELECT * FROM sentences WHERE target_lang = ? ORDER BY id DESC");
+    $stmtL = $pdo->prepare("SELECT * FROM lessons WHERE target_lang = ? ORDER BY id ASC");
+    $stmtL->execute([CURRENT_LANG]);
+    $lessons = $stmtL->fetchAll(PDO::FETCH_ASSOC);
+    
+    // 建立 ID對應名稱 的陣列，方便下方快速查詢
+    $lessonMap = [];
+    foreach ($lessons as $l) {
+        $lessonMap[$l['id']] = $l['title'];
+    }
+} catch (Exception $e) {
+    die("課程讀取失敗：" . $e->getMessage());
+}
+
+// 4. 取得資料
+try {
+    $stmt = $pdo->prepare("SELECT * FROM sentences WHERE target_lang = ? ORDER BY lesson_id ASC, sort_order ASC, id DESC");
     $stmt->execute([CURRENT_LANG]);
     $sentences = $stmt->fetchAll(PDO::FETCH_ASSOC);
     
@@ -43,14 +80,41 @@ try {
     die("資料庫讀取失敗：" . $e->getMessage());
 }
 
-// 5. 動態切分演算法 (🚀 支援英文切分)
+// 5. 動態切分演算法
 function getChunks($text, $lang) {
     if ($lang === 'en') {
-        // 英文：以標點符號與空白切分
-        $rawChunks = preg_split('/(?<=[.,?!]\s)/u', $text, -1, PREG_SPLIT_NO_EMPTY);
-        return array_values(array_filter(array_map('trim', $rawChunks), fn($c) => mb_strlen($c, 'UTF-8') > 0));
+        $rawChunks = preg_split('/(?<=[.,?!;:]\s)/u', $text, -1, PREG_SPLIT_NO_EMPTY);
+        $rawChunks = array_values(array_filter(array_map('trim', $rawChunks), fn($c) => mb_strlen($c, 'UTF-8') > 0));
+
+        $chunks = [];
+        foreach ($rawChunks as $rawChunk) {
+            $wordCount = str_word_count($rawChunk);
+            
+            // 🚀 降低門檻：大於 4 個單字就切
+            if ($wordCount > 4) {
+                // 🚀 加入介系詞
+                $subChunks = preg_split('/(?=\b(?:and|but|or|because|so|that|which|who|where|when|if|although|while|to|for|with|in|on|at|about|as)\b)/ui', $rawChunk, -1, PREG_SPLIT_NO_EMPTY);
+                $currentStr = "";
+
+                foreach ($subChunks as $i => $piece) {
+                    $piece = trim($piece);
+                    $currentStr .= ($currentStr === "" ? "" : " ") . $piece;
+                    $currentWordCount = str_word_count($currentStr);
+
+                    // 🚀 降低成段門檻：滿 3 個字即獨立成段
+                    if ($i === count($subChunks) - 1 || $currentWordCount >= 3) {
+                        $chunks[] = trim($currentStr);
+                        $currentStr = "";
+                    }
+                }
+            } else {
+                $chunks[] = $rawChunk;
+            }
+        }
+        return array_values(array_filter($chunks, fn($c) => mb_strlen($c, 'UTF-8') > 0));
+        
     } else {
-        // 日文：以標點符號與常見助詞切分
+        // ... (日文的邏輯保持不變) ...
         $rawChunks = preg_split('/(?<=[、。？！\s　])/u', $text, -1, PREG_SPLIT_NO_EMPTY);
         $rawChunks = array_values(array_filter(array_map('trim', $rawChunks), fn($c) => mb_strlen($c, 'UTF-8') > 0));
 
@@ -75,7 +139,7 @@ function getChunks($text, $lang) {
 // 6. 數據分析與狀態盤點
 $allUniqueTexts = [];
 $tableData = [];
-$localCacheCount = 0; // 計算屬於目前語言的有效快取數量
+$localCacheCount = 0;
 
 foreach ($sentences as $s) {
     $text = trim($s['jp_plain']);
@@ -84,7 +148,6 @@ foreach ($sentences as $s) {
     $isReady = true;
     $missingCount = 0;
 
-    // 檢查整句 (🚀 動態帶入 TTS_LANG_CODE)
     $hash = md5($text . TTS_LANG_CODE);
     if (!isset($cachedHashes[$hash])) {
         $allUniqueTexts[$text] = true;
@@ -94,7 +157,6 @@ foreach ($sentences as $s) {
         $localCacheCount++;
     }
 
-    // 檢查分段
     $chunks = getChunks($text, CURRENT_LANG);
     if (count($chunks) > 1) {
         foreach ($chunks as $chunk) {
@@ -111,6 +173,7 @@ foreach ($sentences as $s) {
 
     $tableData[] = [
         'id' => $s['id'],
+        'lesson_id' => $s['lesson_id'], // 記錄課程 ID
         'jp_html' => $s['jp_html'],
         'tw_translation' => $s['tw_translation'],
         'is_ready' => $isReady,
@@ -143,11 +206,11 @@ $totalNeeds = $localCacheCount + count($missingTasks);
         .nav-link:hover, .nav-link.active { color: var(--primary-color); font-weight: 600; }
         .badge { background-color: #e9f2ff; color: var(--primary-color); padding: 2px 8px; border-radius: 12px; font-size: 0.8rem; font-weight: 600; margin-left: 6px; }
 
-        .container { max-width: 900px; margin: 40px auto; padding: 0 20px; }
+        .container { max-width: 1000px; margin: 40px auto; padding: 0 20px; }
         
-        .alert { padding: 12px 16px; border-radius: 4px; margin-bottom: 20px; font-size: 0.95rem; font-weight: 600; }
-        .alert-success { background: #e3fcef; color: #006644; border-left: 4px solid var(--success-color); }
-        .alert-error { background: #ffebe6; color: #de350b; border-left: 4px solid var(--danger-color); }
+        .alert { padding: 12px 16px; border-radius: 4px; margin-bottom: 20px; font-size: 0.95rem; font-weight: 600; border-left: 4px solid transparent; }
+        .alert-success { background: #e3fcef; color: #006644; border-left-color: var(--success-color); }
+        .alert-error { background: #ffebe6; color: #de350b; border-left-color: var(--danger-color); }
 
         .card { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 6px; padding: 32px; box-shadow: 0 1px 3px rgba(9,30,66,0.04); margin-bottom: 24px; }
         .card-header { font-size: 1.2rem; font-weight: 600; margin-top: 0; margin-bottom: 24px; border-bottom: 1px solid var(--border-color); padding-bottom: 12px; display: flex; justify-content: space-between; align-items: center; }
@@ -158,25 +221,33 @@ $totalNeeds = $localCacheCount + count($missingTasks);
         .stat-val.missing { color: var(--danger-color); }
         .stat-label { font-size: 0.8rem; color: var(--text-muted); font-weight: 600; }
 
+        /* 批次操作列樣式 */
+        .bulk-action-bar { background: #fafbfc; border: 1px solid var(--border-color); border-radius: 6px; padding: 12px 20px; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center; }
+        .bulk-controls { display: flex; align-items: center; gap: 10px; }
+        .bulk-controls select { padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 4px; outline: none; font-size: 0.9rem; }
+        .bulk-controls select:focus { border-color: var(--primary-color); }
+
         .btn { padding: 10px 20px; border-radius: 4px; font-weight: 600; cursor: pointer; border: none; font-size: 0.95rem; transition: 0.2s; display: inline-flex; justify-content: center; align-items: center; }
         .btn-primary { background: var(--primary-color); color: white; width: 100%; }
         .btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
         .btn-primary:disabled { background: #a5adba; cursor: not-allowed; }
+        
+        .btn-sm { padding: 6px 12px; font-size: 0.85rem; width: auto; }
         .btn-danger { background: transparent; color: var(--danger-color); border: 1px solid var(--border-color); padding: 6px 12px; font-size: 0.85rem; }
         .btn-danger:hover { background: #ffebe6; border-color: var(--danger-color); }
 
-        /* 進度條設計 */
         .progress-container { display: none; margin-top: 20px; }
         .progress-meta { display: flex; justify-content: space-between; font-size: 0.85rem; font-weight: 600; color: var(--text-muted); margin-bottom: 8px; }
         .progress-bar { width: 100%; height: 10px; background: #ebecf0; border-radius: 4px; overflow: hidden; }
         .progress-fill { height: 100%; background: var(--success-color); width: 0%; transition: width 0.3s ease; }
         .log-box { margin-top: 16px; background: #091e42; color: #36b37e; font-family: monospace; font-size: 0.85rem; padding: 12px; border-radius: 4px; height: 120px; overflow-y: auto; }
 
-        /* 資料表設計 */
         table { width: 100%; border-collapse: collapse; margin-top: 10px; }
-        th, td { padding: 16px 12px; border-bottom: 1px solid var(--border-color); text-align: left; }
+        th, td { padding: 16px 12px; border-bottom: 1px solid var(--border-color); text-align: left; vertical-align: middle; }
         th { font-size: 0.85rem; color: var(--text-muted); font-weight: 600; background: #fafbfc; text-transform: uppercase; letter-spacing: 0.05em; }
         td { font-size: 1rem; color: var(--text-main); }
+        
+        .lesson-badge { display: inline-block; background: #e9f2ff; color: var(--primary-color); font-size: 0.8rem; padding: 4px 8px; border-radius: 4px; font-weight: 600; }
         
         .status-badge { display: inline-block; padding: 4px 8px; border-radius: 3px; font-size: 0.8rem; font-weight: 600; }
         .status-ready { background: #e3fcef; color: #006644; }
@@ -188,10 +259,13 @@ $totalNeeds = $localCacheCount + count($missingTasks);
         @media (max-width: 768px) {
             .stats-grid { grid-template-columns: repeat(2, 1fr); }
             .navbar { flex-direction: column; height: auto; padding: 15px; gap: 10px; }
+            .bulk-action-bar { flex-direction: column; align-items: flex-start; gap: 10px; }
+            .bulk-controls { width: 100%; }
+            .bulk-controls select { flex-grow: 1; }
             table, thead, tbody, th, td, tr { display: block; }
             th { display: none; }
-            td { position: relative; padding-left: 50%; }
-            td:before { position: absolute; left: 12px; font-weight: 600; font-size: 0.85rem; color: var(--text-muted); content: attr(data-label); }
+            td { position: relative; padding-left: 35%; padding-top: 12px; padding-bottom: 12px; }
+            td:before { position: absolute; left: 12px; top: 14px; font-weight: 600; font-size: 0.85rem; color: var(--text-muted); content: attr(data-label); }
         }
     </style>
 </head>
@@ -210,7 +284,7 @@ $totalNeeds = $localCacheCount + count($missingTasks);
             <a href="waitlist.php" class="nav-link">候補清單<span class="badge"><?= $waitlistCount ?></span></a>
             <a href="index.php" class="nav-link">核心特訓</a>
             <a href="review.php" class="nav-link">智能複習</a>
-            <a href="audio_manager.php" class="nav-link active">語音管理</a>
+            <a href="audio_manager.php" class="nav-link active">資產管理</a>
         </div>
     </nav>
 
@@ -219,7 +293,7 @@ $totalNeeds = $localCacheCount + count($missingTasks);
         <?php if ($errorMessage): ?><div class="alert alert-error"><?= $errorMessage ?></div><?php endif; ?>
 
         <div class="card">
-            <h2 class="card-header"><?= $langName ?>資產盤點</h2>
+            <h2 class="card-header"><?= $langName ?>語音資產盤點</h2>
             
             <div class="stats-grid">
                 <div class="stat-box">
@@ -259,13 +333,36 @@ $totalNeeds = $localCacheCount + count($missingTasks);
         </div>
 
         <div class="card" style="padding: 0;">
-            <h2 class="card-header" style="margin: 32px 32px 16px 32px; border-bottom: none; padding-bottom: 0;"><?= $langName ?>句子明細</h2>
+            <h2 class="card-header" style="margin: 32px 32px 16px 32px; border-bottom: none; padding-bottom: 0;">句子編輯與歸屬管理</h2>
+            
+            <form method="POST" id="batchMoveForm" style="margin: 0 32px;"></form>
+
+            <div style="margin: 0 32px;">
+                <div class="bulk-action-bar">
+                    <label style="cursor: pointer; font-weight: 600; font-size: 0.95rem; color: var(--text-main); display: flex; align-items: center; gap: 8px;">
+                        <input type="checkbox" id="selectAll" style="width: 16px; height: 16px;"> 全選本頁
+                    </label>
+                    <div class="bulk-controls">
+                        <input type="hidden" name="action" value="move_lessons" form="batchMoveForm">
+                        <select name="target_lesson_id" required form="batchMoveForm">
+                            <option value="">-- 將選定句子移至課程 --</option>
+                            <?php foreach ($lessons as $lesson): ?>
+                                <option value="<?= $lesson['id'] ?>"><?= htmlspecialchars($lesson['title']) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                        <button type="submit" class="btn btn-primary btn-sm" form="batchMoveForm" onclick="return confirm('確定要將勾選的句子移動到新課程嗎？');">批次轉移</button>
+                    </div>
+                </div>
+            </div>
+
             <div style="overflow-x: auto;">
                 <table>
                     <thead>
                         <tr>
-                            <th width="45%"><?= $langName ?>內容</th>
-                            <th width="30%">中文翻譯</th>
+                            <th width="5%"></th>
+                            <th width="15%">所屬課程</th>
+                            <th width="35%"><?= $langName ?>內容</th>
+                            <th width="20%">中文翻譯</th>
                             <th width="15%">語音狀態</th>
                             <th width="10%">操作</th>
                         </tr>
@@ -273,7 +370,13 @@ $totalNeeds = $localCacheCount + count($missingTasks);
                     <tbody>
                         <?php foreach ($tableData as $row): ?>
                             <tr>
-                                <td data-label="<?= $langName ?>內容" style="font-size: 1.15rem; font-weight: 500;"><?= $row['jp_html'] ?></td>
+                                <td data-label="選取">
+                                    <input type="checkbox" name="sentence_ids[]" value="<?= $row['id'] ?>" class="item-checkbox" form="batchMoveForm" style="width:16px; height:16px; cursor:pointer;">
+                                </td>
+                                <td data-label="所屬課程">
+                                    <span class="lesson-badge"><?= htmlspecialchars($lessonMap[$row['lesson_id']] ?? '未知課程') ?></span>
+                                </td>
+                                <td data-label="<?= $langName ?>內容" style="font-size: 1.1rem; font-weight: 500;"><?= $row['jp_html'] ?></td>
                                 <td data-label="中文翻譯" style="color: var(--text-muted); font-size: 0.95rem;"><?= htmlspecialchars($row['tw_translation']) ?></td>
                                 <td data-label="語音狀態">
                                     <?php if ($row['is_ready']): ?>
@@ -294,7 +397,7 @@ $totalNeeds = $localCacheCount + count($missingTasks);
                         
                         <?php if (empty($tableData)): ?>
                             <tr>
-                                <td colspan="4" style="text-align: center; color: var(--text-muted); padding: 32px;">目前沒有任何<?= $langName ?>句子。</td>
+                                <td colspan="6" style="text-align: center; color: var(--text-muted); padding: 32px;">目前沒有任何<?= $langName ?>句子。</td>
                             </tr>
                         <?php endif; ?>
                     </tbody>
@@ -304,6 +407,13 @@ $totalNeeds = $localCacheCount + count($missingTasks);
     </div>
 
     <script>
+        // 全選功能邏輯
+        document.getElementById('selectAll')?.addEventListener('change', function(e) {
+            document.querySelectorAll('.item-checkbox').forEach(cb => {
+                cb.checked = e.target.checked;
+            });
+        });
+
         const tasks = <?= json_encode($missingTasks) ?>;
         const btnStart = document.getElementById('btn-start');
         const progressArea = document.getElementById('progress-area');
@@ -338,7 +448,6 @@ $totalNeeds = $localCacheCount + count($missingTasks);
                 try {
                     const formData = new FormData();
                     formData.append('text', text);
-                    // 🚀 動態傳遞 TTS_LANG_CODE，讓英文也能獲得標準發音
                     formData.append('lang', '<?= TTS_LANG_CODE ?>');
 
                     const response = await fetch('api.php', { method: 'POST', body: formData });
