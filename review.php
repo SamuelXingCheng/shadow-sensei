@@ -25,21 +25,88 @@ $stmtWl = $pdo->prepare("SELECT COUNT(*) FROM waitlist WHERE status = 0 AND targ
 $stmtWl->execute([CURRENT_LANG]);
 $waitlistCount = $stmtWl->fetchColumn();
 
-$currentMode = $_GET['mode'] ?? 'speaking';
+$currentMode = $_GET['mode'] ?? 'listening'; 
 if (!in_array($currentMode, ['speaking', 'listening'])) {
-    $currentMode = 'speaking';
+    $currentMode = 'listening';
 }
 
-// 🚀 取得目前語言與模式的歷史總時數
+// 🚀 取得精準統計數據 
 try {
-    $stmtTime = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND study_mode = ?");
-    $stmtTime->execute([CURRENT_LANG, $currentMode]);
-    $totalSeconds = (int)$stmtTime->fetchColumn();
-    $totalHours = floor($totalSeconds / 3600);
-    $totalMinutes = floor(($totalSeconds % 3600) / 60);
-    $totalTimeDisplay = "{$totalHours}小時 {$totalMinutes}分";
+    // 1. 目前模式的歷史總時數 (聽力或口說單獨計算)
+    $stmtModeTime = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND study_mode = ?");
+    $stmtModeTime->execute([CURRENT_LANG, $currentMode]);
+    $modeTotalSeconds = (int)$stmtModeTime->fetchColumn();
+    $modeTotalHours = floor($modeTotalSeconds / 3600);
+    $modeTotalMinutes = floor(($modeTotalSeconds % 3600) / 60);
+    $modeTotalTimeDisplay = "{$modeTotalHours}小時 {$modeTotalMinutes}分";
+
+    // 2. 該語言所有模式的歷史總時數 (供 600 小時目標進度條使用)
+    $stmtOverallTime = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ?");
+    $stmtOverallTime->execute([CURRENT_LANG]);
+    $overallTotalSeconds = (int)$stmtOverallTime->fetchColumn();
+    $overallTotalHours = floor($overallTotalSeconds / 3600);
+    $overallTotalMinutes = floor(($overallTotalSeconds % 3600) / 60);
+    
+    // 計算 600 小時的進度百分比
+    $targetHours = 600;
+    $targetSeconds = $targetHours * 3600;
+    $progressPercent = min(100, round(($overallTotalSeconds / $targetSeconds) * 100, 2));
+
+    // 總庫存句子
+    $stmtTotal = $pdo->prepare("SELECT COUNT(*) FROM sentences WHERE target_lang = ?");
+    $stmtTotal->execute([CURRENT_LANG]);
+    $statTotal = (int)$stmtTotal->fetchColumn();
+
+    // 歷史已複習句子
+    $stmtHist = $pdo->prepare("
+        SELECT COUNT(DISTINCT u.sentence_id) 
+        FROM user_progress u 
+        INNER JOIN sentences s ON u.sentence_id = s.id 
+        WHERE s.target_lang = ?
+    ");
+    $stmtHist->execute([CURRENT_LANG]);
+    $statHist = (int)$stmtHist->fetchColumn();
+
+    // 今日聽力數
+    $stmtTodayL = $pdo->prepare("
+        SELECT COUNT(DISTINCT u.sentence_id) 
+        FROM user_progress u 
+        INNER JOIN sentences s ON u.sentence_id = s.id 
+        WHERE s.target_lang = ? 
+          AND u.review_mode = 'listening' 
+          AND DATE(u.last_reviewed_at) = CURDATE()
+    ");
+    $stmtTodayL->execute([CURRENT_LANG]);
+    $statTodayL = (int)$stmtTodayL->fetchColumn();
+
+    // 今日口說數
+    $stmtTodayS = $pdo->prepare("
+        SELECT COUNT(DISTINCT u.sentence_id) 
+        FROM user_progress u 
+        INNER JOIN sentences s ON u.sentence_id = s.id 
+        WHERE s.target_lang = ? 
+          AND u.review_mode = 'speaking' 
+          AND DATE(u.last_reviewed_at) = CURDATE()
+    ");
+    $stmtTodayS->execute([CURRENT_LANG]);
+    $statTodayS = (int)$stmtTodayS->fetchColumn();
+
+    // 今日總練句數
+    $stmtTodayTotal = $pdo->prepare("
+        SELECT COUNT(DISTINCT u.sentence_id) 
+        FROM user_progress u 
+        INNER JOIN sentences s ON u.sentence_id = s.id 
+        WHERE s.target_lang = ? 
+          AND DATE(u.last_reviewed_at) = CURDATE()
+    ");
+    $stmtTodayTotal->execute([CURRENT_LANG]);
+    $statTodayTotal = (int)$stmtTodayTotal->fetchColumn();
+
 } catch (Exception $e) {
-    $totalTimeDisplay = "0小時 0分";
+    $modeTotalTimeDisplay = "0小時 0分";
+    $overallTotalHours = 0;
+    $progressPercent = 0;
+    $statTotal = $statHist = $statTodayL = $statTodayS = $statTodayTotal = 0;
 }
 
 $stmtL = $pdo->prepare("SELECT * FROM lessons WHERE target_lang = ? ORDER BY id ASC");
@@ -50,11 +117,17 @@ $filterLessonId = isset($_GET['lesson_id']) ? (int)$_GET['lesson_id'] : 0;
 $lessonFilterSql = $filterLessonId > 0 ? " AND s.lesson_id = " . $pdo->quote($filterLessonId) : "";
 
 try {
+    // 強制聽力優先防線
+    $listenReqSql = "";
+    if ($currentMode === 'speaking') {
+        $listenReqSql = " AND EXISTS (SELECT 1 FROM user_progress up_l WHERE up_l.sentence_id = s.id AND up_l.review_mode = 'listening') ";
+    }
+
     $sqlReview = "
         SELECT s.*, u.next_review_time, u.ease_factor, u.interval_days 
         FROM sentences s 
         JOIN user_progress u ON s.id = u.sentence_id AND u.review_mode = ?
-        WHERE u.next_review_time <= NOW() AND s.target_lang = ? {$lessonFilterSql}
+        WHERE u.next_review_time <= NOW() AND s.target_lang = ? {$lessonFilterSql} {$listenReqSql}
         ORDER BY u.next_review_time ASC 
         LIMIT 15
     ";
@@ -63,14 +136,14 @@ try {
     $reviewCards = $stmt->fetchAll();
 
     $neededNewCards = 20 - count($reviewCards);
-
     $newCards = [];
+    
     if ($neededNewCards > 0) {
         $sqlNew = "
             SELECT s.*, NULL as next_review_time, NULL as ease_factor, NULL as interval_days 
             FROM sentences s 
             LEFT JOIN user_progress u ON s.id = u.sentence_id AND u.review_mode = ?
-            WHERE u.id IS NULL AND s.target_lang = ? {$lessonFilterSql}
+            WHERE u.id IS NULL AND s.target_lang = ? {$lessonFilterSql} {$listenReqSql}
             ORDER BY s.id ASC 
             LIMIT " . (int)$neededNewCards;
         $stmt = $pdo->prepare($sqlNew);
@@ -90,24 +163,17 @@ try {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>知識孵化器 - 智能複習</title>
+    <title>智能複習 - 語言加強中心</title>
     <style>
         :root {
-            --primary-color: #0052cc;
-            --primary-hover: #0047b3;
-            /* 🚀 補上缺漏的這兩個顏色變數，按鈕就不會隱形了 */
-            --success-color: #00875a; 
-            --danger-color: #de350b;  
-            --bg-color: #f4f5f7;
-            --card-bg: #ffffff;
-            --text-main: #172b4d;
-            --text-muted: #5e6c84;
+            --primary-color: #0052cc; --primary-hover: #0047b3;
+            --success-color: #00875a; --danger-color: #de350b;  
+            --bg-color: #f4f5f7; --card-bg: #ffffff;
+            --text-main: #172b4d; --text-muted: #5e6c84;
             --border-color: #dfe1e6;
             
-            --btn-again: #de350b;  
-            --btn-hard: #ff991f;   
-            --btn-good: #00875a;   
-            --btn-easy: #00b8d9;   
+            --btn-again: #de350b; --btn-hard: #ff991f;   
+            --btn-good: #00875a; --btn-easy: #00b8d9;   
         }
 
         body { 
@@ -116,14 +182,27 @@ try {
             margin: 0; padding: 0; display: flex; flex-direction: column; min-height: 100vh;
         }
 
-        .navbar { background-color: var(--card-bg); border-bottom: 1px solid var(--border-color); padding: 0 24px; height: 64px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 1px 2px rgba(9, 30, 66, 0.03); flex-shrink: 0; }
-        .navbar-brand { font-size: 1.25rem; font-weight: 600; color: var(--text-main); letter-spacing: 0.02em; display: flex; align-items: center; }
-        .navbar-nav { display: flex; align-items: center; gap: 20px; }
-        .nav-link { color: var(--text-muted); text-decoration: none; font-weight: 500; font-size: 0.95rem; transition: color 0.2s; }
+        .navbar { background-color: var(--card-bg); border-bottom: 1px solid var(--border-color); padding: 12px 24px; display: flex; justify-content: space-between; align-items: flex-start; box-shadow: 0 1px 2px rgba(9, 30, 66, 0.03); flex-shrink: 0; }
+        .navbar-brand { font-size: 1.25rem; font-weight: 600; color: var(--text-main); letter-spacing: 0.02em; display: flex; align-items: center; margin-top: 6px; }
+        .navbar-nav { display: grid; grid-template-columns: repeat(3, auto); gap: 10px 24px; align-items: center; }
+        .nav-link { color: var(--text-muted); text-decoration: none; font-weight: 500; font-size: 0.95rem; transition: color 0.2s; padding: 4px 0; }
         .nav-link:hover, .nav-link.active { color: var(--primary-color); font-weight: 600; }
         .badge { background-color: #e9f2ff; color: var(--primary-color); padding: 2px 8px; border-radius: 12px; font-size: 0.8rem; font-weight: 600; margin-left: 6px; }
 
         .container { max-width: 650px; margin: 0 auto; padding: 24px 20px; flex-grow: 1; display: flex; flex-direction: column; width: 100%; box-sizing: border-box; }
+
+        /* 🚀 目標進度條樣式 */
+        .goal-panel { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 6px; padding: 16px 20px; margin-bottom: 20px; box-shadow: 0 1px 3px rgba(9, 30, 66, 0.04); }
+        .goal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+        .goal-title { font-size: 0.95rem; font-weight: 600; color: var(--text-main); }
+        .goal-stats { font-size: 0.85rem; color: var(--text-muted); font-weight: 600; }
+        .goal-progress-track { width: 100%; height: 12px; background: #ebecf0; border-radius: 6px; overflow: hidden; }
+        .goal-progress-fill { height: 100%; background: linear-gradient(90deg, #0052cc, #00b8d9); border-radius: 6px; transition: width 1s ease-in-out; }
+
+        .stats-panel { display: flex; background: var(--card-bg); padding: 16px; border-radius: 6px; border: 1px solid var(--border-color); box-shadow: 0 1px 3px rgba(9, 30, 66, 0.04); justify-content: space-between; text-align: center; margin-bottom: 20px; flex-wrap: wrap; gap: 10px; }
+        .stat-item { flex: 1; min-width: 80px; }
+        .stat-num { font-size: 1.25rem; font-weight: 700; color: var(--primary-color); }
+        .stat-lbl { font-size: 0.75rem; color: var(--text-muted); font-weight: 600; margin-top: 4px; }
 
         .header { margin-bottom: 20px; display: flex; justify-content: space-between; align-items: flex-end; }
         .header h2 { margin: 0; font-size: 1.25rem; display: flex; align-items: center; gap: 12px; }
@@ -137,12 +216,7 @@ try {
         
         .lesson-selector { padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px; font-size: 0.9rem; font-weight: 500; color: var(--text-main); outline: none; cursor: pointer; flex: 1; }
 
-        .flashcard {
-            background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 6px; flex-grow: 1;
-            display: flex; flex-direction: column; justify-content: center; align-items: center;
-            cursor: pointer; box-shadow: 0 4px 12px rgba(9, 30, 66, 0.04); padding: 40px 30px;
-            text-align: center; position: relative; transition: all 0.2s ease; -webkit-tap-highlight-color: transparent; min-height: 280px;
-        }
+        .flashcard { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 6px; flex-grow: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; cursor: pointer; box-shadow: 0 4px 12px rgba(9, 30, 66, 0.04); padding: 40px 30px; text-align: center; position: relative; transition: all 0.2s ease; -webkit-tap-highlight-color: transparent; min-height: 280px; }
         .flashcard:hover { border-color: var(--primary-color); }
         .instruction { position: absolute; top: 15px; font-size: 0.85rem; color: #a5adba; font-weight: 600; letter-spacing: 0.05em; pointer-events: none; }
 
@@ -153,17 +227,14 @@ try {
         ruby { ruby-position: over; margin-right: 0.05em; }
         rt { font-size: 0.5em; font-weight: 500; color: var(--primary-color); letter-spacing: 0; }
 
-        .dictation-box {
-            width: 100%; max-width: 400px; padding: 12px; margin-top: 20px; font-size: 1.1rem; border: 1px dashed var(--border-color);
-            border-radius: 4px; resize: none; text-align: center; display: none; outline: none; transition: 0.2s; background: #fafbfc;
-        }
+        .dictation-wrapper { position: relative; width: 100%; max-width: 400px; margin-top: 20px; display: none; margin-left: auto; margin-right: auto; }
+        .dictation-box { width: 100%; box-sizing: border-box; padding: 12px 40px 12px 12px; font-size: 1.1rem; border: 1px dashed var(--border-color); border-radius: 4px; resize: none; text-align: center; outline: none; transition: 0.2s; background: #fafbfc; margin-top: 0; }
         .dictation-box:focus { border-color: var(--primary-color); background: white; }
+        .clear-btn { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); background: #ebecf0; border: none; border-radius: 50%; width: 24px; height: 24px; color: var(--text-muted); cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 1rem; line-height: 1; transition: 0.2s; padding: 0; }
+        .clear-btn:hover { background: var(--danger-color); color: white; }
 
         .tool-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 30px; justify-content: center; width: 100%; z-index: 10; }
-        .btn-tool {
-            background: white; border: 1px solid var(--border-color); padding: 8px 16px; border-radius: 4px; color: var(--text-main);
-            cursor: pointer; font-size: 0.9rem; font-weight: 600; transition: all 0.2s;
-        }
+        .btn-tool { background: white; border: 1px solid var(--border-color); padding: 8px 16px; border-radius: 4px; color: var(--text-main); cursor: pointer; font-size: 0.9rem; font-weight: 600; transition: all 0.2s; }
         .btn-tool:hover { background: #fafbfc; border-color: #c1c7d0; }
         .btn-record { border-color: var(--primary-color); color: var(--primary-color); background: #e9f2ff; }
         .btn-record.recording { background: var(--danger-color); color: white; border-color: var(--danger-color); animation: pulse 1.5s infinite; }
@@ -174,7 +245,7 @@ try {
         .btn-segment { background: #fafbfc; border: 1px dashed var(--border-color); padding: 6px 14px; border-radius: 4px; color: var(--text-muted); font-size: 0.85rem; font-weight: 600; cursor: pointer; transition: 0.2s; }
         .btn-segment:hover { border-color: var(--primary-color); color: var(--primary-color); background: white; }
 
-        .srs-panel { margin-top: 20px; display: flex; gap: 10px; justify-content: space-between; display: none; }
+        .srs-panel { margin-top: 20px; display: flex; gap: 10px; justify-content: space-between; }
         .srs-btn { flex: 1; padding: 14px 0; border: none; border-radius: 4px; color: white; font-weight: 600; font-size: 0.95rem; cursor: pointer; transition: 0.2s; }
         .srs-btn:hover { filter: brightness(0.9); }
         .btn-again { background-color: var(--btn-again); }
@@ -186,13 +257,12 @@ try {
         .btn-primary { background: var(--primary-color); color: white; padding: 12px 24px; border: none; border-radius: 4px; font-weight: 600; font-size: 1rem; cursor: pointer; text-decoration: none; margin-top: 20px; transition: 0.2s; }
         .btn-primary:hover { background: var(--primary-hover); }
 
-        /* 🚀 全新內嵌式計時器樣式 */
         .inline-timer {
             display: flex; align-items: center; gap: 12px; background: #fff; padding: 6px 12px; 
             border-radius: 24px; border: 1px solid var(--border-color); box-shadow: 0 2px 4px rgba(9, 30, 66, 0.04);
             transition: transform 0.3s, border-color 0.3s;
         }
-        .timer-display { font-size: 1.15rem; font-weight: 700; color: var(--text-main); font-family: monospace; width: 75px; text-align: center; }
+        .timer-display { font-size: 1.15rem; font-weight: 700; color: var(--text-main); font-family: monospace; font-variant-numeric: tabular-nums; width: 95px; text-align: center; }
         .timer-btn { border: none; border-radius: 16px; padding: 4px 14px; font-weight: 600; font-size: 0.85rem; cursor: pointer; color: #fff; transition: 0.2s; outline: none; }
         .btn-start { background: var(--success-color); display: block; }
         .btn-start:hover { background: #006644; }
@@ -201,15 +271,19 @@ try {
         .status-dot { width: 10px; height: 10px; background: #ccc; border-radius: 50%; display: inline-block; }
         .status-dot.active { background: var(--danger-color); animation: pulse 1.5s infinite; }
 
-        @media (max-width: 600px) {
-            .navbar { flex-direction: column; height: auto; padding: 15px 20px; gap: 15px; }
-            .navbar-nav { width: 100%; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+        @media (max-width: 768px) {
+            .navbar { flex-direction: column; padding: 15px 10px; gap: 15px; align-items: stretch; }
+            .navbar-brand { justify-content: center; margin-bottom: 5px; }
+            .navbar-nav { grid-template-columns: repeat(3, 1fr); text-align: center; gap: 10px 5px; }
+            .nav-link { font-size: 0.85rem; padding: 4px 0; }
             .filters { flex-direction: column; }
             .srs-panel { flex-wrap: wrap; }
             .srs-btn { flex: 1 1 calc(50% - 10px); }
-            /* 手機版：標題區改為直向排列，計時器向左對齊 */
             .header { flex-direction: column; align-items: flex-start; gap: 16px; }
             .inline-timer { align-self: flex-start; }
+            .stats-panel { justify-content: flex-start; }
+            .stat-item { flex: 1 1 40%; margin-bottom: 8px; }
+            .goal-header { flex-direction: column; align-items: flex-start; gap: 4px; }
         }
     </style>
 </head>
@@ -217,30 +291,61 @@ try {
 
     <nav class="navbar">
         <div class="navbar-brand">
-            知識孵化器
+            語言加強中心
             <div style="display: inline-flex; background: #ebecf0; border-radius: 4px; margin-left: 16px; font-size: 0.8rem; overflow: hidden; vertical-align: middle;">
                 <a href="?mode=<?= $currentMode ?>&lesson_id=<?= $filterLessonId ?>&set_lang=ja" style="padding: 4px 10px; text-decoration: none; color: <?= CURRENT_LANG === 'ja' ? 'white' : 'var(--text-muted)' ?>; background: <?= CURRENT_LANG === 'ja' ? 'var(--primary-color)' : 'transparent' ?>; font-weight: <?= CURRENT_LANG === 'ja' ? '600' : '500' ?>;">日文</a>
                 <a href="?mode=<?= $currentMode ?>&lesson_id=<?= $filterLessonId ?>&set_lang=en" style="padding: 4px 10px; text-decoration: none; color: <?= CURRENT_LANG === 'en' ? 'white' : 'var(--text-muted)' ?>; background: <?= CURRENT_LANG === 'en' ? 'var(--primary-color)' : 'transparent' ?>; font-weight: <?= CURRENT_LANG === 'en' ? '600' : '500' ?>;">英文</a>
             </div>
         </div>
         <div class="navbar-nav">
-            <a href="dashboard.php" class="nav-link">AI 查詢台</a>
-            <a href="waitlist.php" class="nav-link">候補清單<span class="badge"><?= $waitlistCount ?></span></a>
-            <a href="index.php" class="nav-link">核心特訓</a>
+            <a href="dashboard.php" class="nav-link">內容解析台</a>
+            <a href="waitlist.php" class="nav-link">待歸檔清單<span class="badge"><?= $waitlistCount ?></span></a>
+            <a href="index.php" class="nav-link">逐句特訓</a>
             <a href="review.php" class="nav-link active">智能複習</a>
-            <a href="audio_manager.php" class="nav-link">語音管理</a>
+            <a href="vocab_manager.php" class="nav-link">單字管理</a>
+            <a href="audio_manager.php" class="nav-link">句子管理</a>
         </div>
     </nav>
 
     <div class="container">
+        
+        <div class="goal-panel">
+            <div class="goal-header">
+                <span class="goal-title">🎯 <?= $langName ?> 600 小時精通計畫</span>
+                <span class="goal-stats"><?= $overallTotalHours ?> / 600 小時 (<?= $progressPercent ?>%)</span>
+            </div>
+            <div class="goal-progress-track">
+                <div class="goal-progress-fill" style="width: <?= $progressPercent ?>%;"></div>
+            </div>
+        </div>
+
+        <div class="stats-panel">
+            <div class="stat-item">
+                <div class="stat-num"><?= $statTotal ?></div>
+                <div class="stat-lbl">總庫存句子</div>
+            </div>
+            <div class="stat-item">
+                <div class="stat-num"><?= $statHist ?></div>
+                <div class="stat-lbl">歷史已複習</div>
+            </div>
+            <div class="stat-item">
+                <div class="stat-num" id="stat-today-l"><?= $statTodayL ?></div>
+                <div class="stat-lbl">今日聽力數</div>
+            </div>
+            <div class="stat-item">
+                <div class="stat-num" id="stat-today-s"><?= $statTodayS ?></div>
+                <div class="stat-lbl">今日口說數</div>
+            </div>
+        </div>
+
         <div class="header">
             <div>
                 <h2>
                     特訓場
-                    <span class="progress-badge" id="progress-indicator">進度: 0 / 0</span>
+                    <span class="progress-badge" id="progress-indicator">今日已練: <?= $statTodayTotal ?> 句</span>
                 </h2>
                 <div style="font-size: 0.85rem; color: var(--primary-color); font-weight: 600; margin-top: 6px;">
-                    歷史總時數：<?= $totalTimeDisplay ?>
+                    <?= $currentMode === 'listening' ? '聽力' : '口說' ?>歷史總時數：<?= $modeTotalTimeDisplay ?>
                 </div>
             </div>
             
@@ -254,8 +359,8 @@ try {
 
         <div class="filters">
             <div class="mode-switch">
+                <a href="?mode=listening&lesson_id=<?= $filterLessonId ?>" class="mode-btn <?= $currentMode === 'listening' ? 'active' : '' ?>">聽力模式 (優先)</a>
                 <a href="?mode=speaking&lesson_id=<?= $filterLessonId ?>" class="mode-btn <?= $currentMode === 'speaking' ? 'active' : '' ?>">口說模式</a>
-                <a href="?mode=listening&lesson_id=<?= $filterLessonId ?>" class="mode-btn <?= $currentMode === 'listening' ? 'active' : '' ?>">聽力模式</a>
             </div>
             
             <select class="lesson-selector" onchange="window.location.href='?mode=<?= $currentMode ?>&lesson_id='+this.value">
@@ -269,7 +374,6 @@ try {
         </div>
 
         <div class="flashcard end-screen" id="end-screen">
-            <div style="font-size: 4rem; margin-bottom: 10px;">🎉</div>
             <h2 style="margin: 0; color: var(--text-main);">此回合訓練完成！</h2>
             <p style="color: var(--text-muted); margin-bottom: 0;">演算法已更新您的記憶曲線。</p>
             <a href="review.php?mode=<?= $currentMode ?>&lesson_id=<?= $filterLessonId ?>" class="btn-primary">再來一組 (繼續學習 20 句)</a>
@@ -280,7 +384,12 @@ try {
             
             <div class="content-jp-plain" id="ui-jp-plain"></div>
             <div class="content-jp-html" id="ui-jp-html"></div>
-            <textarea id="dictation-box" class="dictation-box" placeholder="請輸入您聽到的<?= $langName ?>..." onclick="event.stopPropagation()"></textarea>
+            
+            <div class="dictation-wrapper" id="dictation-wrapper">
+                <textarea id="dictation-box" class="dictation-box" rows="2" placeholder="請輸入您聽到的<?= $langName ?>..." onclick="event.stopPropagation()"></textarea>
+                <button class="clear-btn" onclick="clearDictation(event)">&times;</button>
+            </div>
+            
             <div class="content-tw" id="ui-tw"></div>
             
             <div class="tool-bar" onclick="event.stopPropagation()">
@@ -304,6 +413,10 @@ try {
         let timerInterval = null;
         let secondsElapsed = 0;
         let isTracking = false;
+
+        let todayPracticedCount = <?= $statTodayTotal ?>;
+        let todayLCount = <?= $statTodayL ?>;
+        let todaySCount = <?= $statTodayS ?>;
         
         const displayEl = document.getElementById('timerDisplay');
         const btnStartTimer = document.getElementById('btnStartTimer');
@@ -338,14 +451,13 @@ try {
             isTracking = false;
             const finalSeconds = secondsElapsed;
             
-            // 畫面歸零與 UI 恢復
             secondsElapsed = 0;
             displayEl.innerText = formatTime(0);
             btnStartTimer.style.display = 'block';
             btnStopTimer.style.display = 'none';
             statusDot.classList.remove('active');
 
-            if (finalSeconds < 5) return; // 小於 5 秒不記錄
+            if (finalSeconds < 5) return;
 
             const formData = new FormData();
             formData.append('action', 'save_time');
@@ -353,30 +465,20 @@ try {
             formData.append('study_mode', '<?= $currentMode ?>');
             formData.append('duration_sec', finalSeconds);
 
-            // 如果是手動點擊，使用非同步並重整畫面更新總時數
             if (isAsync) {
                 fetch('review.php', { method: 'POST', body: formData })
-                    .then(() => {
-                        window.location.reload(); // 重整以更新上方總時數
-                    });
+                    .then(() => { window.location.reload(); });
             } else {
-                // 如果是關閉網頁/切換分頁，必須使用 sendBeacon (強制背景發送)
                 navigator.sendBeacon('review.php', formData);
             }
         }
 
-        // 防護機制 1：切換分頁時自動結算
         document.addEventListener("visibilitychange", function() {
-            if (document.hidden && isTracking) {
-                stopAndSaveTimer(false);
-            }
+            if (document.hidden && isTracking) stopAndSaveTimer(false);
         });
 
-        // 防護機制 2：關閉網頁或按上一頁時自動結算
         window.addEventListener("beforeunload", function() {
-            if (isTracking) {
-                stopAndSaveTimer(false);
-            }
+            if (isTracking) stopAndSaveTimer(false);
         });
     </script>
 
@@ -394,16 +496,31 @@ try {
         let audioChunks = [];
         let userAudioUrl = null;
 
+        let practicedThisSessionTotal = [];
+        let practicedThisSessionL = [];
+        let practicedThisSessionS = [];
+
+        function clearDictation(e) {
+            e.stopPropagation();
+            const dictBox = document.getElementById('dictation-box');
+            dictBox.value = '';
+            dictBox.focus();
+        }
+
         window.onload = () => {
             if (sentences.length > 0) {
                 loadCard(currentIndex);
             } else {
                 document.getElementById('card-area').style.display = 'none';
+                document.getElementById('srs-panel').style.display = 'none';
                 document.getElementById('end-screen').style.display = 'flex';
+                let msg = '目前指定的範圍內，沒有需要複習或新學的卡片了。';
+                if (currentMode === 'speaking') {
+                    msg = '口說模式需先在「聽力模式」完成學習後才會解鎖。若目前無卡片，請切換至聽力模式進行訓練。';
+                }
                 document.getElementById('end-screen').innerHTML = `
-                    <div style="font-size: 4rem; margin-bottom: 10px;">🏆</div>
                     <h2 style="margin: 0; color: var(--text-main);">太棒了！</h2>
-                    <p style="color: var(--text-muted);">目前指定的範圍內，沒有需要複習或新學的卡片了。</p>
+                    <p style="color: var(--text-muted); padding: 0 20px;">${msg}</p>
                 `;
             }
         };
@@ -466,16 +583,21 @@ try {
         }
 
         function loadCard(index) {
-            document.getElementById('progress-indicator').innerText = `進度: ${index + 1} / ${sentences.length}`;
+            document.getElementById('progress-indicator').innerText = `今日已練: ${todayPracticedCount} 句 (本輪 ${index + 1}/${sentences.length})`;
+            
             cardState = 0;
             resetRecordState();
+            
+            const dictBox = document.getElementById('dictation-box');
+            if(dictBox) dictBox.value = '';
+
             setupChunks(sentences[index].jp_plain);
             updateUIState();
             
-            // 自動播放語音
             playAudio(1.0);
+
+            setTimeout(() => window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' }), 50);
             
-            // 提醒使用者可以開始計時
             if(index === 0 && !isTracking) {
                 inlineTimerEl.style.transform = 'scale(1.05)';
                 inlineTimerEl.style.borderColor = 'var(--primary-color)';
@@ -487,7 +609,7 @@ try {
         }
 
         function advanceCardState(e) {
-            if (e.target.closest('.tool-bar') || e.target.closest('.segment-container') || e.target.closest('#dictation-box') || e.target.closest('.inline-timer')) return;
+            if (e.target.closest('.tool-bar') || e.target.closest('.segment-container') || e.target.closest('#dictation-wrapper') || e.target.closest('.inline-timer') || e.target.closest('.srs-panel')) return;
 
             if (currentMode === 'speaking') {
                 if (cardState === 0) cardState = 1; 
@@ -503,14 +625,14 @@ try {
             const uiPlain = document.getElementById('ui-jp-plain');
             const uiHtml = document.getElementById('ui-jp-html');
             const uiTw = document.getElementById('ui-tw');
+            const dictWrapper = document.getElementById('dictation-wrapper');
             const dictation = document.getElementById('dictation-box');
             const inst = document.getElementById('instruction-text');
-            const srsPanel = document.getElementById('srs-panel');
             const segmentContainer = document.getElementById('segment-container'); 
             
             uiPlain.style.display = 'none'; uiHtml.style.display = 'none'; uiTw.style.display = 'none'; 
-            dictation.style.display = 'none'; srsPanel.style.display = 'none';
-            
+            dictWrapper.style.display = 'none';
+
             if (segmentContainer.hasChildNodes()) {
                 segmentContainer.style.display = 'flex';
             } else {
@@ -530,23 +652,23 @@ try {
                     uiTw.innerText = s.tw_translation;
                     uiHtml.style.display = 'block'; 
                     uiTw.style.display = 'block'; 
-                    srsPanel.style.display = 'flex';
                 }
             } else if (currentMode === 'listening') {
                 if (cardState === 0) {
                     inst.innerText = "【聽寫階段】請聽音並輸入內容 (點擊空白處看解答)";
-                    dictation.style.display = 'block';
+                    dictWrapper.style.display = 'block';
                     dictation.focus();
                 } else if (cardState === 1) {
                     inst.innerText = "【核對與評分】請核對聽寫結果並評估難度";
                     uiHtml.innerHTML = s.jp_html; 
                     uiTw.innerText = s.tw_translation;
-                    dictation.style.display = 'block'; 
+                    dictWrapper.style.display = 'block'; 
                     uiHtml.style.display = 'block'; 
                     uiTw.style.display = 'block'; 
-                    srsPanel.style.display = 'flex';
                 }
             }
+            
+            setTimeout(() => window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' }), 50);
         }
 
         async function playAudio(speed = 1.0, customText = null) {
@@ -606,9 +728,42 @@ try {
             formData.append('mode', currentMode);
 
             try {
-                await fetch('srs_api.php', { method: 'POST', body: formData });
-            } catch (err) { console.error("評分上傳失敗:", err); }
+                const response = await fetch('srs_api.php', { method: 'POST', body: formData });
+                const text = await response.text(); 
+                
+                try {
+                    const data = JSON.parse(text);
+                    if (!data.success) {
+                        alert("進度儲存失敗：" + (data.error || "未知錯誤"));
+                        return; 
+                    }
+                } catch (e) {
+                    alert("伺服器回傳了異常格式 (請檢查 PHP 是否有報錯)：\n" + text);
+                    return; 
+                }
+            } catch (err) { 
+                alert("網路連線錯誤：" + err.message);
+                return; 
+            }
             
+            if (!practicedThisSessionTotal.includes(s.id)) {
+                practicedThisSessionTotal.push(s.id);
+                todayPracticedCount++;
+            }
+            if (currentMode === 'listening') {
+                if (!practicedThisSessionL.includes(s.id)) {
+                    practicedThisSessionL.push(s.id);
+                    todayLCount++;
+                    document.getElementById('stat-today-l').innerText = todayLCount;
+                }
+            } else {
+                if (!practicedThisSessionS.includes(s.id)) {
+                    practicedThisSessionS.push(s.id);
+                    todaySCount++;
+                    document.getElementById('stat-today-s').innerText = todaySCount;
+                }
+            }
+
             currentIndex++;
             if (currentIndex < sentences.length) {
                 loadCard(currentIndex);
@@ -616,7 +771,6 @@ try {
                 document.getElementById('card-area').style.display = 'none';
                 document.getElementById('srs-panel').style.display = 'none';
                 document.getElementById('end-screen').style.display = 'flex';
-                // 完賽自動結算時數
                 if(isTracking) stopAndSaveTimer(true);
             }
         }

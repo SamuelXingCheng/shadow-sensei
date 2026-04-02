@@ -92,7 +92,7 @@ $lessons = $stmtL->fetchAll();
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>知識孵化器 - 候補清單管理</title>
+    <title>待歸檔清單 - 語言加強中心</title>
     <style>
         :root { 
             --primary-color: #0052cc; --primary-hover: #0047b3; --success-color: #00875a; --danger-color: #de350b;
@@ -101,10 +101,11 @@ $lessons = $stmtL->fetchAll();
         
         body { font-family: 'Segoe UI', sans-serif; background: var(--bg-color); color: var(--text-main); margin: 0; padding: 0; line-height: 1.5; }
 
-        .navbar { background-color: var(--card-bg); border-bottom: 1px solid var(--border-color); padding: 0 24px; height: 64px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 1px 2px rgba(9, 30, 66, 0.03); }
-        .navbar-brand { font-size: 1.25rem; font-weight: 600; color: var(--text-main); display: flex; align-items: center; }
-        .navbar-nav { display: flex; align-items: center; gap: 20px; }
-        .nav-link { color: var(--text-muted); text-decoration: none; font-weight: 500; font-size: 0.95rem; }
+        /* 🚀 導航列同步 (調整為 3x2 排版) */
+        .navbar { background-color: var(--card-bg); border-bottom: 1px solid var(--border-color); padding: 12px 24px; display: flex; justify-content: space-between; align-items: flex-start; box-shadow: 0 1px 2px rgba(9, 30, 66, 0.03); flex-shrink: 0; }
+        .navbar-brand { font-size: 1.25rem; font-weight: 600; color: var(--text-main); letter-spacing: 0.02em; display: flex; align-items: center; margin-top: 6px; }
+        .navbar-nav { display: grid; grid-template-columns: repeat(3, auto); gap: 10px 24px; align-items: center; }
+        .nav-link { color: var(--text-muted); text-decoration: none; font-weight: 500; font-size: 0.95rem; transition: color 0.2s; padding: 4px 0; }
         .nav-link:hover, .nav-link.active { color: var(--primary-color); font-weight: 600; }
         .badge { background-color: #e9f2ff; color: var(--primary-color); padding: 2px 8px; border-radius: 12px; font-size: 0.8rem; font-weight: 600; margin-left: 6px; }
 
@@ -149,10 +150,14 @@ $lessons = $stmtL->fetchAll();
         
         .empty-state { text-align: center; padding: 60px 20px; color: var(--text-muted); }
 
-        @media (max-width: 600px) {
-            .navbar { flex-direction: column; height: auto; padding: 15px 20px; gap: 15px; }
-            .navbar-nav { width: 100%; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
-            .container { margin: 20px auto; }
+        @media (max-width: 768px) {
+            /* 🚀 手機版導航列同步 */
+            .navbar { flex-direction: column; padding: 15px 10px; gap: 15px; align-items: stretch; }
+            .navbar-brand { justify-content: center; margin-bottom: 5px; }
+            .navbar-nav { grid-template-columns: repeat(3, 1fr); text-align: center; gap: 10px 5px; }
+            .nav-link { font-size: 0.85rem; padding: 4px 0; }
+
+            .container { margin: 20px auto; padding: 0 15px; }
             .bulk-action-bar { flex-direction: column; align-items: flex-start; gap: 15px; padding: 16px; top: 10px; }
             .bulk-controls { width: 100%; flex-direction: column; align-items: stretch; gap: 12px; }
             .bulk-controls select, .bulk-controls input, .bulk-controls button { width: 100%; box-sizing: border-box; }
@@ -168,19 +173,19 @@ $lessons = $stmtL->fetchAll();
 
     <nav class="navbar">
         <div class="navbar-brand">
-            知識孵化器
+            語言加強中心
             <div style="display: inline-flex; background: #ebecf0; border-radius: 4px; margin-left: 16px; font-size: 0.8rem; overflow: hidden; vertical-align: middle;">
                 <a href="?set_lang=ja" style="padding: 4px 10px; text-decoration: none; color: <?= CURRENT_LANG === 'ja' ? 'white' : 'var(--text-muted)' ?>; background: <?= CURRENT_LANG === 'ja' ? 'var(--primary-color)' : 'transparent' ?>; font-weight: <?= CURRENT_LANG === 'ja' ? '600' : '500' ?>;">日文</a>
                 <a href="?set_lang=en" style="padding: 4px 10px; text-decoration: none; color: <?= CURRENT_LANG === 'en' ? 'white' : 'var(--text-muted)' ?>; background: <?= CURRENT_LANG === 'en' ? 'var(--primary-color)' : 'transparent' ?>; font-weight: <?= CURRENT_LANG === 'en' ? '600' : '500' ?>;">英文</a>
             </div>
         </div>
         <div class="navbar-nav">
-            <a href="dashboard.php" class="nav-link">處理中樞</a>
-            <a href="waitlist.php" class="nav-link active">資料歸檔<span class="badge"><?= $waitlistCount ?></span></a>
-            <a href="index.php" class="nav-link">系統特訓</a>
-            <a href="review.php" class="nav-link">排程複習</a>
-            <a href="vocab_manager.php" class="nav-link">單字金庫</a>
-            <a href="audio_manager.php" class="nav-link">資產管理</a>
+            <a href="dashboard.php" class="nav-link">內容解析台</a>
+            <a href="waitlist.php" class="nav-link active">待歸檔清單<span class="badge"><?= $waitlistCount ?></span></a>
+            <a href="index.php" class="nav-link">逐句特訓</a>
+            <a href="review.php" class="nav-link">智能複習</a>
+            <a href="vocab_manager.php" class="nav-link">單字管理</a>
+            <a href="audio_manager.php" class="nav-link">句子管理</a>
         </div>
     </nav>
 
@@ -244,8 +249,8 @@ $lessons = $stmtL->fetchAll();
         <?php else: ?>
             <div class="empty-state">
                 <h3 style="margin-top: 0; color: var(--text-main);">目前沒有<?= CURRENT_LANG === 'ja' ? '日文' : '英文' ?>候補項目</h3>
-                <p>請前往「處理中樞」執行資料解析以建立新內容。</p>
-                <a href="dashboard.php" class="btn">前往處理中樞</a>
+                <p>請前往「內容解析台」執行資料解析以建立新內容。</p>
+                <a href="dashboard.php" class="btn">前往內容解析台</a>
             </div>
         <?php endif; ?>
     </div>

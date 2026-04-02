@@ -194,7 +194,7 @@ $waitlistCount = $stmtWl->fetchColumn();
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title><?= $langName ?>訓練中樞 - 知識孵化器</title>
+    <title><?= $langName ?>內容解析台 - 語言加強中心</title>
     <style>
         :root { 
             --primary-color: #0052cc; --primary-hover: #0047b3; --success-color: #00875a; --success-hover: #006644;
@@ -204,11 +204,12 @@ $waitlistCount = $stmtWl->fetchColumn();
         
         body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: var(--bg-color); color: var(--text-main); margin: 0; padding: 0; line-height: 1.5; }
 
-        .navbar { background-color: var(--card-bg); border-bottom: 1px solid var(--border-color); padding: 0 24px; height: 64px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 1px 2px rgba(9, 30, 66, 0.03); }
-        .navbar-brand { font-size: 1.25rem; font-weight: 600; color: var(--text-main); display: flex; align-items: center; }
-        .navbar-nav { display: flex; align-items: center; gap: 20px; }
-        .nav-link { color: var(--text-muted); text-decoration: none; font-weight: 500; font-size: 0.95rem; transition: color 0.2s; }
-        .nav-link:hover, .nav-link.active { color: var(--primary-color); }
+        /* 導航列同步 (調整為 3x2 排版) */
+        .navbar { background-color: var(--card-bg); border-bottom: 1px solid var(--border-color); padding: 12px 24px; display: flex; justify-content: space-between; align-items: flex-start; box-shadow: 0 1px 2px rgba(9, 30, 66, 0.03); flex-shrink: 0; }
+        .navbar-brand { font-size: 1.25rem; font-weight: 600; color: var(--text-main); letter-spacing: 0.02em; display: flex; align-items: center; margin-top: 6px; }
+        .navbar-nav { display: grid; grid-template-columns: repeat(3, auto); gap: 10px 24px; align-items: center; }
+        .nav-link { color: var(--text-muted); text-decoration: none; font-weight: 500; font-size: 0.95rem; transition: color 0.2s; padding: 4px 0; }
+        .nav-link:hover, .nav-link.active { color: var(--primary-color); font-weight: 600; }
         .badge { background-color: #e9f2ff; color: var(--primary-color); padding: 2px 8px; border-radius: 12px; font-size: 0.8rem; font-weight: 600; margin-left: 6px; }
 
         .container { max-width: 800px; margin: 40px auto; padding: 0 20px; }
@@ -264,9 +265,12 @@ $waitlistCount = $stmtWl->fetchColumn();
         .spinner { width: 40px; height: 40px; border: 4px solid #e9f2ff; border-top: 4px solid var(--primary-color); border-radius: 50%; animation: spin 1s linear infinite; margin-bottom: 16px; }
         @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
 
-        @media (max-width: 600px) {
-            .navbar { flex-direction: column; height: auto; padding: 15px; gap: 10px; }
-            .navbar-nav { width: 100%; justify-content: space-between; flex-wrap: wrap; }
+        @media (max-width: 768px) {
+            .navbar { flex-direction: column; padding: 15px 10px; gap: 15px; align-items: stretch; }
+            .navbar-brand { justify-content: center; margin-bottom: 5px; }
+            .navbar-nav { grid-template-columns: repeat(3, 1fr); text-align: center; gap: 10px 5px; }
+            .nav-link { font-size: 0.85rem; padding: 4px 0; }
+            
             .flex-row { flex-direction: column; }
         }
     </style>
@@ -280,29 +284,23 @@ $waitlistCount = $stmtWl->fetchColumn();
 
     <nav class="navbar">
         <div class="navbar-brand">
-            知識孵化器
+            語言加強中心
             <div style="display: inline-flex; background: #ebecf0; border-radius: 4px; margin-left: 16px; font-size: 0.8rem; overflow: hidden; vertical-align: middle;">
                 <a href="?set_lang=ja" style="padding: 4px 10px; text-decoration: none; color: <?= CURRENT_LANG === 'ja' ? 'white' : 'var(--text-muted)' ?>; background: <?= CURRENT_LANG === 'ja' ? 'var(--primary-color)' : 'transparent' ?>; font-weight: <?= CURRENT_LANG === 'ja' ? '600' : '500' ?>;">日文</a>
                 <a href="?set_lang=en" style="padding: 4px 10px; text-decoration: none; color: <?= CURRENT_LANG === 'en' ? 'white' : 'var(--text-muted)' ?>; background: <?= CURRENT_LANG === 'en' ? 'var(--primary-color)' : 'transparent' ?>; font-weight: <?= CURRENT_LANG === 'en' ? '600' : '500' ?>;">英文</a>
             </div>
         </div>
         <div class="navbar-nav">
-            <a href="dashboard.php" class="nav-link active">處理中樞</a>
-            <a href="waitlist.php" class="nav-link">資料歸檔<span class="badge"><?= $waitlistCount ?></span></a>
-            <a href="index.php" class="nav-link">系統特訓</a>
-            <a href="review.php" class="nav-link">排程複習</a>
-            <a href="vocab_manager.php" class="nav-link">單字金庫</a>
-            <a href="audio_manager.php" class="nav-link">資產管理</a>
+            <a href="dashboard.php" class="nav-link active">內容解析台</a>
+            <a href="waitlist.php" class="nav-link">待歸檔清單<span class="badge"><?= $waitlistCount ?></span></a>
+            <a href="index.php" class="nav-link">逐句特訓</a>
+            <a href="review.php" class="nav-link">智能複習</a>
+            <a href="vocab_manager.php" class="nav-link">單字管理</a>
+            <a href="audio_manager.php" class="nav-link">句子管理</a>
         </div>
     </nav>
 
     <div class="container">
-        
-        <div style="display: flex; justify-content: flex-end; margin-bottom: 24px;">
-            <a href="vocab_manager.php" class="btn btn-secondary" style="font-size: 0.9rem; padding: 8px 16px;">
-                進入單字金庫管理
-            </a>
-        </div>
 
         <?php if ($successMessage): ?>
             <div class='alert alert-success' style="display: flex; justify-content: space-between; align-items: center;">
@@ -318,7 +316,7 @@ $waitlistCount = $stmtWl->fetchColumn();
         <?php endif; ?>
 
         <div class="card" style="border-left: 4px solid var(--primary-color);">
-            <h2 class="card-header">視覺資料擷取中樞 (OCR)</h2>
+            <h2 class="card-header">OCR 影像解析模組</h2>
             
             <div class="form-group">
                 <span class="form-label">步驟一：影像輸入</span>
@@ -354,7 +352,7 @@ $waitlistCount = $stmtWl->fetchColumn();
                 </div>
                 
                 <div style="margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--border-color);">
-                    <button type="button" class="btn btn-success" style="width: 100%;" onclick="routeToAction('save_vocab_direct')">僅直接存入單字金庫 (不生成句子)</button>
+                    <button type="button" class="btn btn-success" style="width: 100%;" onclick="routeToAction('save_vocab_direct')">僅直接存入單字庫 (不生成句子)</button>
                 </div>
             </div>
         </div>
@@ -370,7 +368,7 @@ $waitlistCount = $stmtWl->fetchColumn();
         </form>
 
         <div class="card">
-            <h2 class="card-header">標準文字處理程序</h2>
+            <h2 class="card-header">智能文字解構模組</h2>
             <form method="POST" id="searchForm" onsubmit="saveHistory()">
                 <input type="hidden" name="action" value="search">
                 
@@ -633,7 +631,6 @@ $waitlistCount = $stmtWl->fetchColumn();
                 showLoading();
             } else if (actionType === 'save_vocab_direct') {
                 document.getElementById('routeVocabText').value = textContent;
-                // 此處不需 Loading 畫面，因為處理速度極快
             }
 
             document.getElementById('routingForm').submit();
