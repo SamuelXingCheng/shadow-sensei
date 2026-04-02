@@ -68,19 +68,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             $practiceSentencesJsonToSave
         ]);
 
-        // 2. 🚀 更新單字金庫 (Vocabulary Bank)
+        // 2. 更新單字金庫 (Vocabulary Bank) - 強化容錯機制
         $usedWordsJson = $_POST['used_words_json'] ?? '[]';
+        
         $usedWords = json_decode($usedWordsJson, true);
+        if (json_last_error() !== JSON_ERROR_NONE) {
+            $usedWords = json_decode(stripslashes($usedWordsJson), true);
+        }
 
-        if (is_array($usedWords)) {
+        if (!is_array($usedWords)) {
+            if (is_string($usedWords) && trim($usedWords) !== '') {
+                $usedWords = array_map('trim', explode(',', $usedWords));
+            } else {
+                $usedWords = [];
+            }
+        }
+
+        if (!empty($usedWords)) {
             foreach ($usedWords as $word) {
                 $word = trim($word);
                 if (empty($word)) continue;
                 
-                // 使用 ON DUPLICATE KEY UPDATE 同步更新計數
                 $vStmt = $pdo->prepare("
-                    INSERT INTO vocabulary (target_lang, word, sentence_count, last_used_at) 
-                    VALUES (?, ?, 1, NOW()) 
+                    INSERT INTO vocabulary (target_lang, word, reading, meaning, sentence_count, last_used_at) 
+                    VALUES (?, ?, '', '', 1, NOW()) 
                     ON DUPLICATE KEY UPDATE 
                     sentence_count = sentence_count + 1,
                     last_used_at = NOW()
@@ -136,10 +147,6 @@ $stmtWl = $pdo->prepare("SELECT COUNT(*) FROM waitlist WHERE status = 0 AND targ
 $stmtWl->execute([CURRENT_LANG]);
 $waitlistCount = $stmtWl->fetchColumn();
 
-// 取得單字金庫資料 (以頻率排序，最多顯示 50 個供快速點選)
-$vBankStmt = $pdo->prepare("SELECT * FROM vocabulary WHERE target_lang = ? ORDER BY sentence_count DESC LIMIT 50");
-$vBankStmt->execute([CURRENT_LANG]);
-$vBankItems = $vBankStmt->fetchAll();
 ?>
 <!DOCTYPE html>
 <html lang="zh-TW">
@@ -159,7 +166,7 @@ $vBankItems = $vBankStmt->fetchAll();
         .navbar { background-color: var(--card-bg); border-bottom: 1px solid var(--border-color); padding: 0 24px; height: 64px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 1px 2px rgba(9, 30, 66, 0.03); }
         .navbar-brand { font-size: 1.25rem; font-weight: 600; color: var(--text-main); display: flex; align-items: center; }
         .navbar-nav { display: flex; align-items: center; gap: 20px; }
-        .nav-link { color: var(--text-muted); text-decoration: none; font-weight: 500; font-size: 0.95rem; }
+        .nav-link { color: var(--text-muted); text-decoration: none; font-weight: 500; font-size: 0.95rem; transition: color 0.2s; }
         .nav-link:hover, .nav-link.active { color: var(--primary-color); }
         .badge { background-color: #e9f2ff; color: var(--primary-color); padding: 2px 8px; border-radius: 12px; font-size: 0.8rem; font-weight: 600; margin-left: 6px; }
 
@@ -243,6 +250,7 @@ $vBankItems = $vBankStmt->fetchAll();
             <a href="waitlist.php" class="nav-link">資料歸檔<span class="badge"><?= $waitlistCount ?></span></a>
             <a href="index.php" class="nav-link">系統特訓</a>
             <a href="review.php" class="nav-link">排程複習</a>
+            <a href="vocab_manager.php" class="nav-link">單字金庫</a>
             <a href="audio_manager.php" class="nav-link">資產管理</a>
         </div>
     </nav>
@@ -306,35 +314,6 @@ $vBankItems = $vBankStmt->fetchAll();
                 </div>
             </div>
         </div>
-
-        <?php if (!empty($vBankItems)): ?>
-        <div class="card" style="border-left: 4px solid var(--success-color);">
-            <h2 class="card-header">單字金庫 (已收錄)</h2>
-            <div style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 12px;">點選下方單字可直接加入「擷取中樞」編輯框，進行再次生成：</div>
-            
-            <div style="display: flex; flex-wrap: wrap; gap: 8px;">
-                <?php foreach ($vBankItems as $item): ?>
-                    <div class="history-pill" onclick="addWordToInput('<?= htmlspecialchars(safeString($item['word']), ENT_QUOTES, 'UTF-8') ?>')" style="padding: 6px 12px; position: relative; padding-right: 35px; margin-bottom: 6px; margin-right: 6px;">
-                        <?= htmlspecialchars(safeString($item['word']), ENT_QUOTES, 'UTF-8') ?>
-                        <span style="position: absolute; right: 8px; font-size: 0.7rem; color: var(--primary-color); font-weight: 700; background: #fff; padding: 1px 4px; border-radius: 4px; border: 1px solid var(--border-color);">
-                            <?= $item['sentence_count'] ?>
-                        </span>
-                    </div>
-                <?php endforeach; ?>
-            </div>
-        </div>
-        <script>
-        function addWordToInput(word) {
-            const editor = document.getElementById('extractedText');
-            const area = document.getElementById('editorArea');
-            if (area.style.display === 'none') area.style.display = 'block';
-            
-            const currentVal = editor.value.trim();
-            editor.value = currentVal ? (currentVal + ", " + word) : word;
-            editor.focus();
-        }
-        </script>
-        <?php endif; ?>
 
         <form id="routingForm" method="POST" style="display: none;">
             <input type="hidden" name="action" id="routeAction">
@@ -442,7 +421,7 @@ $vBankItems = $vBankStmt->fetchAll();
                     <input type="hidden" name="pattern_formula" value="<?= htmlspecialchars(safeString($resultData['pattern_formula']), ENT_QUOTES, 'UTF-8') ?>">
                     <input type="hidden" name="grammar_point" value="<?= htmlspecialchars(safeString($resultData['grammar_point']), ENT_QUOTES, 'UTF-8') ?>">
                     
-                    <input type="hidden" name="used_words_json" value="<?= htmlspecialchars(json_encode($resultData['usage_analysis']['used_words'] ?? []), ENT_QUOTES, 'UTF-8') ?>">
+                    <input type="hidden" name="used_words_json" value="<?= htmlspecialchars(json_encode($resultData['usage_analysis']['used_words'] ?? [], JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8') ?>">
 
                     <div class="result-section">
                         <div class="section-title">生成資料庫明細</div>
@@ -450,7 +429,7 @@ $vBankItems = $vBankStmt->fetchAll();
                             <?php foreach ($resultData['practice_sentences'] as $ps): ?>
                                 <label style="display: flex; align-items: flex-start; gap: 12px; padding: 16px; border: 1px solid var(--border-color); border-radius: 4px; cursor: pointer; background: #fafbfc;">
                                     <div style="padding-top: 2px;">
-                                        <input type="checkbox" name="selected_practice[]" value="<?= htmlspecialchars(json_encode($ps), ENT_QUOTES, 'UTF-8') ?>" checked style="width: 16px; height: 16px; cursor: pointer;">
+                                        <input type="checkbox" name="selected_practice[]" value="<?= htmlspecialchars(json_encode($ps, JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8') ?>" checked style="width: 16px; height: 16px; cursor: pointer;">
                                     </div>
                                     <div style="flex-grow: 1;">
                                         <div style="font-size: 1.15rem; font-weight: 600; margin-bottom: 4px;"><?= safeString($ps['jp_html']) ?></div>
@@ -549,7 +528,7 @@ $vBankItems = $vBankStmt->fetchAll();
             form.submit();
         }
 
-        // --- 視覺擷取引擎 (OCR) 處理邏輯 ---
+        // 視覺擷取引擎 (OCR) 處理邏輯
         function previewAndProcessImage(input) {
             if (input.files && input.files[0]) {
                 const file = input.files[0];
@@ -586,7 +565,7 @@ $vBankItems = $vBankStmt->fetchAll();
             }
         }
 
-        // --- 路由發射台邏輯 ---
+        // 路由發射台邏輯
         function routeToAction(actionType) {
             const textContent = document.getElementById('extractedText').value.trim();
             const contextContent = document.getElementById('commonContext').value.trim();
