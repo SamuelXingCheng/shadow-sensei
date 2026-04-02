@@ -1,6 +1,24 @@
 <?php
 require_once 'db.php';
 
+// 🚀 處理背景發送的「儲存學習時數」請求
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'save_time') {
+    $lang = $_POST['target_lang'] ?? 'ja';
+    $mode = $_POST['study_mode'] ?? 'listening';
+    $duration = intval($_POST['duration_sec'] ?? 0);
+
+    // 只有大於 5 秒的學習才記錄，避免誤觸產生垃圾資料
+    if ($duration > 5) {
+        try {
+            $stmt = $pdo->prepare("INSERT INTO study_logs (target_lang, study_mode, duration_sec) VALUES (?, ?, ?)");
+            $stmt->execute([$lang, $mode, $duration]);
+        } catch (Exception $e) {
+            // 背景執行，不需 echo 錯誤
+        }
+    }
+    exit; // 終止後續 HTML 渲染
+}
+
 $langName = (CURRENT_LANG === 'en') ? '英文' : '日文';
 
 $stmtWl = $pdo->prepare("SELECT COUNT(*) FROM waitlist WHERE status = 0 AND target_lang = ?");
@@ -12,18 +30,26 @@ if (!in_array($currentMode, ['speaking', 'listening'])) {
     $currentMode = 'speaking';
 }
 
-// 新增：取得所有當前語言的課程，供過濾使用
+// 🚀 取得目前語言與模式的歷史總時數
+try {
+    $stmtTime = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND study_mode = ?");
+    $stmtTime->execute([CURRENT_LANG, $currentMode]);
+    $totalSeconds = (int)$stmtTime->fetchColumn();
+    $totalHours = floor($totalSeconds / 3600);
+    $totalMinutes = floor(($totalSeconds % 3600) / 60);
+    $totalTimeDisplay = "{$totalHours}小時 {$totalMinutes}分";
+} catch (Exception $e) {
+    $totalTimeDisplay = "0小時 0分";
+}
+
 $stmtL = $pdo->prepare("SELECT * FROM lessons WHERE target_lang = ? ORDER BY id ASC");
 $stmtL->execute([CURRENT_LANG]);
 $lessons = $stmtL->fetchAll();
 
-// 新增：處理課程過濾
 $filterLessonId = isset($_GET['lesson_id']) ? (int)$_GET['lesson_id'] : 0;
 $lessonFilterSql = $filterLessonId > 0 ? " AND s.lesson_id = " . $pdo->quote($filterLessonId) : "";
 
-// 核心升級：新舊卡片混合撈題引擎
 try {
-    // 1. 先撈「已經到期、急需複習」的卡片 (最多 15 張)
     $sqlReview = "
         SELECT s.*, u.next_review_time, u.ease_factor, u.interval_days 
         FROM sentences s 
@@ -36,10 +62,8 @@ try {
     $stmt->execute([$currentMode, CURRENT_LANG]);
     $reviewCards = $stmt->fetchAll();
 
-    // 2. 計算還缺幾張卡片才能湊滿 20 張
     $neededNewCards = 20 - count($reviewCards);
 
-    // 3. 撈取「從未學過」的新卡片補足配額
     $newCards = [];
     if ($neededNewCards > 0) {
         $sqlNew = "
@@ -54,7 +78,6 @@ try {
         $newCards = $stmt->fetchAll();
     }
 
-    // 將舊卡與新卡合併，並打亂順序，讓學習不會過於規律
     $sentences = array_merge($reviewCards, $newCards);
     shuffle($sentences);
 
@@ -72,6 +95,9 @@ try {
         :root {
             --primary-color: #0052cc;
             --primary-hover: #0047b3;
+            /* 🚀 補上缺漏的這兩個顏色變數，按鈕就不會隱形了 */
+            --success-color: #00875a; 
+            --danger-color: #de350b;  
             --bg-color: #f4f5f7;
             --card-bg: #ffffff;
             --text-main: #172b4d;
@@ -100,8 +126,8 @@ try {
         .container { max-width: 650px; margin: 0 auto; padding: 24px 20px; flex-grow: 1; display: flex; flex-direction: column; width: 100%; box-sizing: border-box; }
 
         .header { margin-bottom: 20px; display: flex; justify-content: space-between; align-items: flex-end; }
-        .header h2 { margin: 0; font-size: 1.25rem; }
-        .progress-text { font-size: 0.9rem; color: var(--text-muted); font-weight: 500; }
+        .header h2 { margin: 0; font-size: 1.25rem; display: flex; align-items: center; gap: 12px; }
+        .progress-badge { font-size: 0.85rem; font-weight: 600; background: #e9f2ff; color: var(--primary-color); padding: 4px 10px; border-radius: 12px; }
         
         .filters { display: flex; gap: 10px; margin-bottom: 20px; }
         .mode-switch { display: flex; background: #ebecf0; border-radius: 6px; padding: 4px; flex: 1; }
@@ -156,10 +182,24 @@ try {
         .btn-good { background-color: var(--btn-good); }
         .btn-easy { background-color: var(--btn-easy); }
 
-        /* 完賽畫面與繼續按鈕 */
         .end-screen { display: none; flex-direction: column; align-items: center; justify-content: center; height: 100%; text-align: center; }
         .btn-primary { background: var(--primary-color); color: white; padding: 12px 24px; border: none; border-radius: 4px; font-weight: 600; font-size: 1rem; cursor: pointer; text-decoration: none; margin-top: 20px; transition: 0.2s; }
         .btn-primary:hover { background: var(--primary-hover); }
+
+        /* 🚀 全新內嵌式計時器樣式 */
+        .inline-timer {
+            display: flex; align-items: center; gap: 12px; background: #fff; padding: 6px 12px; 
+            border-radius: 24px; border: 1px solid var(--border-color); box-shadow: 0 2px 4px rgba(9, 30, 66, 0.04);
+            transition: transform 0.3s, border-color 0.3s;
+        }
+        .timer-display { font-size: 1.15rem; font-weight: 700; color: var(--text-main); font-family: monospace; width: 75px; text-align: center; }
+        .timer-btn { border: none; border-radius: 16px; padding: 4px 14px; font-weight: 600; font-size: 0.85rem; cursor: pointer; color: #fff; transition: 0.2s; outline: none; }
+        .btn-start { background: var(--success-color); display: block; }
+        .btn-start:hover { background: #006644; }
+        .btn-stop { background: var(--danger-color); display: none; }
+        .btn-stop:hover { background: #bf2600; }
+        .status-dot { width: 10px; height: 10px; background: #ccc; border-radius: 50%; display: inline-block; }
+        .status-dot.active { background: var(--danger-color); animation: pulse 1.5s infinite; }
 
         @media (max-width: 600px) {
             .navbar { flex-direction: column; height: auto; padding: 15px 20px; gap: 15px; }
@@ -167,6 +207,9 @@ try {
             .filters { flex-direction: column; }
             .srs-panel { flex-wrap: wrap; }
             .srs-btn { flex: 1 1 calc(50% - 10px); }
+            /* 手機版：標題區改為直向排列，計時器向左對齊 */
+            .header { flex-direction: column; align-items: flex-start; gap: 16px; }
+            .inline-timer { align-self: flex-start; }
         }
     </style>
 </head>
@@ -191,8 +234,22 @@ try {
 
     <div class="container">
         <div class="header">
-            <h2>特訓場</h2>
-            <div class="progress-text" id="progress-indicator">進度: 0 / 0</div>
+            <div>
+                <h2>
+                    特訓場
+                    <span class="progress-badge" id="progress-indicator">進度: 0 / 0</span>
+                </h2>
+                <div style="font-size: 0.85rem; color: var(--primary-color); font-weight: 600; margin-top: 6px;">
+                    歷史總時數：<?= $totalTimeDisplay ?>
+                </div>
+            </div>
+            
+            <div class="inline-timer" id="inlineTimer">
+                <span id="statusDot" class="status-dot"></span>
+                <span id="timerDisplay" class="timer-display">00:00:00</span>
+                <button id="btnStartTimer" class="timer-btn btn-start" onclick="startTimer()">開始</button>
+                <button id="btnStopTimer" class="timer-btn btn-stop" onclick="stopAndSaveTimer()">結算</button>
+            </div>
         </div>
 
         <div class="filters">
@@ -244,6 +301,86 @@ try {
     </div>
 
     <script>
+        let timerInterval = null;
+        let secondsElapsed = 0;
+        let isTracking = false;
+        
+        const displayEl = document.getElementById('timerDisplay');
+        const btnStartTimer = document.getElementById('btnStartTimer');
+        const btnStopTimer = document.getElementById('btnStopTimer');
+        const statusDot = document.getElementById('statusDot');
+        const inlineTimerEl = document.getElementById('inlineTimer');
+
+        function formatTime(totalSeconds) {
+            const h = String(Math.floor(totalSeconds / 3600)).padStart(2, '0');
+            const m = String(Math.floor((totalSeconds % 3600) / 60)).padStart(2, '0');
+            const s = String(totalSeconds % 60).padStart(2, '0');
+            return `${h}:${m}:${s}`;
+        }
+
+        function startTimer() {
+            if (isTracking) return;
+            isTracking = true;
+            btnStartTimer.style.display = 'none';
+            btnStopTimer.style.display = 'block';
+            statusDot.classList.add('active');
+
+            timerInterval = setInterval(() => {
+                secondsElapsed++;
+                displayEl.innerText = formatTime(secondsElapsed);
+            }, 1000);
+        }
+
+        function stopAndSaveTimer(isAsync = true) {
+            if (!isTracking) return;
+            
+            clearInterval(timerInterval);
+            isTracking = false;
+            const finalSeconds = secondsElapsed;
+            
+            // 畫面歸零與 UI 恢復
+            secondsElapsed = 0;
+            displayEl.innerText = formatTime(0);
+            btnStartTimer.style.display = 'block';
+            btnStopTimer.style.display = 'none';
+            statusDot.classList.remove('active');
+
+            if (finalSeconds < 5) return; // 小於 5 秒不記錄
+
+            const formData = new FormData();
+            formData.append('action', 'save_time');
+            formData.append('target_lang', '<?= CURRENT_LANG ?>');
+            formData.append('study_mode', '<?= $currentMode ?>');
+            formData.append('duration_sec', finalSeconds);
+
+            // 如果是手動點擊，使用非同步並重整畫面更新總時數
+            if (isAsync) {
+                fetch('review.php', { method: 'POST', body: formData })
+                    .then(() => {
+                        window.location.reload(); // 重整以更新上方總時數
+                    });
+            } else {
+                // 如果是關閉網頁/切換分頁，必須使用 sendBeacon (強制背景發送)
+                navigator.sendBeacon('review.php', formData);
+            }
+        }
+
+        // 防護機制 1：切換分頁時自動結算
+        document.addEventListener("visibilitychange", function() {
+            if (document.hidden && isTracking) {
+                stopAndSaveTimer(false);
+            }
+        });
+
+        // 防護機制 2：關閉網頁或按上一頁時自動結算
+        window.addEventListener("beforeunload", function() {
+            if (isTracking) {
+                stopAndSaveTimer(false);
+            }
+        });
+    </script>
+
+    <script>
         const sentences = <?= json_encode($sentences) ?>;
         const currentMode = "<?= $currentMode ?>";
         const currentLang = "<?= CURRENT_LANG ?>";
@@ -274,31 +411,22 @@ try {
         function setupChunks(text) {
             let chunks = [];
             if (currentLang === 'en') {
-                // 1. 先用標點符號切分
                 let rawChunks = text.split(/(?<=[.,?!;:]\s*)/g).map(c => c.trim()).filter(c => c.length > 0);
-
                 rawChunks.forEach(rawChunk => {
                     let wordCount = rawChunk.split(/\s+/).length;
-                    
-                    // 2. 🚀 降低門檻：超過 4 個單字就嘗試用語意群切分
                     if (wordCount > 4) {
-                        // 🚀 加入介系詞 (to, for, with, in, on, at, about, as) 作為切斷點
                         let subChunks = rawChunk.split(/(?=\b(?:and|but|or|because|so|that|which|who|where|when|if|although|while|to|for|with|in|on|at|about|as)\b)/ig);
                         let currentStr = "";
-
                         for (let i = 0; i < subChunks.length; i++) {
                             let piece = subChunks[i].trim();
                             currentStr += (currentStr.length > 0 ? " " : "") + piece;
                             let currentWordCount = currentStr.trim().split(/\s+/).length;
-
-                            // 3. 🚀 降低成段門檻：累積滿 3 個單字，或是已經是最後一段，就正式成為一個區塊
                             if (i === subChunks.length - 1 || currentWordCount >= 3) {
                                 chunks.push(currentStr.trim());
                                 currentStr = "";
                             }
                         }
                     } else {
-                        // 短句不需再切
                         chunks.push(rawChunk);
                     }
                 });
@@ -343,11 +471,23 @@ try {
             resetRecordState();
             setupChunks(sentences[index].jp_plain);
             updateUIState();
+            
+            // 自動播放語音
             playAudio(1.0);
+            
+            // 提醒使用者可以開始計時
+            if(index === 0 && !isTracking) {
+                inlineTimerEl.style.transform = 'scale(1.05)';
+                inlineTimerEl.style.borderColor = 'var(--primary-color)';
+                setTimeout(() => {
+                    inlineTimerEl.style.transform = 'scale(1)';
+                    inlineTimerEl.style.borderColor = 'var(--border-color)';
+                }, 1000);
+            }
         }
 
         function advanceCardState(e) {
-            if (e.target.closest('.tool-bar') || e.target.closest('.segment-container') || e.target.closest('#dictation-box')) return;
+            if (e.target.closest('.tool-bar') || e.target.closest('.segment-container') || e.target.closest('#dictation-box') || e.target.closest('.inline-timer')) return;
 
             if (currentMode === 'speaking') {
                 if (cardState === 0) cardState = 1; 
@@ -476,6 +616,8 @@ try {
                 document.getElementById('card-area').style.display = 'none';
                 document.getElementById('srs-panel').style.display = 'none';
                 document.getElementById('end-screen').style.display = 'flex';
+                // 完賽自動結算時數
+                if(isTracking) stopAndSaveTimer(true);
             }
         }
     </script>
