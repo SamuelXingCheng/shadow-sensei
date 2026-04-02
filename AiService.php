@@ -12,33 +12,33 @@ class AiService {
     }
 
     /**
-     * 核心功能 1：解構句型並生成衍生句
+     * 核心功能 1：解構句型並生成衍生句 (加入自訂生成數量與禁用表情符號)
      * @param string $inputSentence 使用者輸入的句子
      * @param string $customPrompt 使用者自訂的生成條件 (選填)
+     * @param int $generateCount 期望生成的練習句數量 (預設為3)
      * @return array 解析後的陣列資料
      * @throws Exception 當 API 呼叫失敗時拋出例外
      */
-    public function analyzeSentence($inputSentence, $customPrompt = '') {
+    public function analyzeSentence($inputSentence, $customPrompt = '', $generateCount = 3) {
         if (empty($this->apiKey)) {
             throw new Exception("系統錯誤：找不到 Gemini API Key。");
         }
 
-        // 動態判定當前語言
         $langCode = defined('CURRENT_LANG') ? CURRENT_LANG : 'ja';
         $langName = ($langCode === 'en') ? '英文' : '日文';
+        $generateCount = max(1, intval($generateCount)); // 確保數量至少為 1
 
         $htmlRule = ($langCode === 'en') 
             ? "1. 目標語言為英文，【絕對不要】使用 <ruby> 或拼音標籤。若需標記重點字彙，可使用 <b> 標籤即可。" 
             : "1. 只有在「日文」欄位 (translated_jp_html, practice_sentences 中的 jp_html) 裡的漢字，才可以使用 <ruby> 與 <rt> 標籤標註平假名。";
 
-        // 動態生成使用者的客製化指令
         $extraRule = "";
         if (!empty($customPrompt)) {
-            $extraRule = "4. 【特別客製化條件】：使用者特別指示「{$customPrompt}」。請務必在生成的 3 句衍生句中，嚴格貫徹此條件。";
+            $extraRule = "4. 【特別客製化條件】：使用者特別指示「{$customPrompt}」。請務必在生成的 {$generateCount} 句衍生句中，嚴格貫徹此條件。";
         }
 
         $prompt = <<<PROMPT
-你是一位精通中{$langName}雙語的資深母語教師與語料庫專家。請將以下句子進行語意解構，並自動生成 3 句「生活或職場中最常用、最實用」的替換單字練習句。
+你是一位精通中{$langName}雙語的資深母語教師與語料庫專家。請將以下句子進行語意解構，並自動生成 {$generateCount} 句「生活或職場中最常用、最實用」的替換單字練習句。
 
 【衍生句生成原則】
 1. 實用至上：請優先考慮母語人士真實生活、職場、社交中最常出現的頻率。
@@ -51,6 +51,7 @@ class AiService {
 2. 「中文翻譯 (translated_tw, tw)」、「句型公式 (pattern_formula)」與「文法解說 (grammar_point)」這幾個欄位，必須是「純文字 (Plain Text)」，【絕對不可以】包含任何 HTML 標籤！
 3. 嚴格回傳 JSON 物件，開頭與結尾直接是大括號 {}，不要包含 ```json 標記。
 4. 【重要】：為配合系統底層架構，無論生成哪種語言，JSON 的 key 請務必維持「jp_html / jp_plain」等原命名，但請在裡面填入正確的{$langName}內容。
+5. 【重要】：絕對不要在回傳的任何內容中使用表情符號 (Emojis)。
 
 【JSON 結構】
 {
@@ -73,17 +74,13 @@ PROMPT;
     }
 
     /**
-     * 核心功能 2：隨機推薦高頻實用句型
-     * @param string $customPrompt 使用者自訂的生成條件 (選填)
-     * @return array 解析後的陣列資料
-     * @throws Exception 當 API 呼叫失敗時拋出例外
+     * 核心功能 2：隨機推薦高頻實用句型 (加入禁用表情符號)
      */
     public function generateRecommendation($customPrompt = '') {
         if (empty($this->apiKey)) {
             throw new Exception("系統錯誤：找不到 Gemini API Key。");
         }
 
-        // 動態判定當前語言與難度
         $langCode = defined('CURRENT_LANG') ? CURRENT_LANG : 'ja';
         $langName = ($langCode === 'en') ? '英文' : '日文';
         $difficulty = ($langCode === 'en') ? 'CEFR A1 到 B2 之間' : 'N5 到 N3 之間';
@@ -110,6 +107,7 @@ PROMPT;
 2. 中文翻譯、句型公式與文法解說必須是「純文字」，絕對不可包含 HTML 標籤。
 3. 嚴格回傳 JSON 物件，開頭與結尾直接是大括號 {}，絕對不要包含 ```json 標記。
 4. 【重要】：JSON 的 key 請務必維持不變，但在對應的值中填入{$langName}。
+5. 【重要】：絕對不要在回傳的任何內容中使用表情符號 (Emojis)。
 
 【JSON 結構】
 {
@@ -129,7 +127,109 @@ PROMPT;
     }
 
     /**
-     * 底層共用的 API 呼叫方法
+     * 新增功能 3：單字壓縮特訓 (加入防窮舉機制與語意自然優先原則)
+     */
+    public function compressVocabIntoSentences($vocabList, $lessonContext = '') {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+
+        $langCode = defined('CURRENT_LANG') ? CURRENT_LANG : 'ja';
+        $langName = ($langCode === 'en') ? '英文' : '日文';
+        
+        $prompt = <<<PROMPT
+你是一位專業的語言教材工程師。使用者目前正在學習「{$lessonContext}」，並提供了一份單字清單。
+請利用這些單字，結合該情境的文法重點，生成包含這些單字的例句。
+
+【單字清單】：
+{$vocabList}
+
+【生成原則】：
+1. 語意自然優先 (CRITICAL)：句子必須符合真實生活邏輯。**絕對禁止**為了涵蓋單字，而把一堆同類型的名詞硬串在一起（例如：「昨天、今天和明天，我搭船和飛機去學校和超市」這類不合邏輯的窮舉句）。
+2. 分散配置：如果單字庫中有互斥或同類的詞（例如多個不同的時間點、多種交通工具、多個人物），請務必將它們「分散」到不同的獨立句子中。每句話安插 1~3 個目標單字即可。
+3. 句數彈性：請根據單字數量自行決定句數。比起硬塞，請產出 5~10 句「自然、合理、簡短」的句子，以利學生跟讀。
+4. 單句原則：`practice_sentences` 陣列中的每一筆資料，必須是「單一獨立的句子」，只能包含一個句號（。或 .），嚴禁將兩句以上的話寫在同一個項目中！
+5. 詞彙檢查：請確實核對清單，並在 `usage_analysis` 欄位中分別列出「已成功使用」與「未能涵蓋」的單字。若為了保持語意自然而必須捨棄某些單字，這是允許的。
+6. 絕對不要在回傳內容中使用任何表情符號 (Emojis)。
+7. JSON的 key 必須維持系統要求的原命名。
+
+【JSON 結構】：
+{
+  "original_input": "單字壓縮特訓：{$lessonContext}",
+  "translated_jp_html": "請在此欄位總結本次使用了哪些單字與文法重點 (使用目標語言, HTML格式)",
+  "translated_jp_plain": "總結文字 (純文字)",
+  "translated_tw": "清單中單字已嘗試揉合進以下單句中。",
+  "pattern_formula": "本次使用的核心文型彙整",
+  "grammar_point": "單字運用與情境設計提示",
+  "usage_analysis": {
+    "used_words": ["單字1", "單字2"],
+    "missed_words": ["未用到的單字1"]
+  },
+  "practice_sentences": [
+    {"jp_html": "含ruby的單一句子1", "jp_plain": "純文字單一句子1", "tw": "中文翻譯1"}
+  ]
+}
+PROMPT;
+
+        return $this->callGeminiApi($prompt);
+    }
+
+    /**
+     * 新增功能 4：視覺文字萃取 (OCR) - 透過 Gemini 處理圖片
+     */
+    public function extractTextFromImage($base64Image, $mimeType) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+
+        $prompt = <<<PROMPT
+你現在是一個精準的外語學習文字萃取系統。
+請辨識這張圖片中的文字，並遵守以下規則：
+1. 如果判斷為「單字表」，請只提取目標語言的單字（忽略中文翻譯、頁碼、插圖），並用半形逗號或換行隔開。
+2. 如果判斷為「句子或文法解說」，請提取出最完整的目標語言例句。
+3. 僅回傳純文字結果，切勿加入 Markdown 標記、額外解釋。
+4. 絕對不可使用任何表情符號 (Emojis)。
+PROMPT;
+
+        $url = "https://generativelanguage.googleapis.com/v1beta/models/{$this->model}:generateContent?key=" . $this->apiKey;
+        $data = [
+            "contents" => [
+                [
+                    "parts" => [
+                        ["text" => $prompt],
+                        ["inlineData" => ["mimeType" => $mimeType, "data" => $base64Image]]
+                    ]
+                ]
+            ],
+            "generationConfig" => ["temperature" => 0.2] // 較低溫度以提高辨識穩定性
+        ];
+
+        $ch = curl_init($url);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_POST, true);
+        curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
+        curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
+        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 45);
+        
+        $response = curl_exec($ch);
+        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curlError = curl_error($ch); 
+        curl_close($ch);
+
+        if ($response === false) {
+            throw new Exception("伺服器連線中斷 (cURL Error): " . $curlError);
+        }
+
+        if ($httpCode === 200) {
+            $responseData = json_decode($response, true);
+            if (isset($responseData['candidates'][0]['content']['parts'][0]['text'])) {
+                return trim($responseData['candidates'][0]['content']['parts'][0]['text']);
+            }
+        }
+        
+        throw new Exception("影像解析失敗 (HTTP {$httpCode})。伺服器回應：" . $response);
+    }
+
+    /**
+     * 底層共用的 API 呼叫方法 (處理純文字 prompt)
      */
     private function callGeminiApi($prompt) {
         $url = "https://generativelanguage.googleapis.com/v1beta/models/{$this->model}:generateContent?key=" . $this->apiKey;
@@ -149,7 +249,7 @@ PROMPT;
         curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
         
         // 設定連線超時
-        curl_setopt($ch, CURLOPT_TIMEOUT, 30);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 90);
         
         $response = curl_exec($ch);
         $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);

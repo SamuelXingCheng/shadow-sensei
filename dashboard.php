@@ -3,19 +3,47 @@ require_once 'db.php';
 $config = require 'config.php';
 require_once 'AiService.php'; 
 
+// 🚀 新增：型態安全防護網 (防止 AI 擅自將字串欄位變成陣列)
+function safeString($value) {
+    if (is_array($value)) {
+        return implode(' / ', $value);
+    }
+    return (string)$value;
+}
+
+$aiService = new AiService($config);
+
+// 處理背景 AJAX 影像解析請求 (OCR)
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'ocr') {
+    header('Content-Type: application/json');
+    try {
+        $base64 = $_POST['image_base64'] ?? '';
+        $mimeType = $_POST['mime_type'] ?? 'image/jpeg';
+        
+        if (empty($base64)) throw new Exception("未接收到影像資料。");
+        
+        if (strpos($base64, ',') !== false) {
+            $base64 = explode(',', $base64)[1];
+        }
+        
+        $extractedText = $aiService->extractTextFromImage($base64, $mimeType);
+        echo json_encode(['success' => true, 'text' => $extractedText]);
+    } catch (Exception $e) {
+        echo json_encode(['error' => $e->getMessage()]);
+    }
+    exit;
+}
+
 $resultData = null;
 $errorMessage = null;
 $successMessage = null;
 
-$aiService = new AiService($config);
-
-// 判斷當前語言並設定介面文案變數
 $langName = (CURRENT_LANG === 'en') ? '英文' : '日文';
-$searchPlaceholder = (CURRENT_LANG === 'en') ? '輸入情境句，例如：週末要不要一起去看電影？' : '輸入情境句，例如：晚上要不要去打球？';
-$customPromptPlaceholder = (CURRENT_LANG === 'en') ? '例如：限用 CEFR A2 單字、限用商務正式場合內容...' : '例如：限用 N5 單字、限用大家說日語第一課內容...';
+$searchPlaceholder = (CURRENT_LANG === 'en') ? '輸入情境句或單字，例如：週末要不要一起去看電影？' : '輸入情境句或單字，例如：晚上要不要去打球？';
+$customPromptPlaceholder = (CURRENT_LANG === 'en') ? '例如：限用 CEFR B1 單字、限用商務正式場合內容...' : '例如：限用 N4 單字、限用商務敬語...';
 
-$quickRegen1Text = (CURRENT_LANG === 'en') ? '請用更簡單的單字 (A1程度)' : '請用更簡單的單字 (N5程度)';
-$quickRegen2Text = (CURRENT_LANG === 'en') ? '請用稍微難一點的單字 (B1程度)' : '請用稍微難一點的單字 (N3程度)';
+$quickRegen1Text = (CURRENT_LANG === 'en') ? '請使用更基礎的單字 (A1程度)' : '請使用更基礎的單字 (N5程度)';
+$quickRegen2Text = (CURRENT_LANG === 'en') ? '請使用進階商務單字 (B2程度)' : '請使用進階商務單字 (N2程度)';
 $quickRegen3Text = (CURRENT_LANG === 'en') ? '請改用極度正式的商務用語' : '請改用極度禮貌的商務敬語';
 
 // 處理「儲存至候補清單」的請求
@@ -36,34 +64,46 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             $_POST['translated_tw'], $_POST['pattern_formula'], $_POST['grammar_point'],
             $practiceSentencesJsonToSave
         ]);
-        $successMessage = "已成功加入候補清單。";
+        $successMessage = "資料已成功歸檔至候補清單。";
     } catch (Exception $e) {
-        $errorMessage = "儲存失敗：" . $e->getMessage();
+        $errorMessage = "系統寫入失敗：" . $e->getMessage();
     }
 }
 
-// 處理「AI 查詢」或「再次生成」的請求
+// 處理「一般句型解構」或「重新生成」的請求
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'search' && !empty($_POST['sentence'])) {
     $inputSentence = trim($_POST['sentence']);
     $customPrompt = trim($_POST['custom_prompt'] ?? ''); 
+    $generateCount = intval($_POST['generate_count'] ?? 3);
     try {
-        $resultData = $aiService->analyzeSentence($inputSentence, $customPrompt);
+        $resultData = $aiService->analyzeSentence($inputSentence, $customPrompt, $generateCount);
     } catch (Exception $e) {
         $errorMessage = $e->getMessage();
     }
 }
 
-// 處理「AI 靈感推薦」的請求
+// 處理「單字壓縮」的請求
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'vocab_compress') {
+    $vocabList = trim($_POST['vocab_list'] ?? '');
+    $context = trim($_POST['lesson_context'] ?? '');
+    try {
+        if (empty($vocabList)) throw new Exception("請提供需處理的文字內容。");
+        $resultData = $aiService->compressVocabIntoSentences($vocabList, $context);
+    } catch (Exception $e) {
+        $errorMessage = "資料處理失敗：" . $e->getMessage();
+    }
+}
+
+// 處理「靈感推薦」的請求
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'recommend') {
     $customPrompt = trim($_POST['custom_prompt'] ?? ''); 
     try {
         $resultData = $aiService->generateRecommendation($customPrompt);
     } catch (Exception $e) {
-        $errorMessage = "靈感生成失敗：" . $e->getMessage();
+        $errorMessage = "系統生成失敗：" . $e->getMessage();
     }
 }
 
-// 撈取當前語言的候補清單數量
 $stmtWl = $pdo->prepare("SELECT COUNT(*) FROM waitlist WHERE status = 0 AND target_lang = ?");
 $stmtWl->execute([CURRENT_LANG]);
 $waitlistCount = $stmtWl->fetchColumn();
@@ -73,7 +113,7 @@ $waitlistCount = $stmtWl->fetchColumn();
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title><?= $langName ?>特訓系統 - 知識孵化器</title>
+    <title><?= $langName ?>訓練中樞 - 知識孵化器</title>
     <style>
         :root { 
             --primary-color: #0052cc; --primary-hover: #0047b3; --success-color: #00875a; --success-hover: #006644;
@@ -91,66 +131,62 @@ $waitlistCount = $stmtWl->fetchColumn();
         .badge { background-color: #e9f2ff; color: var(--primary-color); padding: 2px 8px; border-radius: 12px; font-size: 0.8rem; font-weight: 600; margin-left: 6px; }
 
         .container { max-width: 800px; margin: 40px auto; padding: 0 20px; }
-        .card { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 8px; padding: 32px; margin-bottom: 24px; box-shadow: 0 1px 3px rgba(9, 30, 66, 0.04); }
-        .card-header { margin-top: 0; margin-bottom: 16px; font-size: 1.1rem; font-weight: 600; color: var(--text-main); }
+        .card { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 4px; padding: 32px; margin-bottom: 24px; box-shadow: 0 1px 3px rgba(9, 30, 66, 0.04); }
+        .card-header { margin-top: 0; margin-bottom: 16px; font-size: 1.1rem; font-weight: 600; color: var(--text-main); text-transform: uppercase; letter-spacing: 0.05em; border-bottom: 1px solid var(--border-color); padding-bottom: 12px;}
         
-        .form-flex-container { display: flex; gap: 12px; }
-        .search-group { display: flex; align-items: center; border: 2px solid var(--border-color); border-radius: 4px; background: #fff; overflow: hidden; flex-grow: 1; }
-        .search-group:focus-within { border-color: var(--primary-color); }
-
-        .btn-voice { background: transparent; border: none; color: var(--text-muted); padding: 12px 16px; cursor: pointer; display: flex; align-items: center; justify-content: center; }
-        .btn-voice:hover { color: var(--primary-color); background-color: #fafbfc; }
-        .btn-voice.recording { color: var(--danger-color); animation: pulse 1.5s infinite; }
-        @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.5; } 100% { opacity: 1; } }
-
-        .search-input { flex-grow: 1; padding: 14px 12px 14px 0; border: none; font-size: 1rem; outline: none; color: var(--text-main); }
+        .form-group { margin-bottom: 16px; }
+        .form-label { display: block; font-size: 0.85rem; font-weight: 600; color: var(--text-muted); margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.02em; }
         
-        .btn { padding: 12px 24px; background: var(--primary-color); color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: 600; font-size: 0.95rem; transition: background-color 0.2s; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+        .input-control { width: 100%; padding: 10px 12px; border: 1px solid var(--border-color); border-radius: 4px; font-size: 0.95rem; box-sizing: border-box; outline: none; background: #fff; transition: border-color 0.2s; }
+        .input-control:focus { border-color: var(--primary-color); }
+        textarea.input-control { resize: vertical; min-height: 80px; }
+
+        .flex-row { display: flex; gap: 12px; align-items: flex-start; }
+        
+        .btn { padding: 10px 20px; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: 600; font-size: 0.95rem; transition: background-color 0.2s; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+        .btn-primary { background: var(--primary-color); }
         .btn-primary:hover { background: var(--primary-hover); }
-        .btn-success { background: var(--success-color); width: 100%; margin-top: 24px; }
+        .btn-secondary { background: white; color: var(--text-main); border: 1px solid var(--border-color); }
+        .btn-secondary:hover { background: #fafbfc; border-color: #c1c7d0; }
+        .btn-success { background: var(--success-color); }
         .btn-success:hover { background: var(--success-hover); }
+        .btn-block { width: 100%; margin-top: 16px; }
 
-        .advanced-options { background: #fafbfc; border: 1px dashed var(--border-color); border-radius: 4px; padding: 10px 16px; display: flex; align-items: center; gap: 12px; margin-top: 12px; }
-        .advanced-options input { flex-grow: 1; border: none; background: transparent; outline: none; font-size: 0.9rem; color: var(--text-main); width: 100%; }
-        
-        .history-container { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-        .history-pill { background: #ebecf0; color: #5e6c84; padding: 4px 12px; border-radius: 12px; font-size: 0.8rem; cursor: pointer; transition: 0.2s; font-weight: 500; }
-        .history-pill:hover { background: var(--primary-color); color: white; }
-
-        .quick-btn { background: white; border: 1px solid var(--border-color); color: var(--text-muted); padding: 6px 12px; border-radius: 16px; font-size: 0.85rem; cursor: pointer; transition: 0.2s; white-space: nowrap; }
+        .quick-btn { background: white; border: 1px solid var(--border-color); color: var(--text-muted); padding: 6px 12px; border-radius: 16px; font-size: 0.85rem; cursor: pointer; transition: 0.2s; white-space: nowrap; margin-bottom: 6px; }
         .quick-btn:hover { border-color: var(--primary-color); color: var(--primary-color); background: #e9f2ff; }
 
         .alert { padding: 16px; border-radius: 4px; margin-bottom: 24px; font-size: 0.95rem; border-left: 4px solid transparent; }
         .alert-success { background: #e3fcef; color: #006644; border-left-color: var(--success-color); }
         .alert-error { background: #ffebe6; color: #de350b; border-left-color: var(--danger-color); }
-        .alert-info { background: #e9f2ff; color: #172b4d; border-color: #b3d4ff; border-left-color: var(--primary-color); }
+        .alert-info { background: #e9f2ff; color: #172b4d; border-color: #b3d4ff; border-left-color: var(--primary-color); display: flex; justify-content: space-between; align-items: center; }
         
+        .history-pill { display: inline-block; background: #ebecf0; color: #5e6c84; padding: 4px 12px; border-radius: 4px; font-size: 0.8rem; cursor: pointer; transition: 0.2s; font-weight: 500; margin-right: 6px; margin-bottom: 6px; }
+        .history-pill:hover { background: var(--primary-color); color: white; }
+
         ruby { ruby-position: over; margin-right: 0.05em; }
         rt { font-size: 0.55em; font-weight: 500; color: var(--primary-color); }
         
         .result-section { margin-bottom: 24px; }
-        .jp-main-text { font-size: 1.75rem; font-weight: 600; margin-bottom: 8px; }
-        .tw-sub-text { color: var(--text-muted); font-size: 1.05rem; }
+        .jp-main-text { font-size: 1.5rem; font-weight: 600; margin-bottom: 8px; }
+        .tw-sub-text { color: var(--text-muted); font-size: 1rem; }
 
-        .formula-box { background: #fafbfc; border: 1px solid var(--border-color); padding: 16px 20px; border-radius: 6px; }
+        .formula-box { background: #fafbfc; border: 1px solid var(--border-color); padding: 16px 20px; border-radius: 4px; }
         .formula-label { font-size: 0.85rem; color: var(--text-muted); font-weight: 600; margin-bottom: 4px; }
-        .formula-content { font-weight: 600; color: var(--text-main); font-size: 1.1rem; margin-bottom: 12px; }
+        .formula-content { font-weight: 600; color: var(--text-main); font-size: 1.05rem; margin-bottom: 12px; }
         
         .section-title { font-size: 1rem; font-weight: 600; color: var(--text-main); margin-bottom: 16px; border-bottom: 1px solid var(--border-color); padding-bottom: 8px; }
 
-        .icon { width: 20px; height: 20px; stroke-width: 2; stroke: currentColor; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+        .file-upload-wrapper { position: relative; overflow: hidden; display: inline-block; }
+        .file-upload-wrapper input[type=file] { font-size: 100px; position: absolute; left: 0; top: 0; opacity: 0; cursor: pointer; height: 100%; }
 
-        #loadingOverlay { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(255, 255, 255, 0.85); backdrop-filter: blur(3px); z-index: 9999; flex-direction: column; justify-content: center; align-items: center; }
-        .spinner { width: 48px; height: 48px; border: 5px solid #e9f2ff; border-top: 5px solid var(--primary-color); border-radius: 50%; animation: spin 1s linear infinite; margin-bottom: 16px; }
+        #loadingOverlay { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(255, 255, 255, 0.9); z-index: 9999; flex-direction: column; justify-content: center; align-items: center; }
+        .spinner { width: 40px; height: 40px; border: 4px solid #e9f2ff; border-top: 4px solid var(--primary-color); border-radius: 50%; animation: spin 1s linear infinite; margin-bottom: 16px; }
         @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
 
         @media (max-width: 600px) {
-            .navbar { flex-direction: column; height: auto; padding: 15px 20px; gap: 15px; }
-            .navbar-nav { width: 100%; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
-            .form-flex-container { flex-direction: column; }
-            .btn { width: 100%; }
-            .advanced-options { flex-direction: column; align-items: flex-start; gap: 8px; padding: 12px; }
-            .advanced-options input { padding: 4px 0; }
+            .navbar { flex-direction: column; height: auto; padding: 15px; gap: 10px; }
+            .navbar-nav { width: 100%; justify-content: space-between; flex-wrap: wrap; }
+            .flex-row { flex-direction: column; }
         }
     </style>
 </head>
@@ -158,7 +194,7 @@ $waitlistCount = $stmtWl->fetchColumn();
 
     <div id="loadingOverlay">
         <div class="spinner"></div>
-        <div style="font-size: 1.1rem; font-weight: 600; color: var(--text-main);">AI 語意解構中，請稍候...</div>
+        <div style="font-size: 1rem; font-weight: 600; color: var(--text-main);">系統處理中，請稍候...</div>
     </div>
 
     <nav class="navbar">
@@ -170,130 +206,209 @@ $waitlistCount = $stmtWl->fetchColumn();
             </div>
         </div>
         <div class="navbar-nav">
-            <a href="dashboard.php" class="nav-link active">AI 查詢台</a>
-            <a href="waitlist.php" class="nav-link">候補清單<span class="badge"><?= $waitlistCount ?></span></a>
-            <a href="index.php" class="nav-link">核心特訓</a>
-            <a href="review.php" class="nav-link">智能複習</a>
-            <a href="audio_manager.php" class="nav-link">語音管理</a>
+            <a href="dashboard.php" class="nav-link active">處理中樞</a>
+            <a href="waitlist.php" class="nav-link">資料歸檔<span class="badge"><?= $waitlistCount ?></span></a>
+            <a href="index.php" class="nav-link">系統特訓</a>
+            <a href="review.php" class="nav-link">排程複習</a>
+            <a href="audio_manager.php" class="nav-link">資產管理</a>
         </div>
     </nav>
 
     <div class="container">
         
         <div style="display: flex; justify-content: flex-end; margin-bottom: 24px;">
-            <a href="audio_manager.php" class="btn" style="background: white; color: var(--text-main); border: 1px solid var(--border-color); font-size: 0.9rem; padding: 8px 16px;">
-                <span style="margin-right: 6px;">⚙️</span> 進入語音資產管理
+            <a href="audio_manager.php" class="btn btn-secondary" style="font-size: 0.9rem; padding: 8px 16px;">
+                進入語音資產管理
             </a>
         </div>
 
         <?php if ($successMessage): ?>
             <div class='alert alert-success' style="display: flex; justify-content: space-between; align-items: center;">
                 <span><?= $successMessage ?></span>
-                <a href="waitlist.php" class="btn" style="background: var(--success-color); padding: 8px 16px; font-size: 0.9rem;">前往打包 ➔</a>
+                <a href="waitlist.php" class="btn btn-success" style="padding: 6px 12px; font-size: 0.85rem;">前往資料歸檔</a>
             </div>
         <?php endif; ?>
         <?php if ($errorMessage) echo "<div class='alert alert-error'>{$errorMessage}</div>"; ?>
         <?php if ($waitlistCount > 0 && !$successMessage): ?>
-            <div class="alert alert-info" style="display: flex; justify-content: space-between; align-items: center; padding: 16px 24px;">
-                <div><strong style="color: var(--primary-color);">💡 整理提醒：</strong> 您的<?= $langName ?>清單目前有 <strong><?= $waitlistCount ?></strong> 個句型包尚未歸檔。</div>
-                <a href="waitlist.php" class="btn btn-primary" style="padding: 8px 16px; font-size: 0.9rem;">檢視與打包</a>
+            <div class="alert alert-info">
+                <div>系統提示：您的<?= $langName ?>資料庫有 <strong><?= $waitlistCount ?></strong> 筆項目等待歸檔。</div>
+                <a href="waitlist.php" class="btn btn-primary" style="padding: 6px 12px; font-size: 0.85rem;">檢視</a>
             </div>
         <?php endif; ?>
 
-        <div class="card">
-            <h2 class="card-header"><?= $langName ?>語境查詢與解構</h2>
-            <form method="POST" id="searchForm" onsubmit="saveHistory()">
-                <input type="hidden" name="action" value="search">
-                <div class="form-flex-container" style="margin-bottom: 12px;">
-                    <div class="search-group">
-                        <button type="button" class="btn-voice" id="btn-voice" onclick="startDictation()"><svg class="icon" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="22"></line></svg></button>
-                        <input type="text" name="sentence" id="searchInput" class="search-input" placeholder="<?= $searchPlaceholder ?>" required>
-                    </div>
-                    <button type="submit" class="btn btn-primary" onclick="showLoading()">查詢</button>
+        <div class="card" style="border-left: 4px solid var(--primary-color);">
+            <h2 class="card-header">視覺資料擷取中樞 (OCR)</h2>
+            
+            <div class="form-group">
+                <span class="form-label">步驟一：影像輸入</span>
+                <div class="file-upload-wrapper">
+                    <button class="btn btn-secondary" type="button" onclick="document.getElementById('cameraInput').click()">開啟相機或上傳圖片</button>
+                    <input type="file" accept="image/*" id="cameraInput" onchange="previewAndProcessImage(this)">
                 </div>
+                <div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 6px;">支援實體教材拍攝或截圖上傳。</div>
+            </div>
 
-                <div class="advanced-options">
-                    <span style="font-size: 0.85rem; font-weight: 600; color: var(--text-muted); white-space: nowrap;">進階條件</span>
-                    <input type="text" name="custom_prompt" id="customPromptInput" placeholder="<?= $customPromptPlaceholder ?>">
+            <div id="editorArea" style="display:none; margin-top: 24px; border-top: 1px solid var(--border-color); padding-top: 20px;">
+                <div class="form-group">
+                    <label class="form-label">步驟二：資料核對與編輯</label>
+                    <textarea id="extractedText" class="input-control" rows="5"></textarea>
+                    <div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 6px;">可手動修正辨識錯誤，或刪除已熟悉的內容。</div>
                 </div>
                 
-                <div class="history-container" id="history-container"></div>
-            </form>
+                <div class="form-group">
+                    <label class="form-label">選擇處理引擎參數</label>
+                    <div class="flex-row" style="margin-bottom: 12px;">
+                        <div style="flex: 1;">
+                            <input type="text" id="commonContext" class="input-control" placeholder="情境/文法條件設定 (例如: 商務情境)">
+                        </div>
+                        <div style="width: 150px;">
+                            <input type="number" id="commonCount" class="input-control" value="5" min="1" max="10" placeholder="生成數量">
+                        </div>
+                    </div>
+                </div>
 
-            <div style="margin-top: 16px; display: flex; justify-content: flex-end;">
-                <button type="button" class="btn" style="background: transparent; color: var(--primary-color); border: 1px solid var(--primary-color); padding: 8px 16px; font-size: 0.9rem;" onclick="triggerRecommendation()">
-                    <svg class="icon" viewBox="0 0 24 24" style="margin-right: 6px;"><path d="M9 21h6"></path><path d="M10 21v-2c0-1.1.9-2 2-2h0c1.1 0 2 .9 2 2v2"></path><path d="M12 17c-2.76 0-5-2.24-5-5 0-1.42.59-2.7 1.54-3.61C9.47 7.49 10 6.27 10 5c0-1.1.9-2 2-2h0c1.1 0 2 .9 2 2 0 1.27.53 2.49 1.46 3.39C16.41 9.3 17 10.58 17 12c0 2.76-2.24 5-5 5z"></path></svg>
-                    不知道查什麼？給點靈感
-                </button>
+                <div class="flex-row">
+                    <button type="button" class="btn btn-primary" style="flex: 1;" onclick="routeToAction('vocab_compress')">送入單字壓縮引擎</button>
+                    <button type="button" class="btn btn-secondary" style="flex: 1;" onclick="routeToAction('search')">送入句型解構引擎</button>
+                </div>
             </div>
         </div>
 
+        <form id="routingForm" method="POST" style="display: none;">
+            <input type="hidden" name="action" id="routeAction">
+            <input type="hidden" name="sentence" id="routeSentence">
+            <input type="hidden" name="vocab_list" id="routeVocab">
+            <input type="hidden" name="lesson_context" id="routeContext1">
+            <input type="hidden" name="custom_prompt" id="routeContext2">
+            <input type="hidden" name="generate_count" id="routeCount">
+        </form>
+
+        <div class="card">
+            <h2 class="card-header">標準文字處理程序</h2>
+            <form method="POST" id="searchForm" onsubmit="saveHistory()">
+                <input type="hidden" name="action" value="search">
+                
+                <div class="form-group">
+                    <label class="form-label">來源文字</label>
+                    <textarea name="sentence" id="searchInput" class="input-control" placeholder="<?= $searchPlaceholder ?>" required></textarea>
+                </div>
+
+                <div class="flex-row">
+                    <div class="form-group" style="flex: 3;">
+                        <label class="form-label">進階條件設定</label>
+                        <input type="text" name="custom_prompt" id="customPromptInput" class="input-control" placeholder="<?= $customPromptPlaceholder ?>">
+                    </div>
+                    <div class="form-group" style="flex: 1;">
+                        <label class="form-label">衍生句數量</label>
+                        <input type="number" name="generate_count" class="input-control" value="3" min="1" max="10">
+                    </div>
+                </div>
+                
+                <div id="history-container" style="margin-bottom: 16px;"></div>
+
+                <div class="flex-row">
+                    <button type="submit" class="btn btn-primary" style="flex: 1;" onclick="showLoading()">執行句型解構</button>
+                    <button type="button" class="btn btn-secondary" onclick="triggerRecommendation()">隨機情境生成</button>
+                </div>
+            </form>
+        </div>
+
         <?php if ($resultData): ?>
-            <div class="card">
+            <div class="card" id="resultCard">
                 <div class="result-section">
-                    <div class="jp-main-text"><?= $resultData['translated_jp_html'] ?></div>
-                    <div class="tw-sub-text"><?= htmlspecialchars($resultData['translated_tw']) ?></div>
+                    <div class="jp-main-text"><?= safeString($resultData['translated_jp_html']) ?></div>
+                    <div class="tw-sub-text"><?= htmlspecialchars(safeString($resultData['translated_tw'])) ?></div>
                 </div>
 
                 <div class="result-section formula-box">
-                    <div class="formula-label">核心句型框架</div>
-                    <div class="formula-content"><?= htmlspecialchars($resultData['pattern_formula']) ?></div>
-                    <p style="font-size: 0.95rem; color: var(--text-muted); margin: 0;"><?= htmlspecialchars($resultData['grammar_point']) ?></p>
+                    <div class="formula-label">系統分析模型</div>
+                    <div class="formula-content"><?= htmlspecialchars(safeString($resultData['pattern_formula'])) ?></div>
+                    <p style="font-size: 0.95rem; color: var(--text-muted); margin: 0;"><?= htmlspecialchars(safeString($resultData['grammar_point'])) ?></p>
                 </div>
 
-                <div style="margin-bottom: 24px; padding: 20px; background: #f4f5f7; border-radius: 6px; border: 1px dashed #c1c7d0;">
-                    <div class="section-title" style="border:none; margin-bottom: 8px;">✨ 對結果不滿意？再次調整</div>
+                <?php if (!empty($resultData['usage_analysis'])): ?>
+                    <div style="margin-bottom: 24px; padding: 16px 20px; background: #fff; border: 1px solid var(--border-color); border-radius: 4px; box-shadow: 0 1px 2px rgba(9,30,66,0.03);">
+                        <div style="font-size: 0.85rem; font-weight: 600; color: var(--text-muted); margin-bottom: 12px; text-transform: uppercase; letter-spacing: 0.02em;">單字涵蓋率檢查</div>
+                        
+                        <?php if (!empty($resultData['usage_analysis']['used_words'])): ?>
+                            <div style="margin-bottom: 10px;">
+                                <span style="font-size: 0.85rem; color: var(--success-color); font-weight: 600; margin-right: 8px;">已涵蓋單字：</span>
+                                <?php foreach ($resultData['usage_analysis']['used_words'] as $w): ?>
+                                    <span style="display: inline-block; background: #e3fcef; color: #006644; padding: 4px 10px; border-radius: 4px; font-size: 0.85rem; margin-right: 6px; margin-bottom: 6px; font-weight: 500;"><?= htmlspecialchars(safeString($w)) ?></span>
+                                <?php endforeach; ?>
+                            </div>
+                        <?php endif; ?>
+                        
+                        <?php if (!empty($resultData['usage_analysis']['missed_words'])): ?>
+                            <div>
+                                <span style="font-size: 0.85rem; color: var(--danger-color); font-weight: 600; margin-right: 8px;">未涵蓋單字：</span>
+                                <?php foreach ($resultData['usage_analysis']['missed_words'] as $w): ?>
+                                    <span style="display: inline-block; background: #ffebe6; color: #de350b; padding: 4px 10px; border-radius: 4px; font-size: 0.85rem; margin-right: 6px; margin-bottom: 6px; font-weight: 500;"><?= htmlspecialchars(safeString($w)) ?></span>
+                                <?php endforeach; ?>
+                            </div>
+                        <?php endif; ?>
+                    </div>
+                <?php endif; ?>
+
+                <div style="margin-bottom: 24px; padding: 20px; background: #f4f5f7; border-radius: 4px; border: 1px dashed var(--border-color);">
+                    <div class="section-title" style="border:none; margin-bottom: 8px;">參數調整與重試</div>
                     <form method="POST" id="regenerateForm" onsubmit="saveRegenHistory()">
                         <input type="hidden" name="action" value="search">
-                        <input type="hidden" name="sentence" value="<?= htmlspecialchars($resultData['original_input']) ?>">
+                        <input type="hidden" name="sentence" value="<?= htmlspecialchars(safeString($resultData['original_input'])) ?>">
                         
                         <div style="display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap;">
-                            <button type="button" class="quick-btn" onclick="quickRegen('<?= $quickRegen1Text ?>')">簡單一點</button>
-                            <button type="button" class="quick-btn" onclick="quickRegen('<?= $quickRegen2Text ?>')">難一點</button>
-                            <button type="button" class="quick-btn" onclick="quickRegen('請換一批完全不同的替換單字')">換單字</button>
+                            <button type="button" class="quick-btn" onclick="quickRegen('<?= $quickRegen1Text ?>')">基礎單字</button>
+                            <button type="button" class="quick-btn" onclick="quickRegen('<?= $quickRegen2Text ?>')">進階單字</button>
+                            <button type="button" class="quick-btn" onclick="quickRegen('請換一批完全不同的替換單字')">更換字彙</button>
                             <button type="button" class="quick-btn" onclick="quickRegen('<?= $quickRegen3Text ?>')">正式商務</button>
                         </div>
                         
-                        <div style="display: flex; gap: 8px;">
-                            <input type="text" name="custom_prompt" id="regenPromptInput" placeholder="或自行輸入調整條件..." class="search-input" style="background: white; border: 1px solid var(--border-color); border-radius: 4px; padding-left: 12px;">
-                            <button type="submit" class="btn btn-primary" onclick="showLoading()">重新生成</button>
+                        <div class="flex-row">
+                            <input type="text" name="custom_prompt" id="regenPromptInput" placeholder="輸入其他調整條件..." class="input-control" style="flex: 2;">
+                            <input type="number" name="generate_count" class="input-control" value="3" min="1" max="10" style="flex: 1;">
+                            <button type="submit" class="btn btn-primary" onclick="showLoading()">重新執行</button>
                         </div>
                     </form>
                 </div>
 
                 <form method="POST">
                     <input type="hidden" name="action" value="save">
-                    <input type="hidden" name="original_input" value="<?= htmlspecialchars($resultData['original_input']) ?>">
-                    <input type="hidden" name="translated_jp_html" value="<?= htmlspecialchars($resultData['translated_jp_html']) ?>">
-                    <input type="hidden" name="translated_jp_plain" value="<?= htmlspecialchars($resultData['translated_jp_plain']) ?>">
-                    <input type="hidden" name="translated_tw" value="<?= htmlspecialchars($resultData['translated_tw']) ?>">
-                    <input type="hidden" name="pattern_formula" value="<?= htmlspecialchars($resultData['pattern_formula']) ?>">
-                    <input type="hidden" name="grammar_point" value="<?= htmlspecialchars($resultData['grammar_point']) ?>">
+                    <input type="hidden" name="original_input" value="<?= htmlspecialchars(safeString($resultData['original_input'])) ?>">
+                    <input type="hidden" name="translated_jp_html" value="<?= htmlspecialchars(safeString($resultData['translated_jp_html'])) ?>">
+                    <input type="hidden" name="translated_jp_plain" value="<?= htmlspecialchars(safeString($resultData['translated_jp_plain'])) ?>">
+                    <input type="hidden" name="translated_tw" value="<?= htmlspecialchars(safeString($resultData['translated_tw'])) ?>">
+                    <input type="hidden" name="pattern_formula" value="<?= htmlspecialchars(safeString($resultData['pattern_formula'])) ?>">
+                    <input type="hidden" name="grammar_point" value="<?= htmlspecialchars(safeString($resultData['grammar_point'])) ?>">
 
                     <div class="result-section">
-                        <div class="section-title">衍生情境練習 <span style="font-size: 0.85rem; color: var(--text-muted); font-weight: normal;">(勾選想保留的句子)</span></div>
+                        <div class="section-title">生成資料庫明細</div>
                         <div style="display: flex; flex-direction: column; gap: 10px;">
                             <?php foreach ($resultData['practice_sentences'] as $ps): ?>
-                                <label style="display: flex; align-items: flex-start; gap: 12px; padding: 16px; border: 1px solid var(--border-color); border-radius: 6px; cursor: pointer; background: #fafbfc;">
+                                <label style="display: flex; align-items: flex-start; gap: 12px; padding: 16px; border: 1px solid var(--border-color); border-radius: 4px; cursor: pointer; background: #fafbfc;">
                                     <div style="padding-top: 2px;">
-                                        <input type="checkbox" name="selected_practice[]" value="<?= htmlspecialchars(json_encode($ps, JSON_UNESCAPED_UNICODE)) ?>" checked style="width: 18px; height: 18px; cursor: pointer;">
+                                        <input type="checkbox" name="selected_practice[]" value="<?= htmlspecialchars(json_encode($ps, JSON_UNESCAPED_UNICODE)) ?>" checked style="width: 16px; height: 16px; cursor: pointer;">
                                     </div>
                                     <div style="flex-grow: 1;">
-                                        <div style="font-size: 1.2rem; font-weight: 600; margin-bottom: 4px;"><?= $ps['jp_html'] ?></div>
-                                        <div style="font-size: 0.95rem; color: var(--text-muted);"><?= htmlspecialchars($ps['tw']) ?></div>
+                                        <div style="font-size: 1.15rem; font-weight: 600; margin-bottom: 4px;"><?= safeString($ps['jp_html']) ?></div>
+                                        <div style="font-size: 0.95rem; color: var(--text-muted);"><?= htmlspecialchars(safeString($ps['tw'])) ?></div>
                                     </div>
                                 </label>
                             <?php endforeach; ?>
                         </div>
                     </div>
-                    <button type="submit" class="btn btn-success">將主句與勾選的練習句存入<?= $langName ?>候補清單</button>
+                    <button type="submit" class="btn btn-success btn-block">確認存入資料庫</button>
                 </form>
             </div>
+            
+            <script>
+                // 結果產出後自動捲動至結果區塊
+                document.getElementById('resultCard').scrollIntoView({ behavior: 'smooth' });
+            </script>
         <?php endif; ?>
     </div>
 
     <script>
-        // 歷史紀錄系統 (針對不同語言使用不同的 Key 儲存，避免日英文混在一起)
+        // 歷史紀錄系統
         const HISTORY_KEY = 'ai_prompt_history_<?= CURRENT_LANG ?>';
 
         function loadHistory() {
@@ -305,7 +420,7 @@ $waitlistCount = $stmtWl->fetchColumn();
             if(history.length > 0) {
                 let label = document.createElement('span');
                 label.style.cssText = 'font-size: 0.8rem; color: var(--text-muted); margin-top: 5px; margin-right: 4px;';
-                label.innerText = '近期條件：';
+                label.innerText = '近期條件設定：';
                 container.appendChild(label);
             }
 
@@ -370,22 +485,67 @@ $waitlistCount = $stmtWl->fetchColumn();
             form.submit();
         }
 
-        function startDictation() {
-            if (window.SpeechRecognition || window.webkitSpeechRecognition) {
-                const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-                const recognition = new SpeechRecognition();
-                const btnVoice = document.getElementById('btn-voice');
-                const searchInput = document.getElementById('searchInput');
+        // --- 視覺擷取引擎 (OCR) 處理邏輯 ---
+        function previewAndProcessImage(input) {
+            if (input.files && input.files[0]) {
+                const file = input.files[0];
+                const reader = new FileReader();
                 
-                recognition.lang = 'zh-TW';
-                recognition.onstart = function() { btnVoice.classList.add('recording'); searchInput.placeholder = "聆聽中..."; };
-                recognition.onresult = function(e) { searchInput.value = e.results[0][0].transcript; showLoading(); document.getElementById('searchForm').submit(); };
-                recognition.onerror = function() { btnVoice.classList.remove('recording'); };
-                recognition.onend = function() { btnVoice.classList.remove('recording'); };
-                recognition.start();
-            } else {
-                alert("瀏覽器尚未支援語音辨識功能。");
+                reader.onload = function(e) {
+                    showLoading();
+                    
+                    const formData = new FormData();
+                    formData.append('action', 'ocr');
+                    formData.append('image_base64', e.target.result);
+                    formData.append('mime_type', file.type);
+                    
+                    fetch('dashboard.php', {
+                        method: 'POST',
+                        body: formData
+                    })
+                    .then(response => response.json())
+                    .then(data => {
+                        document.getElementById('loadingOverlay').style.display = 'none';
+                        if (data.success) {
+                            document.getElementById('editorArea').style.display = 'block';
+                            document.getElementById('extractedText').value = data.text;
+                        } else {
+                            alert("解析失敗：" + (data.error || "未知錯誤"));
+                        }
+                    })
+                    .catch(error => {
+                        document.getElementById('loadingOverlay').style.display = 'none';
+                        alert("通訊失敗，請檢查網路連線。");
+                    });
+                };
+                reader.readAsDataURL(file);
             }
+        }
+
+        // --- 路由發射台邏輯 ---
+        function routeToAction(actionType) {
+            const textContent = document.getElementById('extractedText').value.trim();
+            const contextContent = document.getElementById('commonContext').value.trim();
+            const genCount = document.getElementById('commonCount').value;
+
+            if (!textContent) {
+                alert("文字內容不得為空。");
+                return;
+            }
+
+            document.getElementById('routeAction').value = actionType;
+            document.getElementById('routeCount').value = genCount;
+
+            if (actionType === 'vocab_compress') {
+                document.getElementById('routeVocab').value = textContent;
+                document.getElementById('routeContext1').value = contextContent;
+            } else if (actionType === 'search') {
+                document.getElementById('routeSentence').value = textContent;
+                document.getElementById('routeContext2').value = contextContent;
+            }
+
+            showLoading();
+            document.getElementById('routingForm').submit();
         }
     </script>
 </body>
