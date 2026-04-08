@@ -74,9 +74,9 @@ PROMPT;
     }
 
     /**
-     * 核心功能 2：隨機推薦高頻實用句型 (加入禁用表情符號)
+     * 🚀 核心功能 2：隨機推薦高頻實用句型 (已修復：支援動態數量)
      */
-    public function generateRecommendation($customPrompt = '') {
+    public function generateRecommendation($customPrompt = '', $generateCount = 3) {
         if (empty($this->apiKey)) {
             throw new Exception("系統錯誤：找不到 Gemini API Key。");
         }
@@ -84,6 +84,7 @@ PROMPT;
         $langCode = defined('CURRENT_LANG') ? CURRENT_LANG : 'ja';
         $langName = ($langCode === 'en') ? '英文' : '日文';
         $difficulty = ($langCode === 'en') ? 'CEFR A1 到 B2 之間' : 'N5 到 N3 之間';
+        $generateCount = max(1, intval($generateCount)); // 確保數量至少為 1
 
         $htmlRule = ($langCode === 'en') 
             ? "1. 目標語言為英文，【絕對不要】使用 <ruby> 或拼音標籤。若需標記重點字彙，可使用 <b> 標籤即可。" 
@@ -91,15 +92,16 @@ PROMPT;
 
         $extraRule = "";
         if (!empty($customPrompt)) {
-            $extraRule = "3. 【特別客製化條件】：使用者特別指示「{$customPrompt}」。請務必在挑選情境與生成練習句時，嚴格貫徹此條件。";
+            $extraRule = "4. 【特別客製化條件】：使用者特別指示「{$customPrompt}」。請務必在挑選情境與生成練習句時，嚴格貫徹此條件。";
         }
 
         $prompt = <<<PROMPT
-你是一位精通中{$langName}雙語的資深母語教師。請隨機挑選一個「生活、職場、旅遊或社交中最常用，但外國學習者常忽略」的{$langName}句型（難度約 {$difficulty}），擬定一句常用母句並解構，接著生成 3 句練習句。
+你是一位精通中{$langName}雙語的資深母語教師。請隨機挑選一個「生活、職場、旅遊或社交中最常用，但外國學習者常忽略」的{$langName}句型（難度約 {$difficulty}），擬定一句常用母句並解構，接著生成剛好 {$generateCount} 句練習句。
 
 【原則】
 1. 實用至上：必須是母語人士每天都在用的句型。
 2. 避免冷門：不要給太像教科書死板的文法，要給有「真實語境」的句子。
+3. 衍生句數量：必須且只能產出剛好【{$generateCount}】句。
 {$extraRule}
 
 【格式與標籤嚴格限制 (CRITICAL)】
@@ -119,6 +121,7 @@ PROMPT;
   "grammar_point": "文法解說 (純文字)",
   "practice_sentences": [
     {"jp_html": "衍生句1(HTML格式)", "jp_plain": "衍生句1(純文字)", "tw": "中文翻譯1(純文字)"}
+    // 注意：這裡必須包含剛好 {$generateCount} 個物件，請確實展開並補齊！
   ]
 }
 PROMPT;

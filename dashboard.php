@@ -176,8 +176,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 // 處理「靈感推薦」的請求
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'recommend') {
     $customPrompt = trim($_POST['custom_prompt'] ?? ''); 
+    // 🚀 接收 generate_count 參數
+    $generateCount = intval($_POST['generate_count'] ?? 3);
     try {
-        $resultData = $aiService->generateRecommendation($customPrompt);
+        $resultData = $aiService->generateRecommendation($customPrompt, $generateCount);
     } catch (Exception $e) {
         $errorMessage = "系統生成失敗：" . $e->getMessage();
     }
@@ -204,7 +206,6 @@ $waitlistCount = $stmtWl->fetchColumn();
         
         body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: var(--bg-color); color: var(--text-main); margin: 0; padding: 0; line-height: 1.5; }
 
-        /* 導航列同步 (調整為 3x2 排版) */
         .navbar { background-color: var(--card-bg); border-bottom: 1px solid var(--border-color); padding: 12px 24px; display: flex; justify-content: space-between; align-items: flex-start; box-shadow: 0 1px 2px rgba(9, 30, 66, 0.03); flex-shrink: 0; }
         .navbar-brand { font-size: 1.25rem; font-weight: 600; color: var(--text-main); letter-spacing: 0.02em; display: flex; align-items: center; margin-top: 6px; }
         .navbar-nav { display: grid; grid-template-columns: repeat(3, auto); gap: 10px 24px; align-items: center; }
@@ -384,7 +385,7 @@ $waitlistCount = $stmtWl->fetchColumn();
                     </div>
                     <div class="form-group" style="flex: 1;">
                         <label class="form-label">衍生句數量</label>
-                        <input type="number" name="generate_count" class="input-control" value="3" min="1" max="10">
+                        <input type="number" name="generate_count" id="generateCountInput" class="input-control" value="3" min="1" max="10">
                     </div>
                 </div>
                 
@@ -549,6 +550,7 @@ $waitlistCount = $stmtWl->fetchColumn();
 
         function showLoading() { document.getElementById('loadingOverlay').style.display = 'flex'; }
 
+        // 🚀 將數量也傳給隨機推薦的方法
         function triggerRecommendation() {
             showLoading();
             saveHistory(); 
@@ -564,9 +566,16 @@ $waitlistCount = $stmtWl->fetchColumn();
             customPromptInput.type = 'hidden';
             customPromptInput.name = 'custom_prompt';
             customPromptInput.value = document.getElementById('customPromptInput').value;
+
+            const countInput = document.createElement('input');
+            countInput.type = 'hidden';
+            countInput.name = 'generate_count';
+            countInput.value = document.getElementById('generateCountInput').value || 3;
             
             form.appendChild(actionInput);
             form.appendChild(customPromptInput);
+            form.appendChild(countInput);
+            
             document.body.appendChild(form);
             form.submit();
         }
