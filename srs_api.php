@@ -1,107 +1,130 @@
 <?php
 // srs_api.php
-ob_start(); // 開啟輸出緩衝，防止其他檔案有空白字元干擾 JSON
+ob_start(); 
 require_once 'db.php';
 
-// 清除緩衝區，確保只輸出純淨的 JSON
-ob_clean();
+// 建立日誌寫入函數
+$logFile = __DIR__ . '/srs_debug.log';
+function writeLog($msg) {
+    global $logFile;
+    $timestamp = date('Y-m-d H:i:s');
+    file_put_contents($logFile, "[$timestamp] $msg\n", FILE_APPEND);
+}
+
+writeLog("=====================================");
+writeLog("=== 收到新的評分請求 ===");
+writeLog("POST 接收到的資料: " . json_encode($_POST, JSON_UNESCAPED_UNICODE));
+
+// 系統自我修復：確保資料庫欄位存在
+try {
+    $pdo->query("SELECT dictation_passed FROM user_progress LIMIT 1");
+} catch (Exception $e) {
+    writeLog("修復：正在新增 dictation_passed 欄位");
+    $pdo->exec("ALTER TABLE user_progress ADD COLUMN dictation_passed TINYINT(1) DEFAULT 1");
+}
+
+ob_clean(); // 清除前面的任何輸出，確保 JSON 乾淨
 header('Content-Type: application/json; charset=utf-8');
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-    echo json_encode(['error' => 'Invalid request method']);
+    writeLog("錯誤：非 POST 請求");
+    echo json_encode(['success' => false, 'error' => '無效的請求方法']);
     exit;
 }
-// 1. 接收變數區段，加入 dictation_passed
+
 $sentenceId = isset($_POST['sentence_id']) ? (int)$_POST['sentence_id'] : 0;
 $score = isset($_POST['score']) ? (int)$_POST['score'] : 0;
 $mode = isset($_POST['mode']) ? $_POST['mode'] : 'speaking';
 $dictationPassed = isset($_POST['dictation_passed']) ? (int)$_POST['dictation_passed'] : 1;
 
 if ($sentenceId <= 0 || $score < 1 || $score > 4) {
-    echo json_encode(['error' => 'Invalid parameters']);
+    writeLog("錯誤：參數異常 (SentenceID: $sentenceId, Score: $score)");
+    echo json_encode(['success' => false, 'error' => '參數傳遞錯誤']);
     exit;
 }
 
 try {
+    writeLog("開始處理句子 ID: $sentenceId, 模式: $mode");
+    
+    // 檢查句子是否存在
     $checkStmt = $pdo->prepare("SELECT id FROM sentences WHERE id = ?");
     $checkStmt->execute([$sentenceId]);
     if (!$checkStmt->fetch()) {
-        echo json_encode(['error' => '找不到指定的句子，無法寫入進度']);
+        writeLog("錯誤：找不到句子 ID $sentenceId");
+        echo json_encode(['success' => false, 'error' => '找不到指定的句子']);
         exit;
     }
 
+    // 取得舊有進度
     $stmt = $pdo->prepare("SELECT * FROM user_progress WHERE sentence_id = ? AND review_mode = ?");
     $stmt->execute([$sentenceId, $mode]);
-    $progress = $stmt->fetch();
+    $progress = $stmt->fetch(PDO::FETCH_ASSOC);
 
-    $easeFactor = 2.5;
-    $intervalDays = 0;
-    $repetitions = 0;
-// 2. 寫入資料庫區段，將 dictation_passed 加入 SQL 語法中
+    $easeFactor = $progress ? (float)$progress['ease_factor'] : 2.5;
+    $intervalDays = $progress ? (int)$progress['interval_days'] : 0;
+    $repetitions = $progress ? (int)$progress['repetitions'] : 0;
+    
+    writeLog("讀取進度成功 - 難度: $easeFactor, 間隔: $intervalDays, 次數: $repetitions");
+
+    // SM-2 演算法計算
+    if ($score === 1) { 
+        $repetitions = 0;
+        $intervalDays = 0; 
+        $easeFactor -= 0.2;
+    } elseif ($score === 2) { 
+        $intervalDays = $intervalDays > 0 ? (int)ceil($intervalDays * 1.2) : 1;
+        $easeFactor -= 0.15;
+    } elseif ($score === 3) { 
+        if ($repetitions === 0) $intervalDays = 1;
+        elseif ($repetitions === 1) $intervalDays = 3;
+        else $intervalDays = (int)ceil($intervalDays * $easeFactor);
+        $repetitions++;
+    } elseif ($score === 4) { 
+        if ($repetitions === 0) $intervalDays = 4;
+        else $intervalDays = (int)ceil($intervalDays * $easeFactor * 1.3);
+        $repetitions++;
+        $easeFactor += 0.15;
+    }
+
+    $easeFactor = max(1.3, $easeFactor);
+    $intervalDays = min($intervalDays, 180);
+    $nextReviewTime = date('Y-m-d H:i:s', strtotime("+{$intervalDays} days"));
+
+    writeLog("計算完成 - 新難度: $easeFactor, 新間隔: $intervalDays, 下次複習: $nextReviewTime");
+
+    // 寫入資料庫 (採用傳統 IF/ELSE 寫法，避免 ON DUPLICATE KEY 引發非預期衝突)
     if ($progress) {
+        writeLog("準備執行 UPDATE (更新舊紀錄)");
         $updateStmt = $pdo->prepare("
             UPDATE user_progress 
             SET ease_factor = ?, interval_days = ?, repetitions = ?, next_review_time = ?, last_reviewed_at = NOW(), dictation_passed = ? 
             WHERE id = ?
         ");
         $updateStmt->execute([$easeFactor, $intervalDays, $repetitions, $nextReviewTime, $dictationPassed, $progress['id']]);
+        writeLog("UPDATE 執行成功");
     } else {
+        writeLog("準備執行 INSERT (新增紀錄)");
         $insertStmt = $pdo->prepare("
             INSERT INTO user_progress (sentence_id, review_mode, ease_factor, interval_days, repetitions, next_review_time, last_reviewed_at, dictation_passed) 
             VALUES (?, ?, ?, ?, ?, ?, NOW(), ?)
         ");
         $insertStmt->execute([$sentenceId, $mode, $easeFactor, $intervalDays, $repetitions, $nextReviewTime, $dictationPassed]);
+        writeLog("INSERT 執行成功");
     }
 
-    // SM-2 演算法
-    if ($score === 1) { 
-        $repetitions = 0;
-        $intervalDays = 0; 
-        $easeFactor -= 0.2;
-    } elseif ($score === 2) { 
-        $intervalDays = $intervalDays > 0 ? ceil($intervalDays * 1.2) : 1;
-        $easeFactor -= 0.15;
-    } elseif ($score === 3) { 
-        if ($repetitions === 0) $intervalDays = 1;
-        elseif ($repetitions === 1) $intervalDays = 3;
-        else $intervalDays = ceil($intervalDays * $easeFactor);
-        $repetitions++;
-    } elseif ($score === 4) { 
-        if ($repetitions === 0) $intervalDays = 4;
-        else $intervalDays = ceil($intervalDays * $easeFactor * 1.3);
-        $repetitions++;
-        $easeFactor += 0.15;
-    }
-
-    if ($easeFactor < 1.3) $easeFactor = 1.3; 
-    if ($intervalDays > 180) $intervalDays = 180; 
-
-    $nextReviewTime = date('Y-m-d H:i:s', strtotime("+{$intervalDays} days"));
-
-    if ($progress) {
-        $updateStmt = $pdo->prepare("
-            UPDATE user_progress 
-            SET ease_factor = ?, interval_days = ?, repetitions = ?, next_review_time = ?, last_reviewed_at = NOW() 
-            WHERE id = ?
-        ");
-        $updateStmt->execute([$easeFactor, $intervalDays, $repetitions, $nextReviewTime, $progress['id']]);
-    } else {
-        $insertStmt = $pdo->prepare("
-            INSERT INTO user_progress (sentence_id, review_mode, ease_factor, interval_days, repetitions, next_review_time, last_reviewed_at) 
-            VALUES (?, ?, ?, ?, ?, ?, NOW())
-        ");
-        $insertStmt->execute([$sentenceId, $mode, $easeFactor, $intervalDays, $repetitions, $nextReviewTime]);
-    }
-
-    // 成功回傳
     echo json_encode([
         'success' => true, 
         'new_interval' => $intervalDays,
         'next_review' => $nextReviewTime
     ]);
+    
+    writeLog("=== 流程結束：成功回傳 JSON ===");
 
 } catch (PDOException $e) {
-    echo json_encode(['error' => '資料庫寫入異常: ' . $e->getMessage()]);
+    writeLog("❌ PDO 資料庫錯誤: " . $e->getMessage());
+    echo json_encode(['success' => false, 'error' => '資料庫寫入異常: ' . $e->getMessage()]);
 } catch (Exception $e) {
-    echo json_encode(['error' => '系統發生異常: ' . $e->getMessage()]);
+    writeLog("❌ 一般系統錯誤: " . $e->getMessage());
+    echo json_encode(['success' => false, 'error' => '系統發生異常: ' . $e->getMessage()]);
 }
+?>
