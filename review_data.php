@@ -152,7 +152,8 @@ try {
         $listenReqSql = " AND EXISTS (SELECT 1 FROM user_progress up_l WHERE up_l.sentence_id = s.id AND up_l.review_mode = 'listening') ";
     }
 
-    $sqlReview = "SELECT s.*, u.next_review_time, u.ease_factor, u.interval_days, u.dictation_passed, u.repetitions FROM sentences s JOIN user_progress u ON s.id = u.sentence_id AND u.review_mode = ? WHERE u.next_review_time <= NOW() AND s.target_lang = ? {$lessonFilterSql} {$listenReqSql} ORDER BY u.next_review_time ASC LIMIT 15";
+    // 🚀 撈出上次練習的時間 u.last_reviewed_at 供前端計算
+    $sqlReview = "SELECT s.*, u.next_review_time, u.ease_factor, u.interval_days, u.dictation_passed, u.repetitions, u.last_reviewed_at FROM sentences s JOIN user_progress u ON s.id = u.sentence_id AND u.review_mode = ? WHERE u.next_review_time <= NOW() AND s.target_lang = ? {$lessonFilterSql} {$listenReqSql} ORDER BY u.next_review_time ASC LIMIT 15";
     $stmt = $pdo->prepare($sqlReview);
     $stmt->execute([$currentMode, CURRENT_LANG]);
     $reviewCards = $stmt->fetchAll();
@@ -160,7 +161,7 @@ try {
     $neededNewCards = 20 - count($reviewCards);
     $newCards = [];
     if ($neededNewCards > 0) {
-        $sqlNew = "SELECT s.*, NULL as next_review_time, NULL as ease_factor, NULL as interval_days, NULL as dictation_passed, NULL as repetitions FROM sentences s LEFT JOIN user_progress u ON s.id = u.sentence_id AND u.review_mode = ? WHERE u.id IS NULL AND s.target_lang = ? {$lessonFilterSql} {$listenReqSql} ORDER BY s.id ASC LIMIT " . (int)$neededNewCards;
+        $sqlNew = "SELECT s.*, NULL as next_review_time, NULL as ease_factor, NULL as interval_days, NULL as dictation_passed, NULL as repetitions, NULL as last_reviewed_at FROM sentences s LEFT JOIN user_progress u ON s.id = u.sentence_id AND u.review_mode = ? WHERE u.id IS NULL AND s.target_lang = ? {$lessonFilterSql} {$listenReqSql} ORDER BY s.id ASC LIMIT " . (int)$neededNewCards;
         $stmt = $pdo->prepare($sqlNew);
         $stmt->execute([$currentMode, CURRENT_LANG]);
         $newCards = $stmt->fetchAll();

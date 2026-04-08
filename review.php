@@ -94,6 +94,10 @@
         .btn-good { background-color: var(--btn-good); }
         .btn-easy { background-color: var(--btn-easy); }
 
+        /* 🚀 跳過按鈕樣式 */
+        .skip-panel { margin-top: 12px; display: flex; justify-content: center; }
+        .btn-skip { background: transparent; border: none; color: #a5adba; font-size: 0.85rem; font-weight: 600; cursor: pointer; padding: 6px 16px; border-radius: 4px; transition: transform 0.1s, color 0.2s; -webkit-tap-highlight-color: transparent; }
+
         .end-screen { display: none; flex-direction: column; align-items: center; justify-content: center; height: 100%; text-align: center; }
         .btn-primary { background: var(--primary-color); color: white; padding: 12px 24px; border: none; border-radius: 4px; font-weight: 600; font-size: 1rem; cursor: pointer; text-decoration: none; margin-top: 20px; transition: transform 0.1s, filter 0.1s; -webkit-tap-highlight-color: transparent;}
 
@@ -116,6 +120,7 @@
             .btn-segment:hover { border-color: var(--primary-color); color: var(--primary-color); background: white; }
             .srs-btn:hover { filter: brightness(0.9); }
             .dictation-toggle-btn:hover { filter: brightness(0.95); }
+            .btn-skip:hover { color: var(--text-main); background: #ebecf0; }
             .btn-primary:hover { background: var(--primary-hover); }
             .btn-start:hover { background: #006644; }
             .btn-pause:hover { background: #e2871b; }
@@ -123,7 +128,7 @@
             .btn-discard:hover { background: #dfe1e6; }
         }
 
-        .srs-btn:active, .dictation-toggle-btn:active, .btn-tool:active, .btn-segment:active, .btn-primary:active, .timer-btn:active, .clear-btn:active {
+        .srs-btn:active, .dictation-toggle-btn:active, .btn-tool:active, .btn-segment:active, .btn-primary:active, .timer-btn:active, .clear-btn:active, .btn-skip:active {
             transform: scale(0.95);
             filter: brightness(0.85);
         }
@@ -312,6 +317,10 @@
             <button class="srs-btn btn-hard"  onclick="submitRating(2)">勉強</button>
             <button class="srs-btn btn-good"  onclick="submitRating(3)">流利</button>
             <button class="srs-btn btn-easy"  onclick="submitRating(4)">太簡單</button>
+        </div>
+
+        <div class="skip-panel" id="skip-panel">
+            <button class="btn-skip" onclick="skipCard(event)">跳過此題 (不計入紀錄)</button>
         </div>
     </div>
 

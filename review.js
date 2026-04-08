@@ -128,8 +128,27 @@ window.addEventListener("beforeunload", function() {
     if (isTracking || secondsElapsed > 0) stopAndSaveTimer(false);
 });
 
+// 🚀 跳過本題功能
+function skipCard(e) {
+    if (e) e.stopPropagation();
+    if(!isTracking) startTimer();
+    
+    globalAudioPlayer.pause();
+    
+    currentIndex++;
+    if (currentIndex < AppConfig.sentences.length) {
+        loadCard(currentIndex);
+    } else {
+        document.getElementById('card-area').style.display = 'none';
+        document.getElementById('srs-panel').style.display = 'none';
+        document.getElementById('dictation-toggle-panel').style.display = 'none';
+        document.getElementById('skip-panel').style.display = 'none';
+        document.getElementById('end-screen').style.display = 'flex';
+        if(isTracking) stopAndSaveTimer(true);
+    }
+}
 
-// 卡片與聽寫邏輯
+
 function clearDictation(e) {
     e.stopPropagation();
     if(!isTracking) startTimer();
@@ -145,6 +164,7 @@ window.onload = () => {
         document.getElementById('card-area').style.display = 'none';
         document.getElementById('srs-panel').style.display = 'none';
         document.getElementById('dictation-toggle-panel').style.display = 'none';
+        document.getElementById('skip-panel').style.display = 'none';
         document.getElementById('end-screen').style.display = 'flex';
         let msg = '目前指定的範圍內，沒有需要複習或新學的卡片了。';
         if (AppConfig.currentMode === 'speaking') {
@@ -224,7 +244,10 @@ function loadCard(index) {
     resetRecordState();
     
     const dictBox = document.getElementById('dictation-box');
-    if(dictBox) dictBox.value = '';
+    if(dictBox) {
+        dictBox.value = '';
+        dictBox.readOnly = false; // 🚀 新增這行：確實解除鎖定
+    }
 
     setupChunks(AppConfig.sentences[index].jp_plain);
     updateUIState();
@@ -246,7 +269,7 @@ function loadCard(index) {
 function advanceCardState(e) {
     if(!isTracking) startTimer();
 
-    if (e.target.closest('.tool-bar') || e.target.closest('.segment-container') || e.target.closest('#dictation-wrapper') || e.target.closest('.inline-timer') || e.target.closest('.srs-panel') || e.target.closest('.dictation-toggle-panel')) return;
+    if (e.target.closest('.tool-bar') || e.target.closest('.segment-container') || e.target.closest('#dictation-wrapper') || e.target.closest('.inline-timer') || e.target.closest('.srs-panel') || e.target.closest('.dictation-toggle-panel') || e.target.closest('.skip-panel')) return;
 
     if (AppConfig.currentMode === 'speaking') {
         if (cardState === 0) cardState = 1; 
@@ -301,6 +324,29 @@ function updateUIState() {
     const dictTogglePanel = document.getElementById('dictation-toggle-panel');
     const historyBadge = document.getElementById('historical-status');
     
+    // 🚀 計算並顯示上次複習時間差
+    let timeText = "";
+    if (s.last_reviewed_at) {
+        const lastRev = new Date(s.last_reviewed_at.replace(/-/g, '/'));
+        const now = new Date();
+        const diffMs = now - lastRev;
+        
+        if (diffMs > 0) {
+            const diffMins = Math.floor(diffMs / 60000);
+            if (diffMins < 60) {
+                timeText = `${diffMins}分鐘前`;
+            } else if (diffMins < 1440) {
+                const diffHours = (diffMins / 60).toFixed(1);
+                timeText = `${diffHours}小時前`;
+            } else {
+                const diffDays = Math.floor(diffMins / 1440);
+                timeText = `${diffDays}天前`;
+            }
+        } else {
+            timeText = "剛剛";
+        }
+    }
+    
     let historyText = "新卡片";
     if (s.ease_factor !== null) {
         const ease = parseFloat(s.ease_factor).toFixed(1);
@@ -309,10 +355,10 @@ function updateUIState() {
         else if (ease > 2.6) diffStatus = "熟練";
 
         if (AppConfig.currentMode === 'listening') {
-            const dictStatus = (s.dictation_passed == 1) ? "通過" : "失敗";
-            historyText = `記憶: ${diffStatus} (${ease}) | 聽寫: ${dictStatus}`;
+            const dictStatus = (s.dictation_passed == 1 || s.dictation_passed == "1") ? "通過" : "失敗";
+            historyText = `記憶: ${diffStatus} (${ease}) | 聽寫: ${dictStatus} | ${timeText}練過`;
         } else {
-            historyText = `記憶: ${diffStatus} (${ease})`;
+            historyText = `記憶: ${diffStatus} (${ease}) | ${timeText}練過`;
         }
     }
     historyBadge.innerText = historyText;
@@ -362,7 +408,16 @@ function updateUIState() {
         }
     }
     
-    setTimeout(() => window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' }), 50);
+    setTimeout(() => {
+        if (cardState === 0) {
+            // 新卡片載入時：瞬間置底（behavior: 'auto'）。
+            // 這樣既能保持在最底部，又不會因為平滑動畫干擾 Safari 的輸入框定位計算。
+            window.scrollTo({ top: document.body.scrollHeight, behavior: 'auto' }); 
+        } else {
+            // 看答案、評分階段：維持原本的平滑置底（behavior: 'smooth'），視覺體驗比較好。
+            window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+        }
+    }, 50);
 }
 
 async function playAudio(speed = 1.0, customText = null) {
@@ -421,6 +476,10 @@ function submitRating(score) {
     const s = AppConfig.sentences[currentIndex];
     globalAudioPlayer.pause();
 
+    // 🚀 新增這行：在切換前強制失焦，清除 iOS Safari 的鍵盤暫存狀態
+    const dictBox = document.getElementById('dictation-box');
+    if(dictBox) dictBox.blur();
+
     if (!practicedThisSessionTotal.includes(s.id)) {
         practicedThisSessionTotal.push(s.id);
         todayPracticedCount++;
@@ -452,13 +511,12 @@ function submitRating(score) {
     }
 
     if (AppConfig.currentMode === 'listening') {
-        if (!todayLCount.includes && !isNaN(todayLCount)) {
-           // Simple count
+        if (typeof todayLCount === 'number') {
            todayLCount++;
            document.getElementById('stat-today-l').innerText = todayLCount;
         }
     } else {
-        if (!todaySCount.includes && !isNaN(todaySCount)) {
+        if (typeof todaySCount === 'number') {
             todaySCount++;
             document.getElementById('stat-today-s').innerText = todaySCount;
         }
@@ -479,6 +537,7 @@ function submitRating(score) {
         document.getElementById('card-area').style.display = 'none';
         document.getElementById('srs-panel').style.display = 'none';
         document.getElementById('dictation-toggle-panel').style.display = 'none';
+        document.getElementById('skip-panel').style.display = 'none';
         document.getElementById('end-screen').style.display = 'flex';
         if(isTracking) stopAndSaveTimer(true);
     }
