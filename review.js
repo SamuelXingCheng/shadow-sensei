@@ -1,0 +1,485 @@
+// review.js
+
+let timerInterval = null;
+let secondsElapsed = 0;
+let isTracking = false;
+let hasAnswered = false; 
+
+let todayPracticedCount = AppConfig.todayPracticedCount;
+let todayLCount = AppConfig.todayLCount;
+let todaySCount = AppConfig.todaySCount;
+
+let todayNewCount = AppConfig.todayNewCount;
+let todayRevCount = AppConfig.todayRevCount;
+let currentStreak = AppConfig.currentStreak;
+let totalAchievedDays = AppConfig.totalAchievedDays;
+let todayAchieved = AppConfig.todayAchieved;
+let totalTodayCombined = todayNewCount + todayRevCount;
+
+let currentIndex = 0;
+let cardState = 0; 
+let currentDictationPassed = 1;
+
+const globalAudioPlayer = new Audio();
+let isRecording = false;
+let mediaRecorder = null;
+let audioChunks = [];
+let userAudioUrl = null;
+
+let practicedThisSessionTotal = [];
+
+// DOM 元素快取
+const displayEl = document.getElementById('timerDisplay');
+const btnStartTimer = document.getElementById('btnStartTimer');
+const btnPauseTimer = document.getElementById('btnPauseTimer');
+const btnStopTimer = document.getElementById('btnStopTimer');
+const btnDiscardTimer = document.getElementById('btnDiscardTimer');
+const statusDot = document.getElementById('statusDot');
+const inlineTimerEl = document.getElementById('inlineTimer');
+
+// 格式化時間
+function formatTime(totalSeconds) {
+    const h = String(Math.floor(totalSeconds / 3600)).padStart(2, '0');
+    const m = String(Math.floor((totalSeconds % 3600) / 60)).padStart(2, '0');
+    const s = String(totalSeconds % 60).padStart(2, '0');
+    return `${h}:${m}:${s}`;
+}
+
+// 計時器功能
+function startTimer() {
+    if (isTracking) return;
+    isTracking = true;
+    btnStartTimer.style.display = 'none';
+    btnPauseTimer.style.display = 'block';
+    btnStopTimer.style.display = 'block';
+    btnDiscardTimer.style.display = 'block';
+    statusDot.classList.add('active');
+
+    timerInterval = setInterval(() => {
+        secondsElapsed++;
+        displayEl.innerText = formatTime(secondsElapsed);
+    }, 1000);
+}
+
+function pauseTimer() {
+    if (!isTracking) return;
+    clearInterval(timerInterval);
+    isTracking = false;
+    btnStartTimer.innerText = '繼續';
+    btnStartTimer.style.display = 'block';
+    btnPauseTimer.style.display = 'none';
+    statusDot.classList.remove('active');
+}
+
+function discardTimer() {
+    if (confirm('確定要放棄這段時間的紀錄嗎？時間將歸零且不會寫入資料庫。')) {
+        clearInterval(timerInterval);
+        isTracking = false;
+        hasAnswered = false;
+        secondsElapsed = 0;
+        displayEl.innerText = formatTime(0);
+        btnStartTimer.innerText = '開始';
+        btnStartTimer.style.display = 'block';
+        btnPauseTimer.style.display = 'none';
+        btnStopTimer.style.display = 'none';
+        btnDiscardTimer.style.display = 'none';
+        statusDot.classList.remove('active');
+    }
+}
+
+function stopAndSaveTimer(isAsync = true) {
+    if (!isTracking && secondsElapsed === 0) return; 
+    
+    clearInterval(timerInterval);
+    isTracking = false;
+    const finalSeconds = secondsElapsed;
+    
+    secondsElapsed = 0;
+    displayEl.innerText = formatTime(0);
+    btnStartTimer.innerText = '開始';
+    btnStartTimer.style.display = 'block';
+    btnPauseTimer.style.display = 'none';
+    btnStopTimer.style.display = 'none';
+    btnDiscardTimer.style.display = 'none';
+    statusDot.classList.remove('active');
+
+    if (finalSeconds < 5) return;
+
+    const formData = new FormData();
+    formData.append('action', 'save_time');
+    formData.append('target_lang', AppConfig.currentLang);
+    formData.append('study_mode', AppConfig.currentMode);
+    formData.append('duration_sec', finalSeconds);
+
+    if (isAsync) {
+        fetch('review.php', { method: 'POST', body: formData })
+            .then(() => { window.location.reload(); });
+    } else {
+        navigator.sendBeacon('review.php', formData);
+    }
+}
+
+// 頁面可見性處理
+document.addEventListener("visibilitychange", function() {
+    if (document.hidden && (isTracking || secondsElapsed > 0)) stopAndSaveTimer(false);
+});
+
+window.addEventListener("beforeunload", function() {
+    if (isTracking || secondsElapsed > 0) stopAndSaveTimer(false);
+});
+
+
+// 卡片與聽寫邏輯
+function clearDictation(e) {
+    e.stopPropagation();
+    if(!isTracking) startTimer();
+    const dictBox = document.getElementById('dictation-box');
+    dictBox.value = '';
+    dictBox.focus();
+}
+
+window.onload = () => {
+    if (AppConfig.sentences.length > 0) {
+        loadCard(currentIndex);
+    } else {
+        document.getElementById('card-area').style.display = 'none';
+        document.getElementById('srs-panel').style.display = 'none';
+        document.getElementById('dictation-toggle-panel').style.display = 'none';
+        document.getElementById('end-screen').style.display = 'flex';
+        let msg = '目前指定的範圍內，沒有需要複習或新學的卡片了。';
+        if (AppConfig.currentMode === 'speaking') {
+            msg = '口說模式需先在「聽力模式」完成學習後才會解鎖。若目前無卡片，請切換至聽力模式進行訓練。';
+        }
+        document.getElementById('end-screen').innerHTML = `
+            <h2 style="margin: 0; color: var(--text-main);">太棒了！</h2>
+            <p style="color: var(--text-muted); padding: 0 20px;">${msg}</p>
+        `;
+    }
+};
+
+function setupChunks(text) {
+    let chunks = [];
+    if (AppConfig.currentLang === 'en') {
+        let rawChunks = text.split(/(?<=[.,?!;:]\s*)/g).map(c => c.trim()).filter(c => c.length > 0);
+        rawChunks.forEach(rawChunk => {
+            let wordCount = rawChunk.split(/\s+/).length;
+            if (wordCount > 4) {
+                let subChunks = rawChunk.split(/(?=\b(?:and|but|or|because|so|that|which|who|where|when|if|although|while|to|for|with|in|on|at|about|as)\b)/ig);
+                let currentStr = "";
+                for (let i = 0; i < subChunks.length; i++) {
+                    let piece = subChunks[i].trim();
+                    currentStr += (currentStr.length > 0 ? " " : "") + piece;
+                    let currentWordCount = currentStr.trim().split(/\s+/).length;
+                    if (i === subChunks.length - 1 || currentWordCount >= 3) {
+                        chunks.push(currentStr.trim());
+                        currentStr = "";
+                    }
+                }
+            } else {
+                chunks.push(rawChunk);
+            }
+        });
+    } else {
+        let rawChunks = text.split(/(?<=[、。？！\s　])/g).map(c => c.trim()).filter(c => c.length > 0);
+        if (rawChunks.length === 1 && text.length > 10) {
+            let subChunks = text.split(/(?<=[はがをにでて])/g);
+            let currentStr = "";
+            for (let i = 0; i < subChunks.length; i++) {
+                currentStr += subChunks[i];
+                if (i === subChunks.length - 1 || currentStr.length >= 3) {
+                    chunks.push(currentStr.trim());
+                    currentStr = "";
+                }
+            }
+            chunks = chunks.filter(c => c.length > 0);
+        } else {
+            chunks = rawChunks;
+        }
+    }
+
+    const container = document.getElementById('segment-container');
+    container.innerHTML = '';
+    if (chunks.length > 1) {
+        chunks.forEach((chunk, idx) => {
+            const btn = document.createElement('button');
+            btn.className = 'btn-segment';
+            btn.innerText = `段落 ${idx + 1}`;
+            btn.title = chunk; 
+            btn.onclick = (e) => { 
+                e.stopPropagation(); 
+                if(!isTracking) startTimer();
+                playAudio(1.0, chunk); 
+            };
+            container.appendChild(btn);
+        });
+        container.style.display = 'flex';
+    } else {
+        container.style.display = 'none';
+    }
+}
+
+function loadCard(index) {
+    cardState = 0;
+    setDictationState(1); 
+    resetRecordState();
+    
+    const dictBox = document.getElementById('dictation-box');
+    if(dictBox) dictBox.value = '';
+
+    setupChunks(AppConfig.sentences[index].jp_plain);
+    updateUIState();
+    
+    playAudio(1.0);
+
+    if(index === 0 && !isTracking) {
+        if (inlineTimerEl) {
+            inlineTimerEl.style.transform = 'scale(1.05)';
+            inlineTimerEl.style.borderColor = 'var(--primary-color)';
+            setTimeout(() => {
+                inlineTimerEl.style.transform = 'scale(1)';
+                inlineTimerEl.style.borderColor = 'var(--border-color)';
+            }, 1000);
+        }
+    }
+}
+
+function advanceCardState(e) {
+    if(!isTracking) startTimer();
+
+    if (e.target.closest('.tool-bar') || e.target.closest('.segment-container') || e.target.closest('#dictation-wrapper') || e.target.closest('.inline-timer') || e.target.closest('.srs-panel') || e.target.closest('.dictation-toggle-panel')) return;
+
+    if (AppConfig.currentMode === 'speaking') {
+        if (cardState === 0) cardState = 1; 
+    } else if (AppConfig.currentMode === 'listening') {
+        if (cardState === 0) cardState = 1; 
+    }
+    updateUIState();
+}
+
+function setDictationState(passed) {
+    currentDictationPassed = passed;
+    const btnPass = document.getElementById('btn-dict-pass');
+    const btnFail = document.getElementById('btn-dict-fail');
+    
+    if (passed === 1) {
+        btnPass.classList.add('active', 'pass');
+        btnFail.classList.remove('active', 'fail');
+    } else {
+        btnPass.classList.remove('active', 'pass');
+        btnFail.classList.add('active', 'fail');
+    }
+}
+
+function updateGoalProgressUI() {
+    const newUI = Math.min(5, todayNewCount);
+    const revUI = Math.min(15, todayRevCount);
+    
+    const textNew = document.getElementById('goal-new-text');
+    const barNew = document.getElementById('goal-new-bar');
+    textNew.innerText = `${newUI} / 5 ${todayNewCount >= 5 ? ' [已達標]' : ''}`;
+    textNew.style.color = todayNewCount >= 5 ? 'var(--success-color)' : 'var(--text-main)';
+    barNew.style.width = `${(newUI/5)*100}%`;
+    barNew.style.background = todayNewCount >= 5 ? 'var(--success-color)' : 'var(--primary-color)';
+
+    const textRev = document.getElementById('goal-rev-text');
+    const barRev = document.getElementById('goal-rev-bar');
+    textRev.innerText = `${revUI} / 15 ${todayRevCount >= 15 ? ' [已達標]' : ''}`;
+    textRev.style.color = todayRevCount >= 15 ? 'var(--success-color)' : 'var(--text-main)';
+    barRev.style.width = `${(revUI/15)*100}%`;
+    barRev.style.background = todayRevCount >= 15 ? 'var(--success-color)' : 'var(--primary-color)';
+}
+
+function updateUIState() {
+    const s = AppConfig.sentences[currentIndex];
+    const uiPlain = document.getElementById('ui-jp-plain');
+    const uiHtml = document.getElementById('ui-jp-html');
+    const uiTw = document.getElementById('ui-tw');
+    const dictWrapper = document.getElementById('dictation-wrapper');
+    const inst = document.getElementById('instruction-text');
+    const segmentContainer = document.getElementById('segment-container'); 
+    const srsPanel = document.getElementById('srs-panel');
+    const dictTogglePanel = document.getElementById('dictation-toggle-panel');
+    const historyBadge = document.getElementById('historical-status');
+    
+    let historyText = "新卡片";
+    if (s.ease_factor !== null) {
+        const ease = parseFloat(s.ease_factor).toFixed(1);
+        let diffStatus = "練習中";
+        if (ease < 2.0) diffStatus = "困難";
+        else if (ease > 2.6) diffStatus = "熟練";
+
+        if (AppConfig.currentMode === 'listening') {
+            const dictStatus = (s.dictation_passed == 1) ? "通過" : "失敗";
+            historyText = `記憶: ${diffStatus} (${ease}) | 聽寫: ${dictStatus}`;
+        } else {
+            historyText = `記憶: ${diffStatus} (${ease})`;
+        }
+    }
+    historyBadge.innerText = historyText;
+
+    uiPlain.style.display = 'none'; uiHtml.style.display = 'none'; uiTw.style.display = 'none'; 
+    dictWrapper.style.display = 'none';
+
+    if (segmentContainer.hasChildNodes()) {
+        segmentContainer.style.display = 'flex';
+    } else {
+        segmentContainer.style.display = 'none';
+    }
+
+    srsPanel.style.display = 'flex';
+
+    if (AppConfig.currentMode === 'speaking') {
+        dictTogglePanel.style.display = 'none';
+
+        if (cardState === 0) {
+            inst.innerText = `【盲說階段】請聽音跟讀 (點擊畫面顯示${AppConfig.currentLang === 'ja' ? '漢字' : '文字'})`;
+        } else if (cardState === 1) {
+            inst.innerText = `【${AppConfig.currentLang === 'ja' ? '漢字' : '文字'}提示】(點擊畫面顯示完整解析)`;
+            uiPlain.innerText = s.jp_plain;
+            uiPlain.style.display = 'block';
+        } else if (cardState === 2) {
+            inst.innerText = "【核對與評分】請依據您的順暢度進行評估";
+            uiHtml.innerHTML = s.jp_html; 
+            uiTw.innerText = s.tw_translation;
+            uiHtml.style.display = 'block'; 
+            uiTw.style.display = 'block'; 
+        }
+    } else if (AppConfig.currentMode === 'listening') {
+        dictTogglePanel.style.display = 'flex';
+
+        if (cardState === 0) {
+            inst.innerText = "【聽寫階段】請聽音並輸入內容 (點擊空白處看解答)";
+            dictWrapper.style.display = 'block';
+            document.getElementById('dictation-box').readOnly = false;
+        } else if (cardState === 1) {
+            inst.innerText = "【核對與評分】請核對聽寫結果並評估難度";
+            uiHtml.innerHTML = s.jp_html; 
+            uiTw.innerText = s.tw_translation;
+            dictWrapper.style.display = 'block'; 
+            document.getElementById('dictation-box').readOnly = true; 
+            uiHtml.style.display = 'block'; 
+            uiTw.style.display = 'block'; 
+        }
+    }
+    
+    setTimeout(() => window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' }), 50);
+}
+
+async function playAudio(speed = 1.0, customText = null) {
+    if(!isTracking) startTimer();
+    const textToPlay = customText || AppConfig.sentences[currentIndex].jp_plain;
+    const formData = new FormData();
+    formData.append('text', textToPlay);
+    formData.append('lang', AppConfig.ttsLangCode);
+    try {
+        const res = await fetch('api.php', { method: 'POST', body: formData });
+        const data = await res.json();
+        globalAudioPlayer.src = data.audioUrl;
+        globalAudioPlayer.playbackRate = speed;
+        globalAudioPlayer.play().catch(e => console.log(e));
+    } catch (err) { console.error("語音載入失敗", err); }
+}
+
+async function toggleRecord() {
+    if(!isTracking) startTimer();
+    const btn = document.getElementById('btn-record');
+    if (userAudioUrl && !isRecording) {
+        const originalText = btn.innerText; btn.innerText = "播放中...";
+        const audio = new Audio(userAudioUrl);
+        audio.onended = () => { btn.innerText = "播放錄音"; }; audio.play(); return;
+    }
+    if (isRecording) {
+        mediaRecorder.stop(); isRecording = false; btn.classList.remove('recording'); return;
+    }
+    try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        audioChunks = []; mediaRecorder = new MediaRecorder(stream);
+        mediaRecorder.ondataavailable = e => { if (e.data.size > 0) audioChunks.push(e.data); };
+        mediaRecorder.onstop = () => {
+            const blob = new Blob(audioChunks, { type: 'audio/webm' });
+            if (userAudioUrl) URL.revokeObjectURL(userAudioUrl);
+            userAudioUrl = URL.createObjectURL(blob);
+            btn.innerText = "播放錄音"; stream.getTracks().forEach(t => t.stop());
+        };
+        mediaRecorder.start(); isRecording = true; btn.innerText = "結束錄音"; btn.classList.add('recording');
+    } catch (e) { alert("麥克風存取失敗。"); }
+}
+
+function resetRecordState() {
+    const btn = document.getElementById('btn-record');
+    if (isRecording && mediaRecorder) mediaRecorder.stop();
+    isRecording = false;
+    if (userAudioUrl) URL.revokeObjectURL(userAudioUrl);
+    userAudioUrl = null;
+    btn.innerText = "開始錄音"; btn.classList.remove('recording');
+}
+
+function submitRating(score) {
+    if(!isTracking) startTimer();
+    hasAnswered = true; 
+    
+    const s = AppConfig.sentences[currentIndex];
+    globalAudioPlayer.pause();
+
+    if (!practicedThisSessionTotal.includes(s.id)) {
+        practicedThisSessionTotal.push(s.id);
+        todayPracticedCount++;
+        
+        if (s.ease_factor === null) {
+            todayNewCount++;
+        } else {
+            todayRevCount++;
+        }
+        
+        totalTodayCombined++;
+        document.getElementById('progress-indicator').innerText = `今日已練: ${totalTodayCombined} 句`;
+        updateGoalProgressUI();
+
+        const statData = new FormData();
+        statData.append('action', 'log_stat');
+        statData.append('target_lang', AppConfig.currentLang);
+        statData.append('study_mode', AppConfig.currentMode);
+        fetch('review.php', { method: 'POST', body: statData });
+
+        if (totalTodayCombined >= 20 && !todayAchieved) {
+            todayAchieved = true;
+            currentStreak++;
+            totalAchievedDays++;
+            document.getElementById('streak-text').innerText = `${currentStreak} 天 (總計 ${totalAchievedDays} 天)`;
+            document.getElementById('streak-box').style.borderColor = 'var(--success-color)';
+            document.getElementById('streak-title').style.color = 'var(--success-color)';
+        }
+    }
+
+    if (AppConfig.currentMode === 'listening') {
+        if (!todayLCount.includes && !isNaN(todayLCount)) {
+           // Simple count
+           todayLCount++;
+           document.getElementById('stat-today-l').innerText = todayLCount;
+        }
+    } else {
+        if (!todaySCount.includes && !isNaN(todaySCount)) {
+            todaySCount++;
+            document.getElementById('stat-today-s').innerText = todaySCount;
+        }
+    }
+
+    const formData = new FormData();
+    formData.append('sentence_id', s.id);
+    formData.append('score', score);
+    formData.append('mode', AppConfig.currentMode);
+    formData.append('dictation_passed', AppConfig.currentMode === 'listening' ? currentDictationPassed : 1);
+
+    fetch('srs_api.php', { method: 'POST', body: formData }).catch(e => console.error(e));
+
+    currentIndex++;
+    if (currentIndex < AppConfig.sentences.length) {
+        loadCard(currentIndex);
+    } else {
+        document.getElementById('card-area').style.display = 'none';
+        document.getElementById('srs-panel').style.display = 'none';
+        document.getElementById('dictation-toggle-panel').style.display = 'none';
+        document.getElementById('end-screen').style.display = 'flex';
+        if(isTracking) stopAndSaveTimer(true);
+    }
+}
