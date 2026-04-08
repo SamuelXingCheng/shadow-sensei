@@ -11,10 +11,11 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     echo json_encode(['error' => 'Invalid request method']);
     exit;
 }
-
+// 1. 接收變數區段，加入 dictation_passed
 $sentenceId = isset($_POST['sentence_id']) ? (int)$_POST['sentence_id'] : 0;
 $score = isset($_POST['score']) ? (int)$_POST['score'] : 0;
-$mode = isset($_POST['mode']) ? $_POST['mode'] : 'speaking'; 
+$mode = isset($_POST['mode']) ? $_POST['mode'] : 'speaking';
+$dictationPassed = isset($_POST['dictation_passed']) ? (int)$_POST['dictation_passed'] : 1;
 
 if ($sentenceId <= 0 || $score < 1 || $score > 4) {
     echo json_encode(['error' => 'Invalid parameters']);
@@ -36,11 +37,20 @@ try {
     $easeFactor = 2.5;
     $intervalDays = 0;
     $repetitions = 0;
-
+// 2. 寫入資料庫區段，將 dictation_passed 加入 SQL 語法中
     if ($progress) {
-        $easeFactor = (float)$progress['ease_factor'];
-        $intervalDays = (int)$progress['interval_days'];
-        $repetitions = (int)$progress['repetitions'];
+        $updateStmt = $pdo->prepare("
+            UPDATE user_progress 
+            SET ease_factor = ?, interval_days = ?, repetitions = ?, next_review_time = ?, last_reviewed_at = NOW(), dictation_passed = ? 
+            WHERE id = ?
+        ");
+        $updateStmt->execute([$easeFactor, $intervalDays, $repetitions, $nextReviewTime, $dictationPassed, $progress['id']]);
+    } else {
+        $insertStmt = $pdo->prepare("
+            INSERT INTO user_progress (sentence_id, review_mode, ease_factor, interval_days, repetitions, next_review_time, last_reviewed_at, dictation_passed) 
+            VALUES (?, ?, ?, ?, ?, ?, NOW(), ?)
+        ");
+        $insertStmt->execute([$sentenceId, $mode, $easeFactor, $intervalDays, $repetitions, $nextReviewTime, $dictationPassed]);
     }
 
     // SM-2 演算法

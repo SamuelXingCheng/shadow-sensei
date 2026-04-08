@@ -7,14 +7,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     $mode = $_POST['study_mode'] ?? 'listening';
     $duration = intval($_POST['duration_sec'] ?? 0);
 
-    // 防護已移至前端，後端只要是大於 0 秒的合法請求皆受理
     if ($duration > 0) {
         try {
             $stmt = $pdo->prepare("INSERT INTO study_logs (target_lang, study_mode, duration_sec) VALUES (?, ?, ?)");
             $stmt->execute([$lang, $mode, $duration]);
-        } catch (Exception $e) {
-            // 背景執行，不需 echo 錯誤
-        }
+        } catch (Exception $e) {}
     }
     exit; 
 }
@@ -114,7 +111,7 @@ try {
     }
 
     $sqlNew = "
-        SELECT s.*, NULL as next_review_time, NULL as ease_factor, NULL as interval_days 
+        SELECT s.*, NULL as next_review_time, NULL as ease_factor, NULL as interval_days, NULL as dictation_passed, NULL as repetitions 
         FROM sentences s 
         LEFT JOIN user_progress u ON s.id = u.sentence_id AND u.review_mode = ?
         WHERE u.id IS NULL AND s.target_lang = ? {$lessonFilterSql} {$listenReqSql}
@@ -129,7 +126,7 @@ try {
     $reviewCards = [];
     if ($neededReviews > 0) {
         $sqlReview = "
-            SELECT s.*, u.next_review_time, u.ease_factor, u.interval_days 
+            SELECT s.*, u.next_review_time, u.ease_factor, u.interval_days, u.dictation_passed, u.repetitions 
             FROM sentences s 
             JOIN user_progress u ON s.id = u.sentence_id AND u.review_mode = ?
             WHERE u.next_review_time <= NOW() AND s.target_lang = ? {$lessonFilterSql} {$listenReqSql}
@@ -207,7 +204,9 @@ try {
 
         .flashcard { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 6px; flex-grow: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; cursor: pointer; box-shadow: 0 4px 12px rgba(9, 30, 66, 0.04); padding: 40px 30px; text-align: center; position: relative; transition: all 0.2s ease; -webkit-tap-highlight-color: transparent; min-height: 280px; }
         .flashcard:hover { border-color: var(--primary-color); }
-        .instruction { position: absolute; top: 15px; font-size: 0.85rem; color: #a5adba; font-weight: 600; letter-spacing: 0.05em; pointer-events: none; }
+        
+        .instruction { position: absolute; top: 16px; left: 20px; font-size: 0.85rem; color: #a5adba; font-weight: 600; letter-spacing: 0.05em; pointer-events: none; }
+        .history-badge { position: absolute; top: 16px; right: 20px; font-size: 0.8rem; background: #ebecf0; color: var(--text-muted); padding: 4px 8px; border-radius: 4px; font-weight: 600; pointer-events: none; }
 
         .content-jp-plain { font-size: 2rem; font-weight: 600; margin-bottom: 15px; color: var(--text-main); display: none; }
         .content-jp-html { font-size: 2rem; font-weight: 600; margin-bottom: 15px; display: none; }
@@ -234,7 +233,14 @@ try {
         .btn-segment { background: #fafbfc; border: 1px dashed var(--border-color); padding: 6px 14px; border-radius: 4px; color: var(--text-muted); font-size: 0.85rem; font-weight: 600; cursor: pointer; transition: 0.2s; }
         .btn-segment:hover { border-color: var(--primary-color); color: var(--primary-color); background: white; }
 
-        .srs-panel { margin-top: 20px; display: flex; gap: 10px; justify-content: space-between; }
+        .dictation-toggle-panel { margin-top: 24px; margin-bottom: 12px; display: flex; justify-content: center; display: none; }
+        .dictation-toggle-group { display: inline-flex; border: 1px solid var(--border-color); border-radius: 4px; overflow: hidden; }
+        .dictation-toggle-btn { padding: 8px 16px; border: none; background: white; color: var(--text-muted); font-size: 0.85rem; font-weight: 600; cursor: pointer; transition: 0.2s; }
+        .dictation-toggle-btn:first-child { border-right: 1px solid var(--border-color); }
+        .dictation-toggle-btn.active.pass { background: var(--success-color); color: white; }
+        .dictation-toggle-btn.active.fail { background: var(--danger-color); color: white; }
+
+        .srs-panel { margin-top: 10px; display: flex; gap: 10px; justify-content: space-between; display: none; }
         .srs-btn { flex: 1; padding: 14px 0; border: none; border-radius: 4px; color: white; font-weight: 600; font-size: 0.95rem; cursor: pointer; transition: 0.2s; }
         .srs-btn:hover { filter: brightness(0.9); }
         .btn-again { background-color: var(--btn-again); }
@@ -256,13 +262,10 @@ try {
         
         .btn-start { background: var(--success-color); display: block; }
         .btn-start:hover { background: #006644; }
-        
         .btn-pause { background: #ff991f; display: none; }
         .btn-pause:hover { background: #e2871b; }
-        
         .btn-stop { background: var(--danger-color); display: none; }
         .btn-stop:hover { background: #bf2600; }
-        
         .btn-discard { background: #a5adba; color: #172b4d; display: none; }
         .btn-discard:hover { background: #dfe1e6; }
         
@@ -282,6 +285,9 @@ try {
             .stats-panel { justify-content: flex-start; }
             .stat-item { flex: 1 1 40%; margin-bottom: 8px; }
             .goal-header { flex-direction: column; align-items: flex-start; gap: 4px; }
+            
+            .instruction { position: static; margin-bottom: 10px; text-align: center; }
+            .history-badge { position: static; display: inline-block; margin-bottom: 15px; }
         }
     </style>
 </head>
@@ -309,7 +315,7 @@ try {
         
         <div class="goal-panel">
             <div class="goal-header">
-                <span class="goal-title"><?= $langName ?> 600 小時精通計畫</span>
+                <span class="goal-title">語言 600 小時精通計畫</span>
                 <span class="goal-stats"><?= $overallTotalHours ?> / 600 小時 (<?= $progressPercent ?>%)</span>
             </div>
             <div class="goal-progress-track">
@@ -382,6 +388,8 @@ try {
         <div class="flashcard" id="card-area" onclick="advanceCardState(event)">
             <div class="instruction" id="instruction-text">系統載入中...</div>
             
+            <div class="history-badge" id="historical-status">新卡片</div>
+            
             <div class="content-jp-plain" id="ui-jp-plain"></div>
             <div class="content-jp-html" id="ui-jp-html"></div>
             
@@ -399,6 +407,13 @@ try {
             </div>
 
             <div id="segment-container" class="segment-container" onclick="event.stopPropagation()"></div>
+        </div>
+
+        <div id="dictation-toggle-panel" class="dictation-toggle-panel">
+            <div class="dictation-toggle-group">
+                <button type="button" id="btn-dict-pass" class="dictation-toggle-btn active pass" onclick="setDictationState(1)">2 錯字以內 (通過)</button>
+                <button type="button" id="btn-dict-fail" class="dictation-toggle-btn" onclick="setDictationState(0)">3 錯字以上 (失敗)</button>
+            </div>
         </div>
 
         <div class="srs-panel" id="srs-panel">
@@ -534,6 +549,8 @@ try {
         let currentIndex = 0;
         let cardState = 0; 
         
+        let currentDictationPassed = 1; 
+        
         const globalAudioPlayer = new Audio();
         let isRecording = false;
         let mediaRecorder = null;
@@ -558,6 +575,7 @@ try {
             } else {
                 document.getElementById('card-area').style.display = 'none';
                 document.getElementById('srs-panel').style.display = 'none';
+                document.getElementById('dictation-toggle-panel').style.display = 'none';
                 document.getElementById('end-screen').style.display = 'flex';
                 let msg = '目前指定的範圍內，沒有需要複習或新學的卡片了。';
                 if (currentMode === 'speaking') {
@@ -635,6 +653,7 @@ try {
             document.getElementById('progress-indicator').innerText = `今日已練: ${todayPracticedCount} 句 (本輪 ${index + 1}/${sentences.length})`;
             
             cardState = 0;
+            setDictationState(1); 
             resetRecordState();
             
             const dictBox = document.getElementById('dictation-box');
@@ -660,15 +679,29 @@ try {
         function advanceCardState(e) {
             if(!isTracking) startTimer();
 
-            if (e.target.closest('.tool-bar') || e.target.closest('.segment-container') || e.target.closest('#dictation-wrapper') || e.target.closest('.inline-timer') || e.target.closest('.srs-panel')) return;
+            // 防呆：防止點擊工具列或各類評分按鈕時，誤觸翻牌進入下一階段
+            if (e.target.closest('.tool-bar') || e.target.closest('.segment-container') || e.target.closest('#dictation-wrapper') || e.target.closest('.inline-timer') || e.target.closest('.srs-panel') || e.target.closest('.dictation-toggle-panel')) return;
 
             if (currentMode === 'speaking') {
                 if (cardState === 0) cardState = 1; 
-                else if (cardState === 1) cardState = 2; 
             } else if (currentMode === 'listening') {
                 if (cardState === 0) cardState = 1; 
             }
             updateUIState();
+        }
+
+        function setDictationState(passed) {
+            currentDictationPassed = passed;
+            const btnPass = document.getElementById('btn-dict-pass');
+            const btnFail = document.getElementById('btn-dict-fail');
+            
+            if (passed === 1) {
+                btnPass.classList.add('active', 'pass');
+                btnFail.classList.remove('active', 'fail');
+            } else {
+                btnPass.classList.remove('active', 'pass');
+                btnFail.classList.add('active', 'fail');
+            }
         }
 
         function updateUIState() {
@@ -677,9 +710,29 @@ try {
             const uiHtml = document.getElementById('ui-jp-html');
             const uiTw = document.getElementById('ui-tw');
             const dictWrapper = document.getElementById('dictation-wrapper');
-            const dictation = document.getElementById('dictation-box');
             const inst = document.getElementById('instruction-text');
             const segmentContainer = document.getElementById('segment-container'); 
+            
+            const srsPanel = document.getElementById('srs-panel');
+            const dictTogglePanel = document.getElementById('dictation-toggle-panel');
+            const historyBadge = document.getElementById('historical-status');
+            
+            // 動態更新卡片的歷史狀態標籤
+            let historyText = "新卡片";
+            if (s.ease_factor !== null) {
+                const ease = parseFloat(s.ease_factor).toFixed(1);
+                let diffStatus = "練習中";
+                if (ease < 2.0) diffStatus = "困難";
+                else if (ease > 2.6) diffStatus = "熟練";
+
+                if (currentMode === 'listening') {
+                    const dictStatus = (s.dictation_passed == 1) ? "通過" : "失敗";
+                    historyText = `記憶: ${diffStatus} (${ease}) | 聽寫: ${dictStatus}`;
+                } else {
+                    historyText = `記憶: ${diffStatus} (${ease})`;
+                }
+            }
+            historyBadge.innerText = historyText;
             
             uiPlain.style.display = 'none'; uiHtml.style.display = 'none'; uiTw.style.display = 'none'; 
             dictWrapper.style.display = 'none';
@@ -690,30 +743,38 @@ try {
                 segmentContainer.style.display = 'none';
             }
 
+            // 🚀 核心修改：四大評分按鈕永遠顯示
+            srsPanel.style.display = 'flex';
+
             if (currentMode === 'speaking') {
+                dictTogglePanel.style.display = 'none'; 
+                
                 if (cardState === 0) {
                     inst.innerText = `【盲說階段】請聽音跟讀 (點擊畫面顯示${currentLang === 'ja' ? '漢字' : '文字'})`;
                 } else if (cardState === 1) {
-                    inst.innerText = `【${currentLang === 'ja' ? '漢字' : '文字'}提示】(點擊畫面顯示完整解析)`;
-                    uiPlain.innerText = s.jp_plain;
-                    uiPlain.style.display = 'block';
-                } else if (cardState === 2) {
                     inst.innerText = "【核對與評分】請依據您的順暢度進行評估";
+                    uiPlain.innerText = s.jp_plain;
                     uiHtml.innerHTML = s.jp_html; 
                     uiTw.innerText = s.tw_translation;
+                    uiPlain.style.display = 'block';
                     uiHtml.style.display = 'block'; 
                     uiTw.style.display = 'block'; 
                 }
             } else if (currentMode === 'listening') {
+                // 🚀 核心修改：聽寫判定切換按鈕永遠顯示
+                dictTogglePanel.style.display = 'flex'; 
+
                 if (cardState === 0) {
                     inst.innerText = "【聽寫階段】請聽音並輸入內容 (點擊空白處看解答)";
                     dictWrapper.style.display = 'block';
-                    dictation.focus();
+                    document.getElementById('dictation-box').readOnly = false;
+                    document.getElementById('dictation-box').focus();
                 } else if (cardState === 1) {
-                    inst.innerText = "【核對與評分】請核對聽寫結果並評估難度";
+                    inst.innerText = "【核對與評分】請核對聽寫結果，並依據記憶難度評分";
                     uiHtml.innerHTML = s.jp_html; 
                     uiTw.innerText = s.tw_translation;
                     dictWrapper.style.display = 'block'; 
+                    document.getElementById('dictation-box').readOnly = true; 
                     uiHtml.style.display = 'block'; 
                     uiTw.style.display = 'block'; 
                 }
@@ -782,6 +843,7 @@ try {
             formData.append('sentence_id', s.id);
             formData.append('score', score);
             formData.append('mode', currentMode);
+            formData.append('dictation_passed', currentMode === 'listening' ? currentDictationPassed : 1);
 
             try {
                 const response = await fetch('srs_api.php', { method: 'POST', body: formData });
@@ -826,6 +888,7 @@ try {
             } else {
                 document.getElementById('card-area').style.display = 'none';
                 document.getElementById('srs-panel').style.display = 'none';
+                document.getElementById('dictation-toggle-panel').style.display = 'none';
                 document.getElementById('end-screen').style.display = 'flex';
                 if(isTracking || secondsElapsed > 0) stopAndSaveTimer(true);
             }
