@@ -29,21 +29,32 @@ if (!in_array($currentMode, ['speaking', 'listening'])) {
 
 // 取得精準統計數據 
 try {
+    // 目前模式的歷史總時數 (改為小數點第一位)
     $stmtModeTime = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND study_mode = ?");
     $stmtModeTime->execute([CURRENT_LANG, $currentMode]);
     $modeTotalSeconds = (int)$stmtModeTime->fetchColumn();
-    $modeTotalHours = floor($modeTotalSeconds / 3600);
-    $modeTotalMinutes = floor(($modeTotalSeconds % 3600) / 60);
-    $modeTotalTimeDisplay = "{$modeTotalHours}小時 {$modeTotalMinutes}分";
+    $modeTotalTimeDisplay = number_format($modeTotalSeconds / 3600, 1) . " 小時";
 
+    // 總時數 (小數點第一位)
     $stmtOverallTime = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ?");
     $stmtOverallTime->execute([CURRENT_LANG]);
     $overallTotalSeconds = (int)$stmtOverallTime->fetchColumn();
-    $overallTotalHours = floor($overallTotalSeconds / 3600);
+    $overallTotalHoursRaw = $overallTotalSeconds / 3600;
+    $overallTotalHours = number_format($overallTotalHoursRaw, 1);
     
+    // 聽力與口說拆解時數
+    $stmtListenTime = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND study_mode = 'listening'");
+    $stmtListenTime->execute([CURRENT_LANG]);
+    $listenTotalHours = number_format((int)$stmtListenTime->fetchColumn() / 3600, 1);
+
+    $stmtSpeakTime = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND study_mode = 'speaking'");
+    $stmtSpeakTime->execute([CURRENT_LANG]);
+    $speakTotalHours = number_format((int)$stmtSpeakTime->fetchColumn() / 3600, 1);
+
     $targetHours = 600;
     $targetSeconds = $targetHours * 3600;
     $progressPercent = min(100, round(($overallTotalSeconds / $targetSeconds) * 100, 2));
+    $remainingHours = max(0, number_format($targetHours - $overallTotalHoursRaw, 1));
 
     $stmtTotal = $pdo->prepare("SELECT COUNT(*) FROM sentences WHERE target_lang = ?");
     $stmtTotal->execute([CURRENT_LANG]);
@@ -91,9 +102,12 @@ try {
     $statTodayTotal = (int)$stmtTodayTotal->fetchColumn();
 
 } catch (Exception $e) {
-    $modeTotalTimeDisplay = "0小時 0分";
-    $overallTotalHours = 0;
+    $modeTotalTimeDisplay = "0.0 小時";
+    $overallTotalHours = "0.0";
+    $listenTotalHours = "0.0";
+    $speakTotalHours = "0.0";
     $progressPercent = 0;
+    $remainingHours = "600.0";
     $statTotal = $statHist = $statTodayL = $statTodayS = $statTodayTotal = 0;
 }
 
@@ -316,10 +330,15 @@ try {
         <div class="goal-panel">
             <div class="goal-header">
                 <span class="goal-title">語言 600 小時精通計畫</span>
-                <span class="goal-stats"><?= $overallTotalHours ?> / 600 小時 (<?= $progressPercent ?>%)</span>
+                <span class="goal-stats"><?= $overallTotalHours ?> / 600.0 小時 (<?= $progressPercent ?>%)</span>
             </div>
             <div class="goal-progress-track">
                 <div class="goal-progress-fill" style="width: <?= $progressPercent ?>%;"></div>
+            </div>
+            <div style="display: flex; justify-content: space-between; margin-top: 10px; font-size: 0.8rem; color: var(--text-muted); font-weight: 600;">
+                <span>聽力輸入：<?= $listenTotalHours ?> 小時</span>
+                <span>口說輸出：<?= $speakTotalHours ?> 小時</span>
+                <span>距離達標剩餘：<?= $remainingHours ?> 小時</span>
             </div>
         </div>
 
@@ -743,7 +762,6 @@ try {
                 segmentContainer.style.display = 'none';
             }
 
-            // 🚀 核心修改：四大評分按鈕永遠顯示
             srsPanel.style.display = 'flex';
 
             if (currentMode === 'speaking') {
@@ -752,7 +770,7 @@ try {
                 if (cardState === 0) {
                     inst.innerText = `【盲說階段】請聽音跟讀 (點擊畫面顯示${currentLang === 'ja' ? '漢字' : '文字'})`;
                 } else if (cardState === 1) {
-                    inst.innerText = "【核對與評分】請依據您的順暢度進行評估";
+                    inst.innerText = "【核對與評分】請依據您的順暢度進行評分";
                     uiPlain.innerText = s.jp_plain;
                     uiHtml.innerHTML = s.jp_html; 
                     uiTw.innerText = s.tw_translation;
@@ -761,7 +779,6 @@ try {
                     uiTw.style.display = 'block'; 
                 }
             } else if (currentMode === 'listening') {
-                // 🚀 核心修改：聽寫判定切換按鈕永遠顯示
                 dictTogglePanel.style.display = 'flex'; 
 
                 if (cardState === 0) {
