@@ -16,6 +16,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     exit; 
 }
 
+// 處理背景發送的「單句完成統計」請求 (更新每日達標紀錄)
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'log_stat') {
+    $lang = $_POST['target_lang'] ?? 'ja';
+    $mode = $_POST['study_mode'] ?? 'listening';
+    try {
+        $stmt = $pdo->prepare("
+            INSERT INTO daily_stats (stat_date, target_lang, study_mode, practiced_count, is_achieved) 
+            VALUES (CURDATE(), ?, ?, 1, 0) 
+            ON DUPLICATE KEY UPDATE 
+            practiced_count = practiced_count + 1,
+            is_achieved = IF(practiced_count >= 20, 1, is_achieved)
+        ");
+        $stmt->execute([$lang, $mode]);
+    } catch (Exception $e) {}
+    exit;
+}
+
 $langName = (CURRENT_LANG === 'en') ? '英文' : '日文';
 
 $stmtWl = $pdo->prepare("SELECT COUNT(*) FROM waitlist WHERE status = 0 AND target_lang = ?");
@@ -27,22 +44,21 @@ if (!in_array($currentMode, ['speaking', 'listening'])) {
     $currentMode = 'listening';
 }
 
+$modeNameTw = ($currentMode === 'listening') ? '聽力' : '口說';
+
 // 取得精準統計數據 
 try {
-    // 目前模式的歷史總時數 (改為小數點第一位)
     $stmtModeTime = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND study_mode = ?");
     $stmtModeTime->execute([CURRENT_LANG, $currentMode]);
     $modeTotalSeconds = (int)$stmtModeTime->fetchColumn();
     $modeTotalTimeDisplay = number_format($modeTotalSeconds / 3600, 1) . " 小時";
 
-    // 總時數 (小數點第一位)
     $stmtOverallTime = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ?");
     $stmtOverallTime->execute([CURRENT_LANG]);
     $overallTotalSeconds = (int)$stmtOverallTime->fetchColumn();
     $overallTotalHoursRaw = $overallTotalSeconds / 3600;
     $overallTotalHours = number_format($overallTotalHoursRaw, 1);
     
-    // 聽力與口說拆解時數
     $stmtListenTime = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND study_mode = 'listening'");
     $stmtListenTime->execute([CURRENT_LANG]);
     $listenTotalHours = number_format((int)$stmtListenTime->fetchColumn() / 3600, 1);
@@ -60,46 +76,61 @@ try {
     $stmtTotal->execute([CURRENT_LANG]);
     $statTotal = (int)$stmtTotal->fetchColumn();
 
-    $stmtHist = $pdo->prepare("
-        SELECT COUNT(DISTINCT u.sentence_id) 
-        FROM user_progress u 
-        INNER JOIN sentences s ON u.sentence_id = s.id 
-        WHERE s.target_lang = ?
-    ");
-    $stmtHist->execute([CURRENT_LANG]);
-    $statHist = (int)$stmtHist->fetchColumn();
-
-    $stmtTodayL = $pdo->prepare("
+    $stmtTodayNew = $pdo->prepare("
         SELECT COUNT(DISTINCT u.sentence_id) 
         FROM user_progress u 
         INNER JOIN sentences s ON u.sentence_id = s.id 
         WHERE s.target_lang = ? 
-          AND u.review_mode = 'listening' 
+          AND u.review_mode = ? 
           AND DATE(u.last_reviewed_at) = CURDATE()
+          AND DATE(u.created_at) = CURDATE()
     ");
-    $stmtTodayL->execute([CURRENT_LANG]);
-    $statTodayL = (int)$stmtTodayL->fetchColumn();
+    $stmtTodayNew->execute([CURRENT_LANG, $currentMode]);
+    $todayNewCount = (int)$stmtTodayNew->fetchColumn();
 
-    $stmtTodayS = $pdo->prepare("
+    $stmtTodayRev = $pdo->prepare("
         SELECT COUNT(DISTINCT u.sentence_id) 
         FROM user_progress u 
         INNER JOIN sentences s ON u.sentence_id = s.id 
         WHERE s.target_lang = ? 
-          AND u.review_mode = 'speaking' 
+          AND u.review_mode = ? 
           AND DATE(u.last_reviewed_at) = CURDATE()
+          AND DATE(u.created_at) < CURDATE()
     ");
-    $stmtTodayS->execute([CURRENT_LANG]);
-    $statTodayS = (int)$stmtTodayS->fetchColumn();
+    $stmtTodayRev->execute([CURRENT_LANG, $currentMode]);
+    $todayRevCount = (int)$stmtTodayRev->fetchColumn();
 
-    $stmtTodayTotal = $pdo->prepare("
-        SELECT COUNT(DISTINCT u.sentence_id) 
-        FROM user_progress u 
-        INNER JOIN sentences s ON u.sentence_id = s.id 
-        WHERE s.target_lang = ? 
-          AND DATE(u.last_reviewed_at) = CURDATE()
-    ");
-    $stmtTodayTotal->execute([CURRENT_LANG]);
-    $statTodayTotal = (int)$stmtTodayTotal->fetchColumn();
+    // 取得達標紀錄演算法 (連續天數與總天數)
+    $stmtStreak = $pdo->prepare("SELECT stat_date FROM daily_stats WHERE target_lang = ? AND study_mode = ? AND is_achieved = 1 ORDER BY stat_date DESC");
+    $stmtStreak->execute([CURRENT_LANG, $currentMode]);
+    $achievedDates = $stmtStreak->fetchAll(PDO::FETCH_COLUMN);
+
+    $totalAchievedDays = count($achievedDates);
+    $currentStreak = 0;
+    $todayAchieved = false;
+
+    if ($totalAchievedDays > 0) {
+        $dateLookup = array_flip($achievedDates);
+        $currentDateStr = date('Y-m-d');
+        $yesterdayStr = date('Y-m-d', strtotime('-1 day'));
+
+        if (isset($dateLookup[$currentDateStr])) {
+            $todayAchieved = true;
+            $currentStreak = 1;
+            $d = 1;
+            while (isset($dateLookup[date('Y-m-d', strtotime("-$d day"))])) {
+                $currentStreak++;
+                $d++;
+            }
+        } elseif (isset($dateLookup[$yesterdayStr])) {
+            $currentStreak = 1;
+            $d = 2;
+            while (isset($dateLookup[date('Y-m-d', strtotime("-$d day"))])) {
+                $currentStreak++;
+                $d++;
+            }
+        }
+    }
 
 } catch (Exception $e) {
     $modeTotalTimeDisplay = "0.0 小時";
@@ -108,7 +139,10 @@ try {
     $speakTotalHours = "0.0";
     $progressPercent = 0;
     $remainingHours = "600.0";
-    $statTotal = $statHist = $statTodayL = $statTodayS = $statTodayTotal = 0;
+    $statTotal = $todayNewCount = $todayRevCount = 0;
+    $totalAchievedDays = 0;
+    $currentStreak = 0;
+    $todayAchieved = false;
 }
 
 $stmtL = $pdo->prepare("SELECT * FROM lessons WHERE target_lang = ? ORDER BY id ASC");
@@ -192,17 +226,16 @@ try {
 
         .container { max-width: 650px; margin: 0 auto; padding: 24px 20px; flex-grow: 1; display: flex; flex-direction: column; width: 100%; box-sizing: border-box; }
 
-        .goal-panel { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 6px; padding: 16px 20px; margin-bottom: 20px; box-shadow: 0 1px 3px rgba(9, 30, 66, 0.04); }
+        .goal-panel { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 6px; padding: 16px 20px; margin-bottom: 16px; box-shadow: 0 1px 3px rgba(9, 30, 66, 0.04); }
         .goal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
         .goal-title { font-size: 0.95rem; font-weight: 600; color: var(--text-main); }
         .goal-stats { font-size: 0.85rem; color: var(--text-muted); font-weight: 600; }
-        .goal-progress-track { width: 100%; height: 12px; background: #ebecf0; border-radius: 6px; overflow: hidden; }
+        .goal-progress-track { width: 100%; height: 10px; background: #ebecf0; border-radius: 6px; overflow: hidden; }
         .goal-progress-fill { height: 100%; background: linear-gradient(90deg, #0052cc, #00b8d9); border-radius: 6px; transition: width 1s ease-in-out; }
 
-        .stats-panel { display: flex; background: var(--card-bg); padding: 16px; border-radius: 6px; border: 1px solid var(--border-color); box-shadow: 0 1px 3px rgba(9, 30, 66, 0.04); justify-content: space-between; text-align: center; margin-bottom: 20px; flex-wrap: wrap; gap: 10px; }
-        .stat-item { flex: 1; min-width: 80px; }
-        .stat-num { font-size: 1.25rem; font-weight: 700; color: var(--primary-color); }
-        .stat-lbl { font-size: 0.75rem; color: var(--text-muted); font-weight: 600; margin-top: 4px; }
+        .mission-panel { display: flex; gap: 12px; margin-bottom: 24px; flex-wrap: wrap; }
+        .mission-box { flex: 1; min-width: 150px; background: white; border: 1px solid var(--border-color); padding: 12px 16px; border-radius: 6px; box-shadow: 0 1px 3px rgba(9,30,66,0.03); transition: border-color 0.3s; }
+        .mission-label { display: flex; justify-content: space-between; font-size: 0.85rem; font-weight: 600; color: var(--text-muted); margin-bottom: 8px; }
 
         .header { margin-bottom: 20px; display: flex; justify-content: space-between; align-items: flex-end; }
         .header h2 { margin: 0; font-size: 1.25rem; display: flex; align-items: center; gap: 12px; }
@@ -296,9 +329,7 @@ try {
             .srs-btn { flex: 1 1 calc(50% - 10px); }
             .header { flex-direction: column; align-items: flex-start; gap: 16px; }
             .inline-timer { align-self: flex-start; flex-wrap: wrap; }
-            .stats-panel { justify-content: flex-start; }
-            .stat-item { flex: 1 1 40%; margin-bottom: 8px; }
-            .goal-header { flex-direction: column; align-items: flex-start; gap: 4px; }
+            .mission-panel { flex-direction: column; }
             
             .instruction { position: static; margin-bottom: 10px; text-align: center; }
             .history-badge { position: static; display: inline-block; margin-bottom: 15px; }
@@ -329,7 +360,7 @@ try {
         
         <div class="goal-panel">
             <div class="goal-header">
-                <span class="goal-title">語言 600 小時精通計畫</span>
+                <span class="goal-title">長期目標：語言 600 小時精通計畫</span>
                 <span class="goal-stats"><?= $overallTotalHours ?> / 600.0 小時 (<?= $progressPercent ?>%)</span>
             </div>
             <div class="goal-progress-track">
@@ -342,22 +373,35 @@ try {
             </div>
         </div>
 
-        <div class="stats-panel">
-            <div class="stat-item">
-                <div class="stat-num"><?= $statTotal ?></div>
-                <div class="stat-lbl">總庫存句子</div>
+        <div class="mission-panel">
+            <div class="mission-box">
+                <div class="mission-label">
+                    <span>本日特訓：學習新句</span>
+                    <span id="goal-new-text" style="color: <?= $todayNewCount >= 5 ? 'var(--success-color)' : 'var(--text-main)' ?>;">
+                        <?= min(5, $todayNewCount) ?> / 5 <?= $todayNewCount >= 5 ? ' [已達標]' : '' ?>
+                    </span>
+                </div>
+                <div class="goal-progress-track" style="background: #f4f5f7;">
+                    <div id="goal-new-bar" class="goal-progress-fill" style="width: <?= min(100, ($todayNewCount/5)*100) ?>%; background: <?= $todayNewCount >= 5 ? 'var(--success-color)' : 'var(--primary-color)' ?>;"></div>
+                </div>
             </div>
-            <div class="stat-item">
-                <div class="stat-num"><?= $statHist ?></div>
-                <div class="stat-lbl">歷史已複習</div>
+            <div class="mission-box">
+                <div class="mission-label">
+                    <span>本日特訓：舊句複習</span>
+                    <span id="goal-rev-text" style="color: <?= $todayRevCount >= 15 ? 'var(--success-color)' : 'var(--text-main)' ?>;">
+                        <?= min(15, $todayRevCount) ?> / 15 <?= $todayRevCount >= 15 ? ' [已達標]' : '' ?>
+                    </span>
+                </div>
+                <div class="goal-progress-track" style="background: #f4f5f7;">
+                    <div id="goal-rev-bar" class="goal-progress-fill" style="width: <?= min(100, ($todayRevCount/15)*100) ?>%; background: <?= $todayRevCount >= 15 ? 'var(--success-color)' : 'var(--primary-color)' ?>;"></div>
+                </div>
             </div>
-            <div class="stat-item">
-                <div class="stat-num" id="stat-today-l"><?= $statTodayL ?></div>
-                <div class="stat-lbl">今日聽力數</div>
-            </div>
-            <div class="stat-item">
-                <div class="stat-num" id="stat-today-s"><?= $statTodayS ?></div>
-                <div class="stat-lbl">今日口說數</div>
+            <div class="mission-box" id="streak-box" style="<?= $currentStreak > 0 ? 'border-color: var(--success-color);' : '' ?>">
+                <div class="mission-label">
+                    <span id="streak-title" style="<?= $currentStreak > 0 ? 'color: var(--success-color);' : '' ?>">連續達標 (20句)</span>
+                    <span id="streak-text" style="color: var(--text-main); font-weight: 700;"><?= $currentStreak ?> 天 (總計 <?= $totalAchievedDays ?> 天)</span>
+                </div>
+                <div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 4px;">目前 <?= $modeNameTw ?> 模式專屬紀錄</div>
             </div>
         </div>
 
@@ -365,10 +409,9 @@ try {
             <div>
                 <h2>
                     特訓場
-                    <span class="progress-badge" id="progress-indicator">今日已練: <?= $statTodayTotal ?> 句</span>
                 </h2>
                 <div style="font-size: 0.85rem; color: var(--primary-color); font-weight: 600; margin-top: 6px;">
-                    <?= $currentMode === 'listening' ? '聽力' : '口說' ?>歷史總時數：<?= $modeTotalTimeDisplay ?>
+                    <?= $modeNameTw ?>歷史總時數：<?= $modeTotalTimeDisplay ?>
                 </div>
             </div>
             
@@ -449,9 +492,12 @@ try {
         let isTracking = false;
         let hasAnswered = false; 
 
-        let todayPracticedCount = <?= $statTodayTotal ?>;
-        let todayLCount = <?= $statTodayL ?>;
-        let todaySCount = <?= $statTodayS ?>;
+        let todayNewCount = <?= $todayNewCount ?>;
+        let todayRevCount = <?= $todayRevCount ?>;
+        let currentStreak = <?= $currentStreak ?>;
+        let totalAchievedDays = <?= $totalAchievedDays ?>;
+        let todayAchieved = <?= $todayAchieved ? 'true' : 'false' ?>;
+        let totalTodayCombined = todayNewCount + todayRevCount;
         
         const displayEl = document.getElementById('timerDisplay');
         const btnStartTimer = document.getElementById('btnStartTimer');
@@ -577,8 +623,6 @@ try {
         let userAudioUrl = null;
 
         let practicedThisSessionTotal = [];
-        let practicedThisSessionL = [];
-        let practicedThisSessionS = [];
 
         function clearDictation(e) {
             e.stopPropagation();
@@ -669,8 +713,6 @@ try {
         }
 
         function loadCard(index) {
-            document.getElementById('progress-indicator').innerText = `今日已練: ${todayPracticedCount} 句 (本輪 ${index + 1}/${sentences.length})`;
-            
             cardState = 0;
             setDictationState(1); 
             resetRecordState();
@@ -698,7 +740,6 @@ try {
         function advanceCardState(e) {
             if(!isTracking) startTimer();
 
-            // 防呆：防止點擊工具列或各類評分按鈕時，誤觸翻牌進入下一階段
             if (e.target.closest('.tool-bar') || e.target.closest('.segment-container') || e.target.closest('#dictation-wrapper') || e.target.closest('.inline-timer') || e.target.closest('.srs-panel') || e.target.closest('.dictation-toggle-panel')) return;
 
             if (currentMode === 'speaking') {
@@ -723,6 +764,25 @@ try {
             }
         }
 
+        function updateGoalProgressUI() {
+            const newUI = Math.min(5, todayNewCount);
+            const revUI = Math.min(15, todayRevCount);
+            
+            const textNew = document.getElementById('goal-new-text');
+            const barNew = document.getElementById('goal-new-bar');
+            textNew.innerText = `${newUI} / 5 ${todayNewCount >= 5 ? ' [已達標]' : ''}`;
+            textNew.style.color = todayNewCount >= 5 ? 'var(--success-color)' : 'var(--text-main)';
+            barNew.style.width = `${(newUI/5)*100}%`;
+            barNew.style.background = todayNewCount >= 5 ? 'var(--success-color)' : 'var(--primary-color)';
+
+            const textRev = document.getElementById('goal-rev-text');
+            const barRev = document.getElementById('goal-rev-bar');
+            textRev.innerText = `${revUI} / 15 ${todayRevCount >= 15 ? ' [已達標]' : ''}`;
+            textRev.style.color = todayRevCount >= 15 ? 'var(--success-color)' : 'var(--text-main)';
+            barRev.style.width = `${(revUI/15)*100}%`;
+            barRev.style.background = todayRevCount >= 15 ? 'var(--success-color)' : 'var(--primary-color)';
+        }
+
         function updateUIState() {
             const s = sentences[currentIndex];
             const uiPlain = document.getElementById('ui-jp-plain');
@@ -736,7 +796,6 @@ try {
             const dictTogglePanel = document.getElementById('dictation-toggle-panel');
             const historyBadge = document.getElementById('historical-status');
             
-            // 動態更新卡片的歷史狀態標籤
             let historyText = "新卡片";
             if (s.ease_factor !== null) {
                 const ease = parseFloat(s.ease_factor).toFixed(1);
@@ -856,6 +915,35 @@ try {
             const s = sentences[currentIndex];
             globalAudioPlayer.pause();
             
+            if (!practicedThisSessionTotal.includes(s.id)) {
+                practicedThisSessionTotal.push(s.id);
+                
+                if (s.ease_factor === null) {
+                    todayNewCount++;
+                } else {
+                    todayRevCount++;
+                }
+                
+                totalTodayCombined++;
+                document.getElementById('progress-indicator').innerText = `今日已練: ${totalTodayCombined} 句`;
+                updateGoalProgressUI();
+
+                const statData = new FormData();
+                statData.append('action', 'log_stat');
+                statData.append('target_lang', currentLang);
+                statData.append('study_mode', currentMode);
+                fetch('review.php', { method: 'POST', body: statData });
+
+                if (totalTodayCombined >= 20 && !todayAchieved) {
+                    todayAchieved = true;
+                    currentStreak++;
+                    totalAchievedDays++;
+                    document.getElementById('streak-text').innerText = `${currentStreak} 天 (總計 ${totalAchievedDays} 天)`;
+                    document.getElementById('streak-box').style.borderColor = 'var(--success-color)';
+                    document.getElementById('streak-title').style.color = 'var(--success-color)';
+                }
+            }
+
             const formData = new FormData();
             formData.append('sentence_id', s.id);
             formData.append('score', score);
@@ -879,24 +967,6 @@ try {
             } catch (err) { 
                 alert("網路連線錯誤：" + err.message);
                 return; 
-            }
-            
-            if (!practicedThisSessionTotal.includes(s.id)) {
-                practicedThisSessionTotal.push(s.id);
-                todayPracticedCount++;
-            }
-            if (currentMode === 'listening') {
-                if (!practicedThisSessionL.includes(s.id)) {
-                    practicedThisSessionL.push(s.id);
-                    todayLCount++;
-                    document.getElementById('stat-today-l').innerText = todayLCount;
-                }
-            } else {
-                if (!practicedThisSessionS.includes(s.id)) {
-                    practicedThisSessionS.push(s.id);
-                    todaySCount++;
-                    document.getElementById('stat-today-s').innerText = todaySCount;
-                }
             }
 
             currentIndex++;
