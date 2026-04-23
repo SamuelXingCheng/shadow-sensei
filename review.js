@@ -378,16 +378,21 @@ function updateUIState() {
         dictTogglePanel.style.display = 'none';
 
         if (cardState === 0) {
-            inst.innerText = `【盲說階段】請聽音跟讀 (點擊畫面顯示${AppConfig.currentLang === 'ja' ? '漢字' : '文字'})`;
-        } else if (cardState === 1) {
-            inst.innerText = `【${AppConfig.currentLang === 'ja' ? '漢字' : '文字'}提示】(點擊畫面顯示完整解析)`;
-            uiPlain.innerText = s.jp_plain;
-            uiPlain.style.display = 'block';
-        } else if (cardState === 2) {
+            inst.innerText = `【盲說階段】請聽音跟讀 (點擊畫面顯示解析)`;
+        } else {
+            // 🚀 修正：只要點擊後 (cardState 變成 1)，就直接顯示所有資訊
             inst.innerText = "【核對與評分】請依據您的順暢度進行評估";
-            uiHtml.innerHTML = s.jp_html; 
+            
+            // 加入語言判定，避免英文模式下找不到 html 而留白
+            if (AppConfig.currentLang === 'ja' && s.jp_html) {
+                uiHtml.innerHTML = s.jp_html; 
+                uiHtml.style.display = 'block'; 
+            } else {
+                uiPlain.innerText = s.jp_plain;
+                uiPlain.style.display = 'block';
+            }
+            
             uiTw.innerText = s.tw_translation;
-            uiHtml.style.display = 'block'; 
             uiTw.style.display = 'block'; 
         }
     } else if (AppConfig.currentMode === 'listening') {

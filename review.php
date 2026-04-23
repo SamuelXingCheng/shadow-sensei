@@ -7,56 +7,88 @@
     <title>智能複習 - 語言加強中心</title>
     <style>
         :root {
+            /* 淺色模式 (預設) */
             --primary-color: #0052cc; --primary-hover: #0047b3;
             --success-color: #00875a; --danger-color: #de350b;  
             --bg-color: #f4f5f7; --card-bg: #ffffff;
             --text-main: #172b4d; --text-muted: #5e6c84;
             --border-color: #dfe1e6;
+            
             --btn-again: #de350b; --btn-hard: #ff991f;   
             --btn-good: #00875a; --btn-easy: #00b8d9;   
+
+            /* 共用背景色變數 */
+            --light-bg-1: #ebecf0; /* 進度條背景、按鈕淺灰 */
+            --light-bg-2: #fafbfc; /* 輸入框、段落按鈕底色 */
+            --badge-bg: #e9f2ff;   /* 標籤淺藍底色 */
+            --skip-hover: #ebecf0; /* 跳過按鈕滑鼠游標停懸 */
         }
 
-        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: var(--bg-color); color: var(--text-main); margin: 0; padding: 0; display: flex; flex-direction: column; min-height: 100vh; -webkit-tap-highlight-color: transparent; }
+        /* 🌙 自動偵測系統夜間模式 */
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --primary-color: #4c9aff; --primary-hover: #357adb;
+                --success-color: #36b37e; --danger-color: #ff5630;
+                --bg-color: #121212; --card-bg: #1e1e1e;
+                --text-main: #e0e0e0; --text-muted: #9e9e9e;
+                --border-color: #333333;
 
-        .navbar { background-color: var(--card-bg); border-bottom: 1px solid var(--border-color); padding: 12px 24px; display: flex; justify-content: space-between; align-items: flex-start; box-shadow: 0 1px 2px rgba(9, 30, 66, 0.03); flex-shrink: 0; }
+                --btn-again: #ff5630; --btn-hard: #ffab00;
+                --btn-good: #36b37e; --btn-easy: #00c7e6;
+
+                --light-bg-1: #2c2c2c;
+                --light-bg-2: #181818;
+                --badge-bg: rgba(76, 154, 255, 0.15);
+                --skip-hover: #333333;
+            }
+        }
+
+        body { 
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
+            background-color: var(--bg-color); color: var(--text-main);
+            margin: 0; padding: 0; display: flex; flex-direction: column; min-height: 100vh;
+            -webkit-tap-highlight-color: transparent; 
+        }
+
+        .navbar { background-color: var(--card-bg); border-bottom: 1px solid var(--border-color); padding: 12px 24px; display: flex; justify-content: space-between; align-items: flex-start; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05); flex-shrink: 0; }
         .navbar-brand { font-size: 1.25rem; font-weight: 600; color: var(--text-main); letter-spacing: 0.02em; display: flex; align-items: center; margin-top: 6px; }
         .navbar-nav { display: grid; grid-template-columns: repeat(3, auto); gap: 10px 24px; align-items: center; }
         .nav-link { color: var(--text-muted); text-decoration: none; font-weight: 500; font-size: 0.95rem; transition: color 0.2s; padding: 4px 0; }
-        .badge { background-color: #e9f2ff; color: var(--primary-color); padding: 2px 8px; border-radius: 12px; font-size: 0.8rem; font-weight: 600; margin-left: 6px; }
+        .badge { background-color: var(--badge-bg); color: var(--primary-color); padding: 2px 8px; border-radius: 12px; font-size: 0.8rem; font-weight: 600; margin-left: 6px; }
 
         .container { max-width: 650px; margin: 0 auto; padding: 24px 20px; flex-grow: 1; display: flex; flex-direction: column; width: 100%; box-sizing: border-box; }
 
-        .goal-panel { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 6px; padding: 16px 20px; margin-bottom: 16px; box-shadow: 0 1px 3px rgba(9, 30, 66, 0.04); }
+        .goal-panel { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 6px; padding: 16px 20px; margin-bottom: 16px; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05); }
         .goal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
         .goal-title { font-size: 0.95rem; font-weight: 600; color: var(--text-main); }
         .goal-stats { font-size: 0.85rem; color: var(--text-muted); font-weight: 600; }
-        .goal-progress-track { width: 100%; height: 10px; background: #ebecf0; border-radius: 6px; overflow: hidden; }
-        .goal-progress-fill { height: 100%; background: linear-gradient(90deg, #0052cc, #00b8d9); border-radius: 6px; transition: width 1s ease-in-out; }
+        .goal-progress-track { width: 100%; height: 10px; background: var(--light-bg-1); border-radius: 6px; overflow: hidden; }
+        .goal-progress-fill { height: 100%; background: linear-gradient(90deg, var(--primary-color), var(--btn-easy)); border-radius: 6px; transition: width 1s ease-in-out; }
 
         .mission-panel { display: flex; gap: 12px; margin-bottom: 24px; flex-wrap: wrap; }
-        .mission-box { flex: 1; min-width: 150px; background: white; border: 1px solid var(--border-color); padding: 12px 16px; border-radius: 6px; box-shadow: 0 1px 3px rgba(9,30,66,0.03); transition: border-color 0.3s; }
+        .mission-box { flex: 1; min-width: 150px; background: var(--card-bg); border: 1px solid var(--border-color); padding: 12px 16px; border-radius: 6px; box-shadow: 0 1px 3px rgba(0,0,0,0.03); transition: border-color 0.3s; }
         .mission-label { display: flex; justify-content: space-between; font-size: 0.85rem; font-weight: 600; color: var(--text-muted); margin-bottom: 8px; }
 
-        .stats-panel { display: flex; background: var(--card-bg); padding: 16px; border-radius: 6px; border: 1px solid var(--border-color); box-shadow: 0 1px 3px rgba(9, 30, 66, 0.04); justify-content: space-between; text-align: center; margin-bottom: 20px; flex-wrap: wrap; gap: 10px; }
+        .stats-panel { display: flex; background: var(--card-bg); padding: 16px; border-radius: 6px; border: 1px solid var(--border-color); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05); justify-content: space-between; text-align: center; margin-bottom: 20px; flex-wrap: wrap; gap: 10px; }
         .stat-item { flex: 1; min-width: 80px; }
         .stat-num { font-size: 1.25rem; font-weight: 700; color: var(--primary-color); }
         .stat-lbl { font-size: 0.75rem; color: var(--text-muted); font-weight: 600; margin-top: 4px; }
 
         .header { margin-bottom: 20px; display: flex; justify-content: space-between; align-items: flex-end; }
         .header h2 { margin: 0; font-size: 1.25rem; display: flex; align-items: center; gap: 12px; }
-        .progress-badge { font-size: 0.85rem; font-weight: 600; background: #e9f2ff; color: var(--primary-color); padding: 4px 10px; border-radius: 12px; }
+        .progress-badge { font-size: 0.85rem; font-weight: 600; background: var(--badge-bg); color: var(--primary-color); padding: 4px 10px; border-radius: 12px; }
         
         .filters { display: flex; gap: 10px; margin-bottom: 20px; }
-        .mode-switch { display: flex; background: #ebecf0; border-radius: 6px; padding: 4px; flex: 1; }
+        .mode-switch { display: flex; background: var(--light-bg-1); border-radius: 6px; padding: 4px; flex: 1; }
         .mode-btn { flex: 1; text-align: center; padding: 8px 0; font-size: 0.95rem; font-weight: 600; color: var(--text-muted); text-decoration: none; border-radius: 4px; transition: 0.2s; user-select: none; }
-        .mode-btn.active { background: white; color: var(--primary-color); box-shadow: 0 1px 2px rgba(9,30,66,0.08); pointer-events: none; }
+        .mode-btn.active { background: var(--card-bg); color: var(--primary-color); box-shadow: 0 1px 2px rgba(0,0,0,0.1); pointer-events: none; }
         
-        .lesson-selector { padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px; font-size: 0.9rem; font-weight: 500; color: var(--text-main); outline: none; cursor: pointer; flex: 1; }
+        .lesson-selector { padding: 8px 12px; border: 1px solid var(--border-color); background: var(--card-bg); border-radius: 6px; font-size: 0.9rem; font-weight: 500; color: var(--text-main); outline: none; cursor: pointer; flex: 1; }
 
-        .flashcard { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 6px; flex-grow: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; cursor: pointer; box-shadow: 0 4px 12px rgba(9, 30, 66, 0.04); padding: 40px 30px; text-align: center; position: relative; transition: all 0.2s ease; -webkit-tap-highlight-color: transparent; min-height: 280px; }
+        .flashcard { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 6px; flex-grow: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; cursor: pointer; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05); padding: 40px 30px; text-align: center; position: relative; transition: all 0.2s ease; -webkit-tap-highlight-color: transparent; min-height: 280px; }
         
         .instruction { position: absolute; top: 16px; left: 20px; font-size: 0.85rem; color: #a5adba; font-weight: 600; letter-spacing: 0.05em; pointer-events: none; }
-        .history-badge { position: absolute; top: 16px; right: 20px; font-size: 0.8rem; background: #ebecf0; color: var(--text-muted); padding: 4px 8px; border-radius: 4px; font-weight: 600; pointer-events: none; }
+        .history-badge { position: absolute; top: 16px; right: 20px; font-size: 0.8rem; background: var(--light-bg-1); color: var(--text-muted); padding: 4px 8px; border-radius: 4px; font-weight: 600; pointer-events: none; }
 
         .content-jp-plain { font-size: 2rem; font-weight: 600; margin-bottom: 15px; color: var(--text-main); display: none; }
         .content-jp-html { font-size: 2rem; font-weight: 600; margin-bottom: 15px; display: none; }
@@ -66,23 +98,24 @@
         rt { font-size: 0.5em; font-weight: 500; color: var(--primary-color); letter-spacing: 0; }
 
         .dictation-wrapper { position: relative; width: 100%; max-width: 400px; margin-top: 20px; display: none; margin-left: auto; margin-right: auto; }
-        .dictation-box { width: 100%; box-sizing: border-box; padding: 12px 40px 12px 12px; font-size: 1.1rem; border: 1px dashed var(--border-color); border-radius: 4px; resize: none; text-align: center; outline: none; transition: 0.2s; background: #fafbfc; margin-top: 0; }
-        .dictation-box:focus { border-color: var(--primary-color); background: white; }
-        .clear-btn { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); background: #ebecf0; border: none; border-radius: 50%; width: 24px; height: 24px; color: var(--text-muted); cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 1rem; line-height: 1; transition: 0.2s; padding: 0; -webkit-tap-highlight-color: transparent;}
+        /* 加入 color: var(--text-main); 避免打出來的字是黑色的 */
+        .dictation-box { width: 100%; box-sizing: border-box; padding: 12px 40px 12px 12px; font-size: 1.1rem; border: 1px dashed var(--border-color); border-radius: 4px; resize: none; text-align: center; outline: none; transition: 0.2s; background: var(--light-bg-2); margin-top: 0; color: var(--text-main); }
+        .dictation-box:focus { border-color: var(--primary-color); background: var(--card-bg); }
+        .clear-btn { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); background: var(--light-bg-1); border: none; border-radius: 50%; width: 24px; height: 24px; color: var(--text-muted); cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 1rem; line-height: 1; transition: 0.2s; padding: 0; -webkit-tap-highlight-color: transparent;}
 
         .tool-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 30px; justify-content: center; width: 100%; z-index: 10; }
-        .btn-tool { background: white; border: 1px solid var(--border-color); padding: 8px 16px; border-radius: 4px; color: var(--text-main); cursor: pointer; font-size: 0.9rem; font-weight: 600; transition: transform 0.1s, filter 0.1s, background 0.2s; -webkit-tap-highlight-color: transparent;}
-        .btn-record { border-color: var(--primary-color); color: var(--primary-color); background: #e9f2ff; }
+        .btn-tool { background: var(--card-bg); border: 1px solid var(--border-color); padding: 8px 16px; border-radius: 4px; color: var(--text-main); cursor: pointer; font-size: 0.9rem; font-weight: 600; transition: transform 0.1s, filter 0.1s, background 0.2s; -webkit-tap-highlight-color: transparent;}
+        .btn-record { border-color: var(--primary-color); color: var(--primary-color); background: var(--badge-bg); }
         .btn-record.recording { background: var(--danger-color); color: white; border-color: var(--danger-color); animation: pulse 1.5s infinite; }
         
         @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.7; } 100% { opacity: 1; } }
 
         .segment-container { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; justify-content: center; width: 100%; display: none; z-index: 10; }
-        .btn-segment { background: #fafbfc; border: 1px dashed var(--border-color); padding: 6px 14px; border-radius: 4px; color: var(--text-muted); font-size: 0.85rem; font-weight: 600; cursor: pointer; transition: transform 0.1s, filter 0.1s, background 0.2s; -webkit-tap-highlight-color: transparent;}
+        .btn-segment { background: var(--light-bg-2); border: 1px dashed var(--border-color); padding: 6px 14px; border-radius: 4px; color: var(--text-muted); font-size: 0.85rem; font-weight: 600; cursor: pointer; transition: transform 0.1s, filter 0.1s, background 0.2s; -webkit-tap-highlight-color: transparent;}
 
         .dictation-toggle-panel { margin-top: 24px; margin-bottom: 12px; display: flex; justify-content: center; display: none; }
         .dictation-toggle-group { display: inline-flex; border: 1px solid var(--border-color); border-radius: 4px; overflow: hidden; }
-        .dictation-toggle-btn { padding: 8px 16px; border: none; background: white; color: var(--text-muted); font-size: 0.85rem; font-weight: 600; cursor: pointer; transition: transform 0.1s, filter 0.1s, background 0.2s; -webkit-tap-highlight-color: transparent;}
+        .dictation-toggle-btn { padding: 8px 16px; border: none; background: var(--card-bg); color: var(--text-muted); font-size: 0.85rem; font-weight: 600; cursor: pointer; transition: transform 0.1s, filter 0.1s, background 0.2s; -webkit-tap-highlight-color: transparent;}
         .dictation-toggle-btn:first-child { border-right: 1px solid var(--border-color); }
         .dictation-toggle-btn.active.pass { background: var(--success-color); color: white; }
         .dictation-toggle-btn.active.fail { background: var(--danger-color); color: white; }
@@ -94,38 +127,37 @@
         .btn-good { background-color: var(--btn-good); }
         .btn-easy { background-color: var(--btn-easy); }
 
-        /* 🚀 跳過按鈕樣式 */
         .skip-panel { margin-top: 12px; display: flex; justify-content: center; }
         .btn-skip { background: transparent; border: none; color: #a5adba; font-size: 0.85rem; font-weight: 600; cursor: pointer; padding: 6px 16px; border-radius: 4px; transition: transform 0.1s, color 0.2s; -webkit-tap-highlight-color: transparent; }
 
         .end-screen { display: none; flex-direction: column; align-items: center; justify-content: center; height: 100%; text-align: center; }
         .btn-primary { background: var(--primary-color); color: white; padding: 12px 24px; border: none; border-radius: 4px; font-weight: 600; font-size: 1rem; cursor: pointer; text-decoration: none; margin-top: 20px; transition: transform 0.1s, filter 0.1s; -webkit-tap-highlight-color: transparent;}
 
-        .inline-timer { display: flex; align-items: center; gap: 12px; background: #fff; padding: 6px 12px; border-radius: 24px; border: 1px solid var(--border-color); box-shadow: 0 2px 4px rgba(9, 30, 66, 0.04); transition: transform 0.3s, border-color 0.3s; }
+        .inline-timer { display: flex; align-items: center; gap: 12px; background: var(--card-bg); padding: 6px 12px; border-radius: 24px; border: 1px solid var(--border-color); box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05); transition: transform 0.3s, border-color 0.3s; }
         .timer-display { font-size: 1.15rem; font-weight: 700; color: var(--text-main); font-family: monospace; font-variant-numeric: tabular-nums; width: 95px; text-align: center; }
         .timer-btn { border: none; border-radius: 16px; padding: 4px 14px; font-weight: 600; font-size: 0.85rem; cursor: pointer; color: #fff; transition: transform 0.1s, filter 0.1s; outline: none; -webkit-tap-highlight-color: transparent;}
         .btn-start { background: var(--success-color); display: block; }
         .btn-pause { background: #ff991f; display: none; }
         .btn-stop { background: var(--danger-color); display: none; }
-        .btn-discard { background: #a5adba; color: #172b4d; display: none; }
+        .btn-discard { background: #5e6c84; color: #fff; display: none; }
         .status-dot { width: 10px; height: 10px; background: #ccc; border-radius: 50%; display: inline-block; }
         .status-dot.active { background: var(--danger-color); animation: pulse 1.5s infinite; }
 
         @media (hover: hover) {
             .nav-link:hover { color: var(--primary-color); font-weight: 600; }
-            .mode-btn:hover:not(.active) { background: #dfe1e6; }
+            .mode-btn:hover:not(.active) { background: var(--border-color); }
             .flashcard:hover { border-color: var(--primary-color); }
             .clear-btn:hover { background: var(--danger-color); color: white; }
-            .btn-tool:hover { background: #fafbfc; border-color: #c1c7d0; }
-            .btn-segment:hover { border-color: var(--primary-color); color: var(--primary-color); background: white; }
+            .btn-tool:hover { background: var(--light-bg-2); border-color: var(--text-muted); }
+            .btn-segment:hover { border-color: var(--primary-color); color: var(--primary-color); background: var(--card-bg); }
             .srs-btn:hover { filter: brightness(0.9); }
             .dictation-toggle-btn:hover { filter: brightness(0.95); }
-            .btn-skip:hover { color: var(--text-main); background: #ebecf0; }
+            .btn-skip:hover { color: var(--text-main); background: var(--skip-hover); }
             .btn-primary:hover { background: var(--primary-hover); }
             .btn-start:hover { background: #006644; }
             .btn-pause:hover { background: #e2871b; }
             .btn-stop:hover { background: #bf2600; }
-            .btn-discard:hover { background: #dfe1e6; }
+            .btn-discard:hover { background: var(--danger-color); }
         }
 
         .srs-btn:active, .dictation-toggle-btn:active, .btn-tool:active, .btn-segment:active, .btn-primary:active, .timer-btn:active, .clear-btn:active, .btn-skip:active {
@@ -142,10 +174,8 @@
             .srs-panel { flex-wrap: wrap; }
             .srs-btn { flex: 1 1 calc(50% - 10px); }
             .header { flex-direction: column; align-items: flex-start; gap: 16px; }
-            .inline-timer { align-self: flex-start; }
-            .stats-panel { justify-content: flex-start; }
-            .stat-item { flex: 1 1 40%; margin-bottom: 8px; }
-            .goal-header { flex-direction: column; align-items: flex-start; gap: 4px; }
+            .inline-timer { align-self: flex-start; flex-wrap: wrap; }
+            .mission-panel { flex-direction: column; }
             .instruction { position: static; margin-bottom: 10px; text-align: center; }
             .history-badge { position: static; display: inline-block; margin-bottom: 15px; }
         }
@@ -156,7 +186,7 @@
     <nav class="navbar">
         <div class="navbar-brand">
             語言加強中心
-            <div style="display: inline-flex; background: #ebecf0; border-radius: 4px; margin-left: 16px; font-size: 0.8rem; overflow: hidden; vertical-align: middle;">
+            <div style="display: inline-flex; background: var(--light-bg-1); border-radius: 4px; margin-left: 16px; font-size: 0.8rem; overflow: hidden; vertical-align: middle;">
                 <a href="?mode=<?= $currentMode ?>&lesson_id=<?= $filterLessonId ?>&set_lang=ja" style="padding: 4px 10px; text-decoration: none; color: <?= CURRENT_LANG === 'ja' ? 'white' : 'var(--text-muted)' ?>; background: <?= CURRENT_LANG === 'ja' ? 'var(--primary-color)' : 'transparent' ?>; font-weight: <?= CURRENT_LANG === 'ja' ? '600' : '500' ?>;">日文</a>
                 <a href="?mode=<?= $currentMode ?>&lesson_id=<?= $filterLessonId ?>&set_lang=en" style="padding: 4px 10px; text-decoration: none; color: <?= CURRENT_LANG === 'en' ? 'white' : 'var(--text-muted)' ?>; background: <?= CURRENT_LANG === 'en' ? 'var(--primary-color)' : 'transparent' ?>; font-weight: <?= CURRENT_LANG === 'en' ? '600' : '500' ?>;">英文</a>
             </div>
@@ -340,6 +370,6 @@
             ttsLangCode: "<?= TTS_LANG_CODE ?>"
         };
     </script>
-    <script src="review.js"></script>
+    <script src="review.js?v=<?= time() ?>"></script>
 </body>
 </html>
