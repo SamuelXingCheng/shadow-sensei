@@ -265,12 +265,13 @@
 
                 <form method="POST">
                     <input type="hidden" name="action" value="save">
-                    <input type="hidden" name="original_input" value="<?= htmlspecialchars(safeString($resultData['original_input']), ENT_QUOTES, 'UTF-8') ?>">
-                    <input type="hidden" name="translated_jp_html" value="<?= htmlspecialchars(safeString($resultData['translated_jp_html']), ENT_QUOTES, 'UTF-8') ?>">
-                    <input type="hidden" name="translated_jp_plain" value="<?= htmlspecialchars(safeString($resultData['translated_jp_plain']), ENT_QUOTES, 'UTF-8') ?>">
-                    <input type="hidden" name="translated_tw" value="<?= htmlspecialchars(safeString($resultData['translated_tw']), ENT_QUOTES, 'UTF-8') ?>">
-                    <input type="hidden" name="pattern_formula" value="<?= htmlspecialchars(safeString($resultData['pattern_formula']), ENT_QUOTES, 'UTF-8') ?>">
-                    <input type="hidden" name="grammar_point" value="<?= htmlspecialchars(safeString($resultData['grammar_point']), ENT_QUOTES, 'UTF-8') ?>">
+                    
+                    <input type="hidden" class="main-hidden-input" name="original_input" data-val="<?= htmlspecialchars(safeString($resultData['original_input']), ENT_QUOTES, 'UTF-8') ?>" value="<?= htmlspecialchars(safeString($resultData['original_input']), ENT_QUOTES, 'UTF-8') ?>">
+                    <input type="hidden" class="main-hidden-input" name="translated_jp_html" data-val="<?= htmlspecialchars(safeString($resultData['translated_jp_html']), ENT_QUOTES, 'UTF-8') ?>" value="<?= htmlspecialchars(safeString($resultData['translated_jp_html']), ENT_QUOTES, 'UTF-8') ?>">
+                    <input type="hidden" class="main-hidden-input" name="translated_jp_plain" data-val="<?= htmlspecialchars(safeString($resultData['translated_jp_plain']), ENT_QUOTES, 'UTF-8') ?>" value="<?= htmlspecialchars(safeString($resultData['translated_jp_plain']), ENT_QUOTES, 'UTF-8') ?>">
+                    <input type="hidden" class="main-hidden-input" name="translated_tw" data-val="<?= htmlspecialchars(safeString($resultData['translated_tw']), ENT_QUOTES, 'UTF-8') ?>" value="<?= htmlspecialchars(safeString($resultData['translated_tw']), ENT_QUOTES, 'UTF-8') ?>">
+                    <input type="hidden" class="main-hidden-input" name="pattern_formula" data-val="<?= htmlspecialchars(safeString($resultData['pattern_formula']), ENT_QUOTES, 'UTF-8') ?>" value="<?= htmlspecialchars(safeString($resultData['pattern_formula']), ENT_QUOTES, 'UTF-8') ?>">
+                    <input type="hidden" class="main-hidden-input" name="grammar_point" data-val="<?= htmlspecialchars(safeString($resultData['grammar_point']), ENT_QUOTES, 'UTF-8') ?>" value="<?= htmlspecialchars(safeString($resultData['grammar_point']), ENT_QUOTES, 'UTF-8') ?>">
                     
                     <input type="hidden" name="used_words_json" value="<?= htmlspecialchars(json_encode($resultData['usage_analysis']['used_words'] ?? [], JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8') ?>">
                     <input type="hidden" name="missed_words_json" value="<?= htmlspecialchars(json_encode($resultData['usage_analysis']['missed_words'] ?? [], JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8') ?>">
@@ -278,6 +279,24 @@
                     <div class="result-section">
                         <div class="section-title">生成資料庫明細</div>
                         <div style="display: flex; flex-direction: column; gap: 10px;">
+                            
+                            <label style="display: flex; align-items: flex-start; gap: 12px; padding: 16px; border: 2px solid var(--primary-color); border-radius: 4px; cursor: pointer; background: #f0f7ff;">
+                                <div style="padding-top: 2px;">
+                                    <input type="checkbox" checked style="width: 16px; height: 16px; cursor: pointer;" onchange="
+                                        const inputs = document.querySelectorAll('.main-hidden-input');
+                                        inputs.forEach(input => {
+                                            // 如果取消勾選，就把 hidden 的值清空；勾選就從 data-val 恢復
+                                            input.value = this.checked ? input.getAttribute('data-val') : '';
+                                        });
+                                    ">
+                                </div>
+                                <div style="flex-grow: 1;">
+                                    <span style="font-size: 0.75rem; background: var(--primary-color); color: white; padding: 2px 6px; border-radius: 4px; margin-bottom: 6px; display: inline-block;">主要解析句</span>
+                                    <div style="font-size: 1.15rem; font-weight: 600; margin-bottom: 4px;"><?= safeString($resultData['translated_jp_html']) ?></div>
+                                    <div style="font-size: 0.95rem; color: var(--text-muted);"><?= htmlspecialchars(safeString($resultData['translated_tw']), ENT_QUOTES, 'UTF-8') ?></div>
+                                </div>
+                            </label>
+
                             <?php foreach ($resultData['practice_sentences'] as $ps): ?>
                                 <label style="display: flex; align-items: flex-start; gap: 12px; padding: 16px; border: 1px solid var(--border-color); border-radius: 4px; cursor: pointer; background: #fafbfc;">
                                     <div style="padding-top: 2px;">

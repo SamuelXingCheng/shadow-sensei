@@ -146,12 +146,50 @@ $lessons = $stmtL->fetchAll();
 $filterLessonId = isset($_GET['lesson_id']) ? (int)$_GET['lesson_id'] : 0;
 $lessonFilterSql = $filterLessonId > 0 ? " AND s.lesson_id = " . $pdo->quote($filterLessonId) : "";
 
-try {
-    $listenReqSql = "";
-    if ($currentMode === 'speaking') {
-        $listenReqSql = " AND EXISTS (SELECT 1 FROM user_progress up_l WHERE up_l.sentence_id = s.id AND up_l.review_mode = 'listening') ";
-    }
+// 🚀 新增：定義口說模式的額外過濾條件 (需聽力已完成)
+$listenReqSql = "";
+if ($currentMode === 'speaking') {
+    $listenReqSql = " AND EXISTS (SELECT 1 FROM user_progress up_l WHERE up_l.sentence_id = s.id AND up_l.review_mode = 'listening') ";
+}
 
+// 🚀 新增：撈取「本課進度」與「今日時數」的四個新變數
+try {
+    // 1. 本課總句數 (如果選全部就是總庫存數，並包含口說解鎖條件)
+    $stmtLT = $pdo->prepare("SELECT COUNT(*) FROM sentences s WHERE s.target_lang = ? {$lessonFilterSql} {$listenReqSql}");
+    $stmtLT->execute([CURRENT_LANG]);
+    $lessonTotalCount = (int)$stmtLT->fetchColumn();
+
+    // 2. 本課已複習句數 (在當前的聽力/口說模式中，已經有紀錄的數量)
+    $stmtLR = $pdo->prepare("
+        SELECT COUNT(DISTINCT s.id) 
+        FROM sentences s 
+        JOIN user_progress u ON s.id = u.sentence_id 
+        WHERE s.target_lang = ? AND u.review_mode = ? {$lessonFilterSql} {$listenReqSql}
+    ");
+    $stmtLR->execute([CURRENT_LANG, $currentMode]);
+    $lessonReviewedCount = (int)$stmtLR->fetchColumn();
+
+    // 3. 剩餘未複習新卡片
+    $lessonNewRemaining = max(0, $lessonTotalCount - $lessonReviewedCount);
+
+    // 4. 撈取今日累積學習時數 (假設你的 study_logs 有預設的 created_at 欄位)
+    $stmtTodayTime = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND DATE(created_at) = CURDATE()");
+    $stmtTodayTime->execute([CURRENT_LANG]);
+    $todaySeconds = (int)$stmtTodayTime->fetchColumn();
+    
+    $h = str_pad(floor($todaySeconds / 3600), 2, '0', STR_PAD_LEFT);
+    $m = str_pad(floor(($todaySeconds % 3600) / 60), 2, '0', STR_PAD_LEFT);
+    $sec = str_pad($todaySeconds % 60, 2, '0', STR_PAD_LEFT);
+    $todayTotalTimeDisplay = "{$h}:{$m}:{$sec}";
+
+} catch (Exception $e) {
+    $lessonTotalCount = 0;
+    $lessonReviewedCount = 0;
+    $lessonNewRemaining = 0;
+    $todayTotalTimeDisplay = "00:00:00";
+}
+
+try {
     // 🚀 撈出上次練習的時間 u.last_reviewed_at 供前端計算
     $sqlReview = "SELECT s.*, u.next_review_time, u.ease_factor, u.interval_days, u.dictation_passed, u.repetitions, u.last_reviewed_at FROM sentences s JOIN user_progress u ON s.id = u.sentence_id AND u.review_mode = ? WHERE u.next_review_time <= NOW() AND s.target_lang = ? {$lessonFilterSql} {$listenReqSql} ORDER BY u.next_review_time ASC LIMIT 15";
     $stmt = $pdo->prepare($sqlReview);

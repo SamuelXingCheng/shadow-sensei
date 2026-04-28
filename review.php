@@ -248,6 +248,30 @@
                 </div>
                 <div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 4px;">目前 <?= $modeNameTw ?> 模式專屬紀錄</div>
             </div>
+
+            <div class="mission-box">
+                <div class="mission-label">
+                    <span>本課進度 (<?= $filterLessonId == 0 ? '全部' : '單課' ?>)</span>
+                    <span id="lesson-progress-text" style="color: var(--primary-color); font-weight: 700;">
+                        <?= $lessonReviewedCount ?? 0 ?> / <?= $lessonTotalCount ?? 0 ?>
+                    </span>
+                </div>
+                <div class="goal-progress-track" style="background: var(--light-bg-1);">
+                    <div id="lesson-progress-bar" class="goal-progress-fill" style="width: <?= (!empty($lessonTotalCount) && $lessonTotalCount > 0) ? ($lessonReviewedCount / $lessonTotalCount * 100) : 0 ?>%; background: var(--btn-easy);"></div>
+                </div>
+                <div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 6px; display: flex; justify-content: space-between;">
+                    <span>還有 <strong id="lesson-new-left" style="color: var(--danger-color);"><?= $lessonNewRemaining ?? 0 ?></strong> 張新卡片</span>
+                    <span>已複習 <?= round((!empty($lessonTotalCount) && $lessonTotalCount > 0 ? $lessonReviewedCount/$lessonTotalCount : 0)*100, 1) ?>%</span>
+                </div>
+            </div>
+
+            <div class="mission-box" style="border-left: 4px solid var(--btn-hard);">
+                <div class="mission-label">
+                    <span>今日累計學習時數</span>
+                    <span style="color: var(--btn-hard); font-weight: 800; font-size: 1.1rem;"><?= $todayTotalTimeDisplay ?? '00:00:00' ?></span>
+                </div>
+                <div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 4px;">包含聽力與口說總投入時間</div>
+            </div>
         </div>
 
         <div class="stats-panel">
@@ -367,7 +391,11 @@
             currentStreak: <?= $currentStreak ?>,
             totalAchievedDays: <?= $totalAchievedDays ?>,
             todayAchieved: <?= $todayAchieved ? 'true' : 'false' ?>,
-            ttsLangCode: "<?= TTS_LANG_CODE ?>"
+            ttsLangCode: "<?= TTS_LANG_CODE ?>",
+            // 🚀 新增的三個前端數據接收點
+            lessonTotal: <?= $lessonTotalCount ?? 0 ?>,
+            lessonReviewed: <?= $lessonReviewedCount ?? 0 ?>,
+            lessonNewLeft: <?= $lessonNewRemaining ?? 0 ?>
         };
     </script>
     <script src="review.js?v=<?= time() ?>"></script>

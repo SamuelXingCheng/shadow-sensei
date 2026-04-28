@@ -489,8 +489,20 @@ function submitRating(score) {
         practicedThisSessionTotal.push(s.id);
         todayPracticedCount++;
         
+        // 🚀 新增：動態更新「本課進度」數字
+        AppConfig.lessonReviewed++;
+        let progPercent = 0;
+        if (AppConfig.lessonTotal > 0) {
+            progPercent = (AppConfig.lessonReviewed / AppConfig.lessonTotal * 100).toFixed(1);
+        }
+        document.getElementById('lesson-progress-text').innerText = `${AppConfig.lessonReviewed} / ${AppConfig.lessonTotal}`;
+        document.getElementById('lesson-progress-bar').style.width = `${progPercent}%`;
+
+        // 🚀 修改：更新「剩餘新卡」數量
         if (s.ease_factor === null) {
             todayNewCount++;
+            AppConfig.lessonNewLeft = Math.max(0, AppConfig.lessonNewLeft - 1);
+            document.getElementById('lesson-new-left').innerText = AppConfig.lessonNewLeft;
         } else {
             todayRevCount++;
         }
