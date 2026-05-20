@@ -7,24 +7,16 @@
     <title>智能複習 - 語言加強中心</title>
     <style>
         :root {
-            /* 淺色模式 (預設) */
             --primary-color: #0052cc; --primary-hover: #0047b3;
             --success-color: #00875a; --danger-color: #de350b;  
             --bg-color: #f4f5f7; --card-bg: #ffffff;
             --text-main: #172b4d; --text-muted: #5e6c84;
             --border-color: #dfe1e6;
-            
             --btn-again: #de350b; --btn-hard: #ff991f;   
             --btn-good: #00875a; --btn-easy: #00b8d9;   
-
-            /* 共用背景色變數 */
-            --light-bg-1: #ebecf0; /* 進度條背景、按鈕淺灰 */
-            --light-bg-2: #fafbfc; /* 輸入框、段落按鈕底色 */
-            --badge-bg: #e9f2ff;   /* 標籤淺藍底色 */
-            --skip-hover: #ebecf0; /* 跳過按鈕滑鼠游標停懸 */
+            --light-bg-1: #ebecf0; --light-bg-2: #fafbfc;
+            --badge-bg: #e9f2ff; --skip-hover: #ebecf0;
         }
-
-        /* 🌙 自動偵測系統夜間模式 */
         @media (prefers-color-scheme: dark) {
             :root {
                 --primary-color: #4c9aff; --primary-hover: #357adb;
@@ -32,107 +24,74 @@
                 --bg-color: #121212; --card-bg: #1e1e1e;
                 --text-main: #e0e0e0; --text-muted: #9e9e9e;
                 --border-color: #333333;
-
                 --btn-again: #ff5630; --btn-hard: #ffab00;
                 --btn-good: #36b37e; --btn-easy: #00c7e6;
-
-                --light-bg-1: #2c2c2c;
-                --light-bg-2: #181818;
-                --badge-bg: rgba(76, 154, 255, 0.15);
-                --skip-hover: #333333;
+                --light-bg-1: #2c2c2c; --light-bg-2: #181818;
+                --badge-bg: rgba(76, 154, 255, 0.15); --skip-hover: #333333;
             }
         }
-
-        body { 
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
-            background-color: var(--bg-color); color: var(--text-main);
-            margin: 0; padding: 0; display: flex; flex-direction: column; min-height: 100vh;
-            -webkit-tap-highlight-color: transparent; 
-        }
-
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: var(--bg-color); color: var(--text-main); margin: 0; padding: 0; display: flex; flex-direction: column; min-height: 100vh; -webkit-tap-highlight-color: transparent; }
         .navbar { background-color: var(--card-bg); border-bottom: 1px solid var(--border-color); padding: 12px 24px; display: flex; justify-content: space-between; align-items: flex-start; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05); flex-shrink: 0; }
         .navbar-brand { font-size: 1.25rem; font-weight: 600; color: var(--text-main); letter-spacing: 0.02em; display: flex; align-items: center; margin-top: 6px; }
         .navbar-nav { display: grid; grid-template-columns: repeat(3, auto); gap: 10px 24px; align-items: center; }
         .nav-link { color: var(--text-muted); text-decoration: none; font-weight: 500; font-size: 0.95rem; transition: color 0.2s; padding: 4px 0; }
         .badge { background-color: var(--badge-bg); color: var(--primary-color); padding: 2px 8px; border-radius: 12px; font-size: 0.8rem; font-weight: 600; margin-left: 6px; }
-
         .container { max-width: 650px; margin: 0 auto; padding: 24px 20px; flex-grow: 1; display: flex; flex-direction: column; width: 100%; box-sizing: border-box; }
-
         .goal-panel { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 6px; padding: 16px 20px; margin-bottom: 16px; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05); }
         .goal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
         .goal-title { font-size: 0.95rem; font-weight: 600; color: var(--text-main); }
         .goal-stats { font-size: 0.85rem; color: var(--text-muted); font-weight: 600; }
         .goal-progress-track { width: 100%; height: 10px; background: var(--light-bg-1); border-radius: 6px; overflow: hidden; }
         .goal-progress-fill { height: 100%; background: linear-gradient(90deg, var(--primary-color), var(--btn-easy)); border-radius: 6px; transition: width 1s ease-in-out; }
-
         .mission-panel { display: flex; gap: 12px; margin-bottom: 24px; flex-wrap: wrap; }
         .mission-box { flex: 1; min-width: 150px; background: var(--card-bg); border: 1px solid var(--border-color); padding: 12px 16px; border-radius: 6px; box-shadow: 0 1px 3px rgba(0,0,0,0.03); transition: border-color 0.3s; }
         .mission-label { display: flex; justify-content: space-between; font-size: 0.85rem; font-weight: 600; color: var(--text-muted); margin-bottom: 8px; }
-
         .stats-panel { display: flex; background: var(--card-bg); padding: 16px; border-radius: 6px; border: 1px solid var(--border-color); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05); justify-content: space-between; text-align: center; margin-bottom: 20px; flex-wrap: wrap; gap: 10px; }
         .stat-item { flex: 1; min-width: 80px; }
         .stat-num { font-size: 1.25rem; font-weight: 700; color: var(--primary-color); }
         .stat-lbl { font-size: 0.75rem; color: var(--text-muted); font-weight: 600; margin-top: 4px; }
-
         .header { margin-bottom: 20px; display: flex; justify-content: space-between; align-items: flex-end; }
         .header h2 { margin: 0; font-size: 1.25rem; display: flex; align-items: center; gap: 12px; }
         .progress-badge { font-size: 0.85rem; font-weight: 600; background: var(--badge-bg); color: var(--primary-color); padding: 4px 10px; border-radius: 12px; }
-        
         .filters { display: flex; gap: 10px; margin-bottom: 20px; }
         .mode-switch { display: flex; background: var(--light-bg-1); border-radius: 6px; padding: 4px; flex: 1; }
         .mode-btn { flex: 1; text-align: center; padding: 8px 0; font-size: 0.95rem; font-weight: 600; color: var(--text-muted); text-decoration: none; border-radius: 4px; transition: 0.2s; user-select: none; }
         .mode-btn.active { background: var(--card-bg); color: var(--primary-color); box-shadow: 0 1px 2px rgba(0,0,0,0.1); pointer-events: none; }
-        
-        .lesson-selector { padding: 8px 12px; border: 1px solid var(--border-color); background: var(--card-bg); border-radius: 6px; font-size: 0.9rem; font-weight: 500; color: var(--text-main); outline: none; cursor: pointer; flex: 1; }
-
         .flashcard { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 6px; flex-grow: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; cursor: pointer; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05); padding: 40px 30px; text-align: center; position: relative; transition: all 0.2s ease; -webkit-tap-highlight-color: transparent; min-height: 280px; }
-        
         .instruction { position: absolute; top: 16px; left: 20px; font-size: 0.85rem; color: #a5adba; font-weight: 600; letter-spacing: 0.05em; pointer-events: none; }
         .history-badge { position: absolute; top: 16px; right: 20px; font-size: 0.8rem; background: var(--light-bg-1); color: var(--text-muted); padding: 4px 8px; border-radius: 4px; font-weight: 600; pointer-events: none; }
-
         .content-jp-plain { font-size: 2rem; font-weight: 600; margin-bottom: 15px; color: var(--text-main); display: none; }
         .content-jp-html { font-size: 2rem; font-weight: 600; margin-bottom: 15px; display: none; }
         .content-tw { font-size: 1.1rem; color: var(--text-muted); margin-top: 20px; display: none; border-top: 1px dashed var(--border-color); padding-top: 20px; width: 100%; }
-        
         ruby { ruby-position: over; margin-right: 0.05em; }
         rt { font-size: 0.5em; font-weight: 500; color: var(--primary-color); letter-spacing: 0; }
-
         .dictation-wrapper { position: relative; width: 100%; max-width: 400px; margin-top: 20px; display: none; margin-left: auto; margin-right: auto; }
-        /* 加入 color: var(--text-main); 避免打出來的字是黑色的 */
         .dictation-box { width: 100%; box-sizing: border-box; padding: 12px 40px 12px 12px; font-size: 1.1rem; border: 1px dashed var(--border-color); border-radius: 4px; resize: none; text-align: center; outline: none; transition: 0.2s; background: var(--light-bg-2); margin-top: 0; color: var(--text-main); }
         .dictation-box:focus { border-color: var(--primary-color); background: var(--card-bg); }
         .clear-btn { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); background: var(--light-bg-1); border: none; border-radius: 50%; width: 24px; height: 24px; color: var(--text-muted); cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 1rem; line-height: 1; transition: 0.2s; padding: 0; -webkit-tap-highlight-color: transparent;}
-
         .tool-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 30px; justify-content: center; width: 100%; z-index: 10; }
         .btn-tool { background: var(--card-bg); border: 1px solid var(--border-color); padding: 8px 16px; border-radius: 4px; color: var(--text-main); cursor: pointer; font-size: 0.9rem; font-weight: 600; transition: transform 0.1s, filter 0.1s, background 0.2s; -webkit-tap-highlight-color: transparent;}
         .btn-record { border-color: var(--primary-color); color: var(--primary-color); background: var(--badge-bg); }
         .btn-record.recording { background: var(--danger-color); color: white; border-color: var(--danger-color); animation: pulse 1.5s infinite; }
-        
         @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.7; } 100% { opacity: 1; } }
-
         .segment-container { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; justify-content: center; width: 100%; display: none; z-index: 10; }
         .btn-segment { background: var(--light-bg-2); border: 1px dashed var(--border-color); padding: 6px 14px; border-radius: 4px; color: var(--text-muted); font-size: 0.85rem; font-weight: 600; cursor: pointer; transition: transform 0.1s, filter 0.1s, background 0.2s; -webkit-tap-highlight-color: transparent;}
-
         .dictation-toggle-panel { margin-top: 24px; margin-bottom: 12px; display: flex; justify-content: center; display: none; }
         .dictation-toggle-group { display: inline-flex; border: 1px solid var(--border-color); border-radius: 4px; overflow: hidden; }
         .dictation-toggle-btn { padding: 8px 16px; border: none; background: var(--card-bg); color: var(--text-muted); font-size: 0.85rem; font-weight: 600; cursor: pointer; transition: transform 0.1s, filter 0.1s, background 0.2s; -webkit-tap-highlight-color: transparent;}
         .dictation-toggle-btn:first-child { border-right: 1px solid var(--border-color); }
         .dictation-toggle-btn.active.pass { background: var(--success-color); color: white; }
         .dictation-toggle-btn.active.fail { background: var(--danger-color); color: white; }
-
         .srs-panel { margin-top: 10px; display: flex; gap: 10px; justify-content: space-between; display: none; }
         .srs-btn { flex: 1; padding: 14px 0; border: none; border-radius: 4px; color: white; font-weight: 600; font-size: 0.95rem; cursor: pointer; transition: transform 0.1s, filter 0.1s; -webkit-tap-highlight-color: transparent;}
         .btn-again { background-color: var(--btn-again); }
         .btn-hard { background-color: var(--btn-hard); }
         .btn-good { background-color: var(--btn-good); }
         .btn-easy { background-color: var(--btn-easy); }
-
         .skip-panel { margin-top: 12px; display: flex; justify-content: center; }
         .btn-skip { background: transparent; border: none; color: #a5adba; font-size: 0.85rem; font-weight: 600; cursor: pointer; padding: 6px 16px; border-radius: 4px; transition: transform 0.1s, color 0.2s; -webkit-tap-highlight-color: transparent; }
-
         .end-screen { display: none; flex-direction: column; align-items: center; justify-content: center; height: 100%; text-align: center; }
         .btn-primary { background: var(--primary-color); color: white; padding: 12px 24px; border: none; border-radius: 4px; font-weight: 600; font-size: 1rem; cursor: pointer; text-decoration: none; margin-top: 20px; transition: transform 0.1s, filter 0.1s; -webkit-tap-highlight-color: transparent;}
-
         .inline-timer { display: flex; align-items: center; gap: 12px; background: var(--card-bg); padding: 6px 12px; border-radius: 24px; border: 1px solid var(--border-color); box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05); transition: transform 0.3s, border-color 0.3s; }
         .timer-display { font-size: 1.15rem; font-weight: 700; color: var(--text-main); font-family: monospace; font-variant-numeric: tabular-nums; width: 95px; text-align: center; }
         .timer-btn { border: none; border-radius: 16px; padding: 4px 14px; font-weight: 600; font-size: 0.85rem; cursor: pointer; color: #fff; transition: transform 0.1s, filter 0.1s; outline: none; -webkit-tap-highlight-color: transparent;}
@@ -142,7 +101,6 @@
         .btn-discard { background: #5e6c84; color: #fff; display: none; }
         .status-dot { width: 10px; height: 10px; background: #ccc; border-radius: 50%; display: inline-block; }
         .status-dot.active { background: var(--danger-color); animation: pulse 1.5s infinite; }
-
         @media (hover: hover) {
             .nav-link:hover { color: var(--primary-color); font-weight: 600; }
             .mode-btn:hover:not(.active) { background: var(--border-color); }
@@ -159,12 +117,7 @@
             .btn-stop:hover { background: #bf2600; }
             .btn-discard:hover { background: var(--danger-color); }
         }
-
-        .srs-btn:active, .dictation-toggle-btn:active, .btn-tool:active, .btn-segment:active, .btn-primary:active, .timer-btn:active, .clear-btn:active, .btn-skip:active {
-            transform: scale(0.95);
-            filter: brightness(0.85);
-        }
-
+        .srs-btn:active, .dictation-toggle-btn:active, .btn-tool:active, .btn-segment:active, .btn-primary:active, .timer-btn:active, .clear-btn:active, .btn-skip:active { transform: scale(0.95); filter: brightness(0.85); }
         @media (max-width: 768px) {
             .navbar { flex-direction: column; padding: 15px 10px; gap: 15px; align-items: stretch; }
             .navbar-brand { justify-content: center; margin-bottom: 5px; }
@@ -187,8 +140,8 @@
         <div class="navbar-brand">
             語言加強中心
             <div style="display: inline-flex; background: var(--light-bg-1); border-radius: 4px; margin-left: 16px; font-size: 0.8rem; overflow: hidden; vertical-align: middle;">
-                <a href="?mode=<?= $currentMode ?>&lesson_id=<?= $filterLessonId ?>&set_lang=ja" style="padding: 4px 10px; text-decoration: none; color: <?= CURRENT_LANG === 'ja' ? 'white' : 'var(--text-muted)' ?>; background: <?= CURRENT_LANG === 'ja' ? 'var(--primary-color)' : 'transparent' ?>; font-weight: <?= CURRENT_LANG === 'ja' ? '600' : '500' ?>;">日文</a>
-                <a href="?mode=<?= $currentMode ?>&lesson_id=<?= $filterLessonId ?>&set_lang=en" style="padding: 4px 10px; text-decoration: none; color: <?= CURRENT_LANG === 'en' ? 'white' : 'var(--text-muted)' ?>; background: <?= CURRENT_LANG === 'en' ? 'var(--primary-color)' : 'transparent' ?>; font-weight: <?= CURRENT_LANG === 'en' ? '600' : '500' ?>;">英文</a>
+                <a href="?<?= http_build_query(array_merge($queryParams ?? [], ['set_lang' => 'ja'])) ?>" style="padding: 4px 10px; text-decoration: none; color: <?= CURRENT_LANG === 'ja' ? 'white' : 'var(--text-muted)' ?>; background: <?= CURRENT_LANG === 'ja' ? 'var(--primary-color)' : 'transparent' ?>; font-weight: <?= CURRENT_LANG === 'ja' ? '600' : '500' ?>;">日文</a>
+                <a href="?<?= http_build_query(array_merge($queryParams ?? [], ['set_lang' => 'en'])) ?>" style="padding: 4px 10px; text-decoration: none; color: <?= CURRENT_LANG === 'en' ? 'white' : 'var(--text-muted)' ?>; background: <?= CURRENT_LANG === 'en' ? 'var(--primary-color)' : 'transparent' ?>; font-weight: <?= CURRENT_LANG === 'en' ? '600' : '500' ?>;">英文</a>
             </div>
         </div>
         <div class="navbar-nav">
@@ -251,7 +204,7 @@
 
             <div class="mission-box">
                 <div class="mission-label">
-                    <span>本課進度 (<?= $filterLessonId == 0 ? '全部' : '單課' ?>)</span>
+                    <span>本課進度 (<?= empty($filterLessonIds) ? '全部' : '多課混合' ?>)</span>
                     <span id="lesson-progress-text" style="color: var(--primary-color); font-weight: 700;">
                         <?= $lessonReviewedCount ?? 0 ?> / <?= $lessonTotalCount ?? 0 ?>
                     </span>
@@ -259,9 +212,10 @@
                 <div class="goal-progress-track" style="background: var(--light-bg-1);">
                     <div id="lesson-progress-bar" class="goal-progress-fill" style="width: <?= (!empty($lessonTotalCount) && $lessonTotalCount > 0) ? ($lessonReviewedCount / $lessonTotalCount * 100) : 0 ?>%; background: var(--btn-easy);"></div>
                 </div>
-                <div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 6px; display: flex; justify-content: space-between;">
-                    <span>還有 <strong id="lesson-new-left" style="color: var(--danger-color);"><?= $lessonNewRemaining ?? 0 ?></strong> 張新卡片</span>
-                    <span>已複習 <?= round((!empty($lessonTotalCount) && $lessonTotalCount > 0 ? $lessonReviewedCount/$lessonTotalCount : 0)*100, 1) ?>%</span>
+                <div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 6px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px;">
+                    <span>新卡 <strong id="lesson-new-left" style="color: var(--danger-color);"><?= $lessonNewRemaining ?? 0 ?></strong> 張</span>
+                    <span>待複習 <strong id="lesson-due-left" style="color: var(--btn-hard);"><?= $dueReviewCount ?? 0 ?></strong> 句</span>
+                    <span>已學 <?= round((!empty($lessonTotalCount) && $lessonTotalCount > 0 ? $lessonReviewedCount/$lessonTotalCount : 0)*100, 1) ?>%</span>
                 </div>
             </div>
 
@@ -314,26 +268,41 @@
             </div>
         </div>
 
-        <div class="filters">
+        <div class="filters" style="flex-direction: column; gap: 12px; margin-bottom: 20px;">
             <div class="mode-switch">
-                <a href="?mode=listening&lesson_id=<?= $filterLessonId ?>" class="mode-btn <?= $currentMode === 'listening' ? 'active' : '' ?>">聽力模式 (優先)</a>
-                <a href="?mode=speaking&lesson_id=<?= $filterLessonId ?>" class="mode-btn <?= $currentMode === 'speaking' ? 'active' : '' ?>">口說模式</a>
+                <a href="?<?= http_build_query(array_merge($queryParams ?? [], ['mode' => 'listening'])) ?>" class="mode-btn <?= $currentMode === 'listening' ? 'active' : '' ?>">聽力模式 (優先)</a>
+                <a href="?<?= http_build_query(array_merge($queryParams ?? [], ['mode' => 'speaking'])) ?>" class="mode-btn <?= $currentMode === 'speaking' ? 'active' : '' ?>">口說模式</a>
             </div>
             
-            <select class="lesson-selector" onchange="window.location.href='?mode=<?= $currentMode ?>&lesson_id='+this.value">
-                <option value="0">全部課程混合複習</option>
-                <?php foreach ($lessons as $lesson): ?>
-                    <option value="<?= $lesson['id'] ?>" <?= $lesson['id'] == $filterLessonId ? 'selected' : '' ?>>
-                        <?= htmlspecialchars($lesson['title']) ?>
-                    </option>
-                <?php endforeach; ?>
-            </select>
+            <details style="background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 6px; overflow: hidden; box-shadow: 0 1px 2px rgba(0,0,0,0.03);">
+                <summary style="padding: 12px 16px; font-size: 0.95rem; font-weight: 600; cursor: pointer; user-select: none; outline: none; background: var(--light-bg-1); color: var(--text-main);">
+                    篩選範圍 (<?= empty($filterLessonIds) ? '全部課程' : '已選定 ' . count($filterLessonIds) . ' 課' ?>) ▾
+                </summary>
+                <div style="padding: 16px; border-top: 1px solid var(--border-color);">
+                    <form method="GET">
+                        <input type="hidden" name="mode" value="<?= htmlspecialchars($currentMode) ?>">
+                        <div style="display: flex; flex-wrap: wrap; gap: 10px; max-height: 200px; overflow-y: auto; margin-bottom: 16px; padding-bottom: 4px;">
+                            <label style="display: inline-flex; align-items: center; background: var(--light-bg-2); border: 1px solid var(--border-color); padding: 8px 14px; border-radius: 20px; font-size: 0.85rem; cursor: pointer; color: var(--text-main);">
+                                <input type="checkbox" name="lesson_ids[]" value="0" <?= empty($filterLessonIds) ? 'checked' : '' ?> onchange="if(this.checked) document.querySelectorAll('.lesson-chk').forEach(c => c.checked = false);" style="margin-right: 8px; transform: scale(1.2);"> 
+                                混合全部課程
+                            </label>
+                            <?php foreach ($lessons as $lesson): ?>
+                                <label style="display: inline-flex; align-items: center; background: var(--light-bg-2); border: 1px solid var(--border-color); padding: 8px 14px; border-radius: 20px; font-size: 0.85rem; cursor: pointer; color: var(--text-main);">
+                                    <input type="checkbox" class="lesson-chk" name="lesson_ids[]" value="<?= $lesson['id'] ?>" <?= in_array($lesson['id'], $filterLessonIds ?? []) ? 'checked' : '' ?> onchange="if(this.checked) document.querySelector('input[value=\'0\']').checked = false;" style="margin-right: 8px; transform: scale(1.2);">
+                                    <?= htmlspecialchars($lesson['title']) ?>
+                                </label>
+                            <?php endforeach; ?>
+                        </div>
+                        <button type="submit" class="btn btn-primary" style="width: 100%; padding: 12px; font-size: 1rem;">套用課程過濾</button>
+                    </form>
+                </div>
+            </details>
         </div>
 
         <div class="flashcard end-screen" id="end-screen">
             <h2 style="margin: 0; color: var(--text-main);">此回合訓練完成！</h2>
             <p style="color: var(--text-muted); margin-bottom: 0;">演算法已更新您的記憶曲線。</p>
-            <a href="review.php?mode=<?= $currentMode ?>&lesson_id=<?= $filterLessonId ?>" class="btn-primary">再來一組 (繼續學習 20 句)</a>
+            <a href="?<?= $queryString ?? '' ?>" class="btn-primary">再來一組 (繼續學習 20 句)</a>
         </div>
 
         <div class="flashcard" id="card-area" onclick="advanceCardState(event)">
@@ -392,10 +361,10 @@
             totalAchievedDays: <?= $totalAchievedDays ?>,
             todayAchieved: <?= $todayAchieved ? 'true' : 'false' ?>,
             ttsLangCode: "<?= TTS_LANG_CODE ?>",
-            // 🚀 新增的三個前端數據接收點
             lessonTotal: <?= $lessonTotalCount ?? 0 ?>,
             lessonReviewed: <?= $lessonReviewedCount ?? 0 ?>,
-            lessonNewLeft: <?= $lessonNewRemaining ?? 0 ?>
+            lessonNewLeft: <?= $lessonNewRemaining ?? 0 ?>,
+            lessonDueLeft: <?= $dueReviewCount ?? 0 ?>
         };
     </script>
     <script src="review.js?v=<?= time() ?>"></script>

@@ -498,13 +498,17 @@ function submitRating(score) {
         document.getElementById('lesson-progress-text').innerText = `${AppConfig.lessonReviewed} / ${AppConfig.lessonTotal}`;
         document.getElementById('lesson-progress-bar').style.width = `${progPercent}%`;
 
-        // 🚀 修改：更新「剩餘新卡」數量
+        // 🚀 動態更新「剩餘新卡」與「待複習」數量
         if (s.ease_factor === null) {
             todayNewCount++;
             AppConfig.lessonNewLeft = Math.max(0, AppConfig.lessonNewLeft - 1);
             document.getElementById('lesson-new-left').innerText = AppConfig.lessonNewLeft;
         } else {
             todayRevCount++;
+            // 因為這是舊卡片，代表我們完成了一次複習，所以待複習數量減 1
+            AppConfig.lessonDueLeft = Math.max(0, AppConfig.lessonDueLeft - 1);
+            const dueEl = document.getElementById('lesson-due-left');
+            if (dueEl) dueEl.innerText = AppConfig.lessonDueLeft;
         }
         
         totalTodayCombined++;
