@@ -285,26 +285,25 @@
                                     <input type="checkbox" checked style="width: 16px; height: 16px; cursor: pointer;" onchange="
                                         const inputs = document.querySelectorAll('.main-hidden-input');
                                         inputs.forEach(input => {
-                                            // 如果取消勾選，就把 hidden 的值清空；勾選就從 data-val 恢復
                                             input.value = this.checked ? input.getAttribute('data-val') : '';
                                         });
                                     ">
                                 </div>
                                 <div style="flex-grow: 1;">
                                     <span style="font-size: 0.75rem; background: var(--primary-color); color: white; padding: 2px 6px; border-radius: 4px; margin-bottom: 6px; display: inline-block;">主要解析句</span>
-                                    <div style="font-size: 1.15rem; font-weight: 600; margin-bottom: 4px;"><?= safeString($resultData['translated_jp_html']) ?></div>
-                                    <div style="font-size: 0.95rem; color: var(--text-muted);"><?= htmlspecialchars(safeString($resultData['translated_tw']), ENT_QUOTES, 'UTF-8') ?></div>
+                                    <div style="font-size: 1.15rem; font-weight: 600; margin-bottom: 4px;"><?= safeString($resultData['translated_jp_html'] ?? '') ?></div>
+                                    <div style="font-size: 0.95rem; color: var(--text-muted);"><?= htmlspecialchars(safeString($resultData['translated_tw'] ?? ''), ENT_QUOTES, 'UTF-8') ?></div>
                                 </div>
                             </label>
 
-                            <?php foreach ($resultData['practice_sentences'] as $ps): ?>
+                            <?php foreach ($resultData['practice_sentences'] ?? [] as $ps): ?>
                                 <label style="display: flex; align-items: flex-start; gap: 12px; padding: 16px; border: 1px solid var(--border-color); border-radius: 4px; cursor: pointer; background: #fafbfc;">
                                     <div style="padding-top: 2px;">
                                         <input type="checkbox" name="selected_practice[]" value="<?= htmlspecialchars(json_encode($ps, JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8') ?>" checked style="width: 16px; height: 16px; cursor: pointer;">
                                     </div>
                                     <div style="flex-grow: 1;">
-                                        <div style="font-size: 1.15rem; font-weight: 600; margin-bottom: 4px;"><?= safeString($ps['jp_html']) ?></div>
-                                        <div style="font-size: 0.95rem; color: var(--text-muted);"><?= htmlspecialchars(safeString($ps['tw']), ENT_QUOTES, 'UTF-8') ?></div>
+                                        <div style="font-size: 1.15rem; font-weight: 600; margin-bottom: 4px;"><?= safeString($ps['jp_html'] ?? '') ?></div>
+                                        <div style="font-size: 0.95rem; color: var(--text-muted);"><?= htmlspecialchars(safeString($ps['tw'] ?? ''), ENT_QUOTES, 'UTF-8') ?></div>
                                     </div>
                                 </label>
                             <?php endforeach; ?>

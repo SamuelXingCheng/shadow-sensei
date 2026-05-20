@@ -140,25 +140,25 @@ PROMPT;
         
         $prompt = <<<PROMPT
 你是一位專業的語言教材工程師。使用者目前正在學習「{$lessonContext}」，並提供了一份單字清單。
-請利用這些單字，結合該情境的文法重點，生成包含這些單字的例句。
+請利用這些單字，結合該情境的文法重點，生成包含這些單字的【{$langName}】例句。
 
 【單字清單】：
 {$vocabList}
 
 【生成原則】：
-1. 語意自然優先 (CRITICAL)：句子必須符合真實生活邏輯。絕對禁止為了涵蓋單字，而把一堆同類型的名詞硬串在一起。
+1. 語意自然優先 (CRITICAL)：目標語言必須是【{$langName}】。句子必須符合真實生活邏輯。絕對禁止為了涵蓋單字，而把一堆同類型的名詞硬串在一起。
 2. 分散配置：如果單字庫中有互斥或同類的詞（例如多個不同的時間點、多種交通工具、多個人物），請務必將它們「分散」到不同的獨立句子中。每句話安插 1~3 個目標單字即可。
 3. 句數彈性：請根據單字數量自行決定句數。比起硬塞，請產出 5~10 句「自然、合理、簡短」的句子，以利學生跟讀。
 4. 單句原則：`practice_sentences` 陣列中的每一筆資料，必須是「單一獨立的句子」，只能包含一個句號（。或 .），嚴禁將兩句以上的話寫在同一個項目中！
 5. 詞彙檢查：請確實核對清單，並在 `usage_analysis` 欄位中分別列出「已成功使用」與「未能涵蓋」的單字。若為了保持語意自然而必須捨棄某些單字，這是允許的。
 6. 絕對不要在回傳內容中使用任何表情符號。
-7. JSON的 key 必須維持系統要求的原命名。
+7. JSON的 key 必須維持系統要求的原命名（如 jp_html, jp_plain 等），但內容請確實填入【{$langName}】。
 
 【JSON 結構】：
 {
   "original_input": "單字壓縮特訓：{$lessonContext}",
-  "translated_jp_html": "請為本組特訓下一個簡短的標題 (使用目標語言, HTML格式, 限 20 字以內)",
-  "translated_jp_plain": "簡短的標題 (純文字, 限 20 字以內)",
+  "translated_jp_html": "請為本組特訓下一個簡短的標題 (使用{$langName}, HTML格式, 限 20 字以內)",
+  "translated_jp_plain": "簡短的標題 (使用{$langName}, 純文字, 限 20 字以內)",
   "translated_tw": "單字已成功揉合進以下單句中。",
   "pattern_formula": "本次使用的核心文型彙整",
   "grammar_point": "單字運用與情境設計提示",
@@ -167,7 +167,7 @@ PROMPT;
     "missed_words": ["未用到的單字1"]
   },
   "practice_sentences": [
-    {"jp_html": "含ruby的單一句子1", "jp_plain": "純文字單一句子1", "tw": "中文翻譯1"}
+    {"jp_html": "含 HTML 的單一{$langName}句子1", "jp_plain": "純文字單一{$langName}句子1", "tw": "中文翻譯1"}
   ]
 }
 PROMPT;
@@ -181,11 +181,16 @@ PROMPT;
     public function extractTextFromImage($base64Image, $mimeType) {
         if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
 
+        // 🚀 新增：動態取得當前語系
+        $langCode = defined('CURRENT_LANG') ? CURRENT_LANG : 'ja';
+        $langName = ($langCode === 'en') ? '英文' : '日文';
+
+        // 🚀 修改：將 $langName 嵌入 Prompt，強迫 AI 只能抓該語言的字
         $prompt = <<<PROMPT
 你現在是一個精準的外語學習文字萃取系統。
 請辨識這張圖片中的文字，並遵守以下規則：
-1. 如果判斷為「單字表」，請只提取目標語言的單字（忽略中文翻譯、頁碼、插圖），並用半形逗號或換行隔開。
-2. 如果判斷為「句子或文法解說」，請提取出最完整的目標語言例句。
+1. 如果判斷為「單字表」，請只提取【{$langName}】的單字（忽略中文翻譯、頁碼、插圖），並用半形逗號或換行隔開。
+2. 如果判斷為「句子或文法解說」，請提取出最完整的【{$langName}】例句。
 3. 僅回傳純文字結果，切勿加入 Markdown 標記、額外解釋。
 4. 絕對不可使用任何表情符號 (Emojis)。
 PROMPT;
@@ -200,7 +205,7 @@ PROMPT;
                     ]
                 ]
             ],
-            "generationConfig" => ["temperature" => 0.2] // 較低溫度以提高辨識穩定性
+            "generationConfig" => ["temperature" => 0.2] 
         ];
 
         $ch = curl_init($url);
@@ -269,12 +274,9 @@ PROMPT;
                 
                 $rawJson = $responseData['candidates'][0]['content']['parts'][0]['text'];
                 
-                $rawJson = trim($rawJson);
-                
-                if (strpos(trim($rawJson), '```') === 0) {
-                    $rawJson = preg_replace('/^[`]{3}(?:json)?\s*/i', '', trim($rawJson));
-                    $rawJson = preg_replace('/\s*[`]{3}$/', '', $rawJson);
-                    $rawJson = trim($rawJson);
+                // 🚀 新增防護罩：用正規表達式強制挖出大括號 {} 包圍的 JSON 區塊
+                if (preg_match('/\{[\s\S]*\}/', $rawJson, $matches)) {
+                    $rawJson = $matches[0];
                 }
 
                 $result = json_decode($rawJson, true);
