@@ -98,14 +98,39 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             $decoded = json_decode($jsonStr, true);
             if ($decoded) $finalPracticeArray[] = $decoded;
         }
+
+        // 🚀 新增：遞補邏輯防護網
+        $mainJpHtml = $_POST['translated_jp_html'] ?? '';
+        $mainJpPlain = $_POST['translated_jp_plain'] ?? '';
+        $mainTw = $_POST['translated_tw'] ?? '';
+        $originalInput = $_POST['original_input'] ?? '';
+        $patternFormula = $_POST['pattern_formula'] ?? '';
+        $grammarPoint = $_POST['grammar_point'] ?? '';
+
+        // 如果主要句子是空白的 (被取消勾選)，且有勾選其他衍生句
+        if (empty(trim($mainJpPlain)) && count($finalPracticeArray) > 0) {
+            // 把第一句衍生句抽出來「升級」當作主要句子
+            $promoted = array_shift($finalPracticeArray); 
+            $mainJpHtml = $promoted['jp_html'] ?? '';
+            $mainJpPlain = $promoted['jp_plain'] ?? '';
+            $mainTw = $promoted['tw'] ?? '';
+            
+            if (empty(trim($originalInput))) {
+                $originalInput = "（由衍生句升級遞補）";
+            }
+        } elseif (empty(trim($mainJpPlain)) && count($finalPracticeArray) === 0) {
+            // 防呆：如果全部的勾勾都被取消了
+            throw new Exception("請至少保留一句要存入的句子！");
+        }
+
         $practiceSentencesJsonToSave = json_encode($finalPracticeArray, JSON_UNESCAPED_UNICODE);
 
-        // 1. 儲存至候補清單
+        // 1. 儲存至候補清單 (改用處理過的新變數 $mainJpHtml 等)
         $stmt = $pdo->prepare("INSERT INTO waitlist (target_lang, original_input, translated_jp_html, translated_jp_plain, translated_tw, pattern_formula, grammar_point, practice_sentences) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
         $stmt->execute([
             CURRENT_LANG, 
-            $_POST['original_input'], $_POST['translated_jp_html'], $_POST['translated_jp_plain'],
-            $_POST['translated_tw'], $_POST['pattern_formula'], $_POST['grammar_point'],
+            $originalInput, $mainJpHtml, $mainJpPlain,
+            $mainTw, $patternFormula, $grammarPoint,
             $practiceSentencesJsonToSave
         ]);
 
