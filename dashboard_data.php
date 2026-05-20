@@ -214,4 +214,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 $stmtWl = $pdo->prepare("SELECT COUNT(*) FROM waitlist WHERE status = 0 AND target_lang = ?");
 $stmtWl->execute([CURRENT_LANG]);
 $waitlistCount = $stmtWl->fetchColumn();
+
+// 🚀 新增：OCR 流程文字與參數記憶機制 (防止下一步解析失敗或重載時內容遺失)
+$fromOcr = (isset($_POST['from_ocr']) && $_POST['from_ocr'] === '1');
+$preservedExtractedText = '';
+$preservedCommonContext = '';
+$preservedCommonCount = 5;
+
+if ($fromOcr) {
+    // 記憶使用者剛才設定的情境與數量
+    $preservedCommonContext = $_POST['lesson_context'] ?? '';
+    $preservedCommonCount = isset($_POST['generate_count']) ? intval($_POST['generate_count']) : 5;
+    
+    // 根據不同的處理引擎，把文字重新打撈出來暫存
+    $currentAction = $_POST['action'] ?? '';
+    if ($currentAction === 'search') {
+        $preservedExtractedText = $_POST['sentence'] ?? '';
+    } elseif ($currentAction === 'vocab_compress') {
+        $preservedExtractedText = $_POST['vocab_list'] ?? '';
+    } elseif ($currentAction === 'save_vocab_direct') {
+        $preservedExtractedText = $_POST['vocab_text'] ?? '';
+    }
+}
 ?>

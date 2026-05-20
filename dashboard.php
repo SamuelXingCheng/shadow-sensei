@@ -135,10 +135,10 @@
                 <div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 6px;">支援實體教材拍攝或截圖上傳。</div>
             </div>
 
-            <div id="editorArea" style="display:none; margin-top: 24px; border-top: 1px solid var(--border-color); padding-top: 20px;">
+            <div id="editorArea" style="<?= $fromOcr ? 'display:block;' : 'display:none;' ?> margin-top: 24px; border-top: 1px solid var(--border-color); padding-top: 20px;">
                 <div class="form-group">
                     <label class="form-label">步驟二：資料核對與編輯</label>
-                    <textarea id="extractedText" class="input-control" rows="5"></textarea>
+                    <textarea id="extractedText" class="input-control" rows="5"><?= htmlspecialchars($preservedExtractedText, ENT_QUOTES, 'UTF-8') ?></textarea>
                     <div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 6px;">可手動修正辨識錯誤，或刪除已熟悉的內容。</div>
                 </div>
                 
@@ -146,16 +146,17 @@
                     <label class="form-label">選擇處理引擎參數</label>
                     <div class="flex-row" style="margin-bottom: 12px;">
                         <div style="flex: 1;">
-                            <input type="text" id="commonContext" class="input-control" placeholder="情境/文法條件設定 (例如: 商務情境)">
+                            <input type="text" id="commonContext" class="input-control" value="<?= htmlspecialchars($preservedCommonContext, ENT_QUOTES, 'UTF-8') ?>" placeholder="情境/文法條件設定 (例如: 商務情境)">
                         </div>
                         <div style="width: 150px;">
-                            <input type="number" id="commonCount" class="input-control" value="5" min="1" max="10" placeholder="生成數量">
+                            <input type="number" id="commonCount" class="input-control" value="<?= $preservedCommonCount ?>" min="1" max="10" placeholder="生成數量">
                         </div>
                     </div>
+                    <div id="vocab-history-container" style="margin-bottom: 12px;"></div>
                 </div>
 
                 <div class="flex-row">
-                    <button type="button" class="btn btn-primary" style="flex: 1;" onclick="routeToAction('vocab_compress')">送入單字壓縮引擎</button>
+                    <button type="button" class="btn btn-primary" style="flex: 1;" onclick="saveVocabHistory(); routeToAction('vocab_compress')">送入單字壓縮引擎</button>
                     <button type="button" class="btn btn-secondary" style="flex: 1;" onclick="routeToAction('search')">送入句型解構引擎</button>
                 </div>
                 
@@ -166,6 +167,7 @@
         </div>
 
         <form id="routingForm" method="POST" style="display: none;">
+            <input type="hidden" name="from_ocr" value="1"> 
             <input type="hidden" name="action" id="routeAction">
             <input type="hidden" name="sentence" id="routeSentence">
             <input type="hidden" name="vocab_list" id="routeVocab">
@@ -325,5 +327,61 @@
         };
     </script>
     <script src="dashboard.js"></script>
+
+    <script>
+        // 儲存輸入的情境紀錄到 LocalStorage
+        function saveVocabHistory() {
+            const val = document.getElementById('commonContext').value.trim();
+            if (!val) return;
+            
+            // 區分日文跟英文的記憶庫
+            const lang = typeof DashboardConfig !== 'undefined' ? DashboardConfig.currentLang : 'ja';
+            const key = 'vocabContextHistory_' + lang;
+            
+            let history = JSON.parse(localStorage.getItem(key) || '[]');
+            // 避免重複，先過濾掉一樣的，再加到最前面
+            history = history.filter(item => item !== val);
+            history.unshift(val);
+            
+            // 最多記憶 5 組
+            if (history.length > 5) history.pop();
+            localStorage.setItem(key, JSON.stringify(history));
+            
+            renderVocabHistory();
+        }
+
+        // 把紀錄渲染成畫面上可以點擊的小標籤
+        function renderVocabHistory() {
+            const lang = typeof DashboardConfig !== 'undefined' ? DashboardConfig.currentLang : 'ja';
+            const key = 'vocabContextHistory_' + lang;
+            const history = JSON.parse(localStorage.getItem(key) || '[]');
+            const container = document.getElementById('vocab-history-container');
+            
+            if (!container) return;
+            container.innerHTML = '';
+            
+            if (history.length > 0) {
+                const label = document.createElement('span');
+                label.style.fontSize = '0.8rem';
+                label.style.color = 'var(--text-muted)';
+                label.style.marginRight = '8px';
+                label.innerText = '近期設定:';
+                container.appendChild(label);
+            }
+            
+            history.forEach(item => {
+                const span = document.createElement('span');
+                span.className = 'history-pill'; // 套用你原本設計好的 CSS 樣式
+                span.innerText = item;
+                span.onclick = () => { 
+                    document.getElementById('commonContext').value = item; 
+                };
+                container.appendChild(span);
+            });
+        }
+        
+        // 網頁載入完成時，自動把歷史標籤畫出來
+        document.addEventListener('DOMContentLoaded', renderVocabHistory);
+    </script>
 </body>
 </html>
