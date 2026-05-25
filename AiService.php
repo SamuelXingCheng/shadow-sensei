@@ -30,8 +30,7 @@ class AiService {
 
         $htmlRule = ($langCode === 'en') 
             ? "1. 目標語言為英文，【絕對不要】使用 <ruby> 或拼音標籤。若需標記重點字彙，可使用 <b> 標籤即可。" 
-            : "1. 只有在「日文」欄位 (translated_jp_html, practice_sentences 中的 jp_html) 裡的漢字，才可以使用 <ruby> 與 <rt> 標籤標註平假名。";
-
+            : "1. 只要目標語言為日文，在所有日文欄位 (translated_jp_html, practice_sentences 中的 jp_html) 裡，【所有漢字必須強制、逐字使用】 <ruby> 與 <rt> 標籤標註平假名。請務必「一個漢字配一個 ruby 標籤」，例如「漢字」必須分開寫成 `<ruby>漢<rt>かん</rt></ruby><ruby>字<rt>じ</rt></ruby>`，嚴禁把多個漢字包在同一個標籤內，也嚴禁出現沒有標音的漢字！";
         $extraRule = "";
         if (!empty($customPrompt)) {
             $extraRule = "4. 【特別客製化條件】：使用者特別指示「{$customPrompt}」。請務必在生成的 {$generateCount} 句衍生句中，嚴格貫徹此條件。";
@@ -153,6 +152,10 @@ PROMPT;
 5. 詞彙檢查：請確實核對清單，並在 `usage_analysis` 欄位中分別列出「已成功使用」與「未能涵蓋」的單字。若為了保持語意自然而必須捨棄某些單字，這是允許的。
 6. 絕對不要在回傳內容中使用任何表情符號。
 7. JSON的 key 必須維持系統要求的原命名（如 jp_html, jp_plain 等），但內容請確實填入【{$langName}】。
+
+【HTML 標籤規則 (CRITICAL)】:
+1. 若目前為【日文】模式，所有包含日文漢字的欄位 (translated_jp_html 以及 practice_sentences 內的 jp_html)，【所有漢字必須強制、逐字使用】 <ruby><rt></rt></ruby> 標籤標註平假名。請務必「一個漢字配一個 ruby 標籤」，例如「漢字」必須分開寫成 `<ruby>漢<rt>かん</rt></ruby><ruby>字<rt>じ</rt></ruby>`，嚴禁把多個漢字包在同一個標籤內！純文字欄位 (jp_plain) 則維持純漢字與假名，不加標籤。
+2. 若目前為【英文】模式，【絕對不要】使用任何 <ruby> 或拼音標籤。若需標記重點字彙，請使用 <b> 標籤。
 
 【JSON 結構】：
 {
