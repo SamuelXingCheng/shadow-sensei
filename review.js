@@ -252,7 +252,10 @@ function loadCard(index) {
     setupChunks(AppConfig.sentences[index].jp_plain);
     updateUIState();
     
-    playAudio(1.0);
+    // 輸出與 FSI 模式第一階段「絕對靜音」，逼迫大腦檢索
+    if (AppConfig.currentMode !== 'output' && AppConfig.currentMode !== 'fsi') {
+        playAudio(1.0);
+    }
 
     if(index === 0 && !isTracking) {
         if (inlineTimerEl) {
@@ -271,10 +274,14 @@ function advanceCardState(e) {
 
     if (e.target.closest('.tool-bar') || e.target.closest('.segment-container') || e.target.closest('#dictation-wrapper') || e.target.closest('.inline-timer') || e.target.closest('.srs-panel') || e.target.closest('.dictation-toggle-panel') || e.target.closest('.skip-panel')) return;
 
-    if (AppConfig.currentMode === 'speaking') {
+    if (AppConfig.currentMode === 'speaking' || AppConfig.currentMode === 'listening') {
         if (cardState === 0) cardState = 1; 
-    } else if (AppConfig.currentMode === 'listening') {
-        if (cardState === 0) cardState = 1; 
+    } else if (AppConfig.currentMode === 'output' || AppConfig.currentMode === 'fsi') {
+        // 🚀 輸出與 FSI 模式：翻面看解答時才播放聲音
+        if (cardState === 0) {
+            cardState = 1;
+            playAudio(1.0);
+        }
     }
     updateUIState();
 }
@@ -410,6 +417,36 @@ function updateUIState() {
             document.getElementById('dictation-box').readOnly = true; 
             uiHtml.style.display = 'block'; 
             uiTw.style.display = 'block'; 
+        }
+    } else if (AppConfig.currentMode === 'output') {
+        dictTogglePanel.style.display = 'none';
+
+        if (cardState === 0) {
+            // 階段一：純中文極限檢索
+            inst.innerText = "【中翻日直覺檢索】請看中文，在 3 秒內開口說出日文 (點擊看解答)";
+            uiTw.innerText = s.tw_translation;
+            uiTw.style.display = 'block'; 
+            // 絕對隱藏日文
+            uiHtml.style.display = 'none';
+            uiPlain.style.display = 'none';
+        } else if (cardState === 1) {
+            // 階段二：正解確認與跟讀
+            inst.innerText = "【核對與評分】請核對文法與發音，並嚴格評估流暢度";
+            uiTw.innerText = s.tw_translation;
+            uiTw.style.display = 'block'; 
+            
+            if (AppConfig.currentLang === 'ja' && s.jp_html) {
+                uiHtml.innerHTML = s.jp_html; 
+                uiHtml.style.display = 'block'; 
+            } else {
+                uiPlain.innerText = s.jp_plain;
+                uiPlain.style.display = 'block';
+            }
+        }
+    } else if (AppConfig.currentMode === 'fsi') {
+        dictTogglePanel.style.display = 'none';
+        if (cardState === 0) {
+            inst.innerText = "【FSI 變形特訓】系統建置中...未來將在此進行高壓替換訓練";
         }
     }
     

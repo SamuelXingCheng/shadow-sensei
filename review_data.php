@@ -39,11 +39,12 @@ $stmtWl = $pdo->prepare("SELECT COUNT(*) FROM waitlist WHERE status = 0 AND targ
 $stmtWl->execute([CURRENT_LANG]);
 $waitlistCount = $stmtWl->fetchColumn();
 
+// 🚀 支援 4 種核心學習模式
 $currentMode = $_GET['mode'] ?? 'listening'; 
-if (!in_array($currentMode, ['speaking', 'listening'])) {
+if (!in_array($currentMode, ['speaking', 'listening', 'output', 'fsi'])) {
     $currentMode = 'listening';
 }
-$modeNameTw = ($currentMode === 'listening') ? '聽力' : '口說';
+$modeNameTw = ($currentMode === 'listening') ? '聽力' : (($currentMode === 'speaking') ? '口說' : (($currentMode === 'output') ? '輸出' : 'FSI'));
 
 // 🚀 新增：支援課程複選 (陣列) 與防呆
 $filterLessonIds = $_GET['lesson_ids'] ?? [];
@@ -167,15 +168,21 @@ $stmtL = $pdo->prepare("SELECT * FROM lessons WHERE target_lang = ? ORDER BY id 
 $stmtL->execute([CURRENT_LANG]);
 $lessons = $stmtL->fetchAll();
 
-// 定義口說模式的額外過濾條件 (需聽力已完成)
-$listenReqSql = "";
+// 🚀 定義各模式的「解鎖門檻 (Prerequisites)」與專屬過濾
+$prereqSql = "";
 if ($currentMode === 'speaking') {
-    $listenReqSql = " AND EXISTS (SELECT 1 FROM user_progress up_l WHERE up_l.sentence_id = s.id AND up_l.review_mode = 'listening') ";
+    $prereqSql = " AND EXISTS (SELECT 1 FROM user_progress up_req WHERE up_req.sentence_id = s.id AND up_req.review_mode = 'listening') ";
+} elseif ($currentMode === 'output') {
+    // 輸出模式：口說模式的分數必須 >= 2.5 才能解鎖
+    $prereqSql = " AND EXISTS (SELECT 1 FROM user_progress up_req WHERE up_req.sentence_id = s.id AND up_req.review_mode = 'speaking' AND up_req.ease_factor >= 2.5) ";
+} elseif ($currentMode === 'fsi') {
+    // FSI模式：未來只抓取標記為變形題的卡片
+    $prereqSql = " AND s.is_drill = 1 ";
 }
 
 try {
     // 1. 本課總句數
-    $stmtLT = $pdo->prepare("SELECT COUNT(*) FROM sentences s WHERE s.target_lang = ? {$lessonFilterSql} {$listenReqSql}");
+    $stmtLT = $pdo->prepare("SELECT COUNT(*) FROM sentences s WHERE s.target_lang = ? {$lessonFilterSql} {$prereqSql}");
     $stmtLT->execute([CURRENT_LANG]);
     $lessonTotalCount = (int)$stmtLT->fetchColumn();
 
@@ -184,7 +191,7 @@ try {
         SELECT COUNT(DISTINCT s.id) 
         FROM sentences s 
         JOIN user_progress u ON s.id = u.sentence_id 
-        WHERE s.target_lang = ? AND u.review_mode = ? {$lessonFilterSql} {$listenReqSql}
+        WHERE s.target_lang = ? AND u.review_mode = ? {$lessonFilterSql} {$prereqSql}
     ");
     $stmtLR->execute([CURRENT_LANG, $currentMode]);
     $lessonReviewedCount = (int)$stmtLR->fetchColumn();
@@ -199,7 +206,7 @@ try {
         JOIN user_progress u ON s.id = u.sentence_id 
         WHERE s.target_lang = ? AND u.review_mode = ? 
         AND u.next_review_time <= NOW() 
-        {$lessonFilterSql} {$listenReqSql}
+        {$lessonFilterSql} {$prereqSql}
     ");
     $stmtDue->execute([CURRENT_LANG, $currentMode]);
     $dueReviewCount = (int)$stmtDue->fetchColumn();
@@ -220,7 +227,7 @@ try {
 }
 
 try {
-    $sqlReview = "SELECT s.*, u.next_review_time, u.ease_factor, u.interval_days, u.dictation_passed, u.repetitions, u.last_reviewed_at FROM sentences s JOIN user_progress u ON s.id = u.sentence_id AND u.review_mode = ? WHERE u.next_review_time <= NOW() AND s.target_lang = ? {$lessonFilterSql} {$listenReqSql} ORDER BY u.next_review_time ASC LIMIT 15";
+    $sqlReview = "SELECT s.*, u.next_review_time, u.ease_factor, u.interval_days, u.dictation_passed, u.repetitions, u.last_reviewed_at FROM sentences s JOIN user_progress u ON s.id = u.sentence_id AND u.review_mode = ? WHERE u.next_review_time <= NOW() AND s.target_lang = ? {$lessonFilterSql} {$prereqSql} ORDER BY u.next_review_time ASC LIMIT 15";
     $stmt = $pdo->prepare($sqlReview);
     $stmt->execute([$currentMode, CURRENT_LANG]);
     $reviewCards = $stmt->fetchAll();
@@ -228,7 +235,7 @@ try {
     $neededNewCards = 20 - count($reviewCards);
     $newCards = [];
     if ($neededNewCards > 0) {
-        $sqlNew = "SELECT s.*, NULL as next_review_time, NULL as ease_factor, NULL as interval_days, NULL as dictation_passed, NULL as repetitions, NULL as last_reviewed_at FROM sentences s LEFT JOIN user_progress u ON s.id = u.sentence_id AND u.review_mode = ? WHERE u.id IS NULL AND s.target_lang = ? {$lessonFilterSql} {$listenReqSql} ORDER BY s.id ASC LIMIT " . (int)$neededNewCards;
+        $sqlNew = "SELECT s.*, NULL as next_review_time, NULL as ease_factor, NULL as interval_days, NULL as dictation_passed, NULL as repetitions, NULL as last_reviewed_at FROM sentences s LEFT JOIN user_progress u ON s.id = u.sentence_id AND u.review_mode = ? WHERE u.id IS NULL AND s.target_lang = ? {$lessonFilterSql} {$prereqSql} ORDER BY s.id ASC LIMIT " . (int)$neededNewCards;
         $stmt = $pdo->prepare($sqlNew);
         $stmt->execute([$currentMode, CURRENT_LANG]);
         $newCards = $stmt->fetchAll();

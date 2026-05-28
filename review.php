@@ -270,8 +270,10 @@
 
         <div class="filters" style="flex-direction: column; gap: 12px; margin-bottom: 20px;">
             <div class="mode-switch">
-                <a href="?<?= http_build_query(array_merge($queryParams ?? [], ['mode' => 'listening'])) ?>" class="mode-btn <?= $currentMode === 'listening' ? 'active' : '' ?>">聽力模式 (優先)</a>
-                <a href="?<?= http_build_query(array_merge($queryParams ?? [], ['mode' => 'speaking'])) ?>" class="mode-btn <?= $currentMode === 'speaking' ? 'active' : '' ?>">口說模式</a>
+                <a href="?<?= http_build_query(array_merge($queryParams ?? [], ['mode' => 'listening'])) ?>" class="mode-btn <?= $currentMode === 'listening' ? 'active' : '' ?>">聽力</a>
+                <a href="?<?= http_build_query(array_merge($queryParams ?? [], ['mode' => 'speaking'])) ?>" class="mode-btn <?= $currentMode === 'speaking' ? 'active' : '' ?>">口說</a>
+                <a href="?<?= http_build_query(array_merge($queryParams ?? [], ['mode' => 'output'])) ?>" class="mode-btn <?= $currentMode === 'output' ? 'active' : '' ?>" style="<?= $currentMode === 'output' ? '' : 'color: var(--danger-color);' ?>">輸出</a>
+                <a href="?<?= http_build_query(array_merge($queryParams ?? [], ['mode' => 'fsi'])) ?>" class="mode-btn <?= $currentMode === 'fsi' ? 'active' : '' ?>" style="<?= $currentMode === 'fsi' ? '' : 'color: var(--btn-hard);' ?>">FSI</a>
             </div>
             
             <details style="background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 6px; overflow: hidden; box-shadow: 0 1px 2px rgba(0,0,0,0.03);">
