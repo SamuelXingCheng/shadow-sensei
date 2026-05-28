@@ -2,24 +2,38 @@
 // review_data.php
 require_once 'db.php';
 
-// 處理背景發送的「儲存學習時數」請求
+// 🚀 1. 修復背景發送的「儲存學習時數」請求
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'save_time') {
     $lang = $_POST['target_lang'] ?? 'ja';
     $mode = $_POST['study_mode'] ?? 'listening';
     $duration = intval($_POST['duration_sec'] ?? 0);
+    
+    // 防呆：確保存入的模式是我們系統認可的四種之一
+    if (!in_array($mode, ['listening', 'speaking', 'output', 'fsi'])) {
+        $mode = 'listening'; 
+    }
+
     if ($duration > 5) {
         try {
+            // 確保你的 study_logs 表有 target_lang, study_mode, duration_sec 這三個欄位
             $stmt = $pdo->prepare("INSERT INTO study_logs (target_lang, study_mode, duration_sec) VALUES (?, ?, ?)");
             $stmt->execute([$lang, $mode, $duration]);
-        } catch (Exception $e) {}
+        } catch (Exception $e) {
+            error_log("儲存時數失敗: " . $e->getMessage()); // 寫入錯誤日誌方便追蹤
+        }
     }
     exit; 
 }
 
-// 處理背景發送的「單句完成統計」請求
+// 🚀 2. 修復背景發送的「單句完成統計」請求
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'log_stat') {
     $lang = $_POST['target_lang'] ?? 'ja';
     $mode = $_POST['study_mode'] ?? 'listening';
+    
+    if (!in_array($mode, ['listening', 'speaking', 'output', 'fsi'])) {
+        $mode = 'listening'; 
+    }
+
     try {
         $stmt = $pdo->prepare("
             INSERT INTO daily_stats (stat_date, target_lang, study_mode, practiced_count, is_achieved) 
@@ -29,7 +43,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             is_achieved = IF(practiced_count >= 20, 1, is_achieved)
         ");
         $stmt->execute([$lang, $mode]);
-    } catch (Exception $e) {}
+    } catch (Exception $e) {
+        error_log("儲存日統計失敗: " . $e->getMessage());
+    }
     exit;
 }
 
@@ -39,17 +55,16 @@ $stmtWl = $pdo->prepare("SELECT COUNT(*) FROM waitlist WHERE status = 0 AND targ
 $stmtWl->execute([CURRENT_LANG]);
 $waitlistCount = $stmtWl->fetchColumn();
 
-// 🚀 支援 4 種核心學習模式
+// 支援 4 種核心學習模式
 $currentMode = $_GET['mode'] ?? 'listening'; 
 if (!in_array($currentMode, ['speaking', 'listening', 'output', 'fsi'])) {
     $currentMode = 'listening';
 }
 $modeNameTw = ($currentMode === 'listening') ? '聽力' : (($currentMode === 'speaking') ? '口說' : (($currentMode === 'output') ? '輸出' : 'FSI'));
 
-// 🚀 新增：支援課程複選 (陣列) 與防呆
+// 支援課程複選 (陣列) 與防呆
 $filterLessonIds = $_GET['lesson_ids'] ?? [];
 
-// 防呆：如果其他頁面還是傳遞舊版的單一 lesson_id，把它轉成陣列
 if (empty($filterLessonIds) && isset($_GET['lesson_id']) && (int)$_GET['lesson_id'] > 0) {
     $filterLessonIds = [(int)$_GET['lesson_id']];
 }
@@ -66,7 +81,6 @@ if (!empty($filterLessonIds)) {
     $lessonFilterSql = " AND s.lesson_id IN ($inClause) ";
 }
 
-// 🚀 新增：產生基礎的 URL 查詢字串 (供前端連結使用)
 $queryParams = ['mode' => $currentMode];
 if (!empty($filterLessonIds)) {
     $queryParams['lesson_ids'] = $filterLessonIds;
@@ -87,6 +101,7 @@ try {
     $overallTotalHoursRaw = $overallTotalSeconds / 3600;
     $overallTotalHours = floor($overallTotalHoursRaw);
     
+    // 🚀 3. 修正：精準撈取四大模式的時數，並防止 null 報錯
     $stmtListenTime = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND study_mode = 'listening'");
     $stmtListenTime->execute([CURRENT_LANG]);
     $listenTotalHours = number_format((int)$stmtListenTime->fetchColumn() / 3600, 1);
@@ -94,6 +109,14 @@ try {
     $stmtSpeakTime = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND study_mode = 'speaking'");
     $stmtSpeakTime->execute([CURRENT_LANG]);
     $speakTotalHours = number_format((int)$stmtSpeakTime->fetchColumn() / 3600, 1);
+
+    $stmtOutputTime = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND study_mode = 'output'");
+    $stmtOutputTime->execute([CURRENT_LANG]);
+    $outputTotalHours = number_format((int)$stmtOutputTime->fetchColumn() / 3600, 1);
+
+    $stmtFsiTime = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND study_mode = 'fsi'");
+    $stmtFsiTime->execute([CURRENT_LANG]);
+    $fsiTotalHours = number_format((int)$stmtFsiTime->fetchColumn() / 3600, 1);
 
     $targetHours = 600;
     $targetSeconds = $targetHours * 3600;
@@ -115,6 +138,14 @@ try {
     $stmtTodayS = $pdo->prepare("SELECT COUNT(DISTINCT u.sentence_id) FROM user_progress u INNER JOIN sentences s ON u.sentence_id = s.id WHERE s.target_lang = ? AND u.review_mode = 'speaking' AND DATE(u.last_reviewed_at) = CURDATE()");
     $stmtTodayS->execute([CURRENT_LANG]);
     $statTodayS = (int)$stmtTodayS->fetchColumn();
+
+    $stmtTodayO = $pdo->prepare("SELECT COUNT(DISTINCT u.sentence_id) FROM user_progress u INNER JOIN sentences s ON u.sentence_id = s.id WHERE s.target_lang = ? AND u.review_mode = 'output' AND DATE(u.last_reviewed_at) = CURDATE()");
+    $stmtTodayO->execute([CURRENT_LANG]);
+    $statTodayO = (int)$stmtTodayO->fetchColumn();
+
+    $stmtTodayF = $pdo->prepare("SELECT COUNT(DISTINCT u.sentence_id) FROM user_progress u INNER JOIN sentences s ON u.sentence_id = s.id WHERE s.target_lang = ? AND u.review_mode = 'fsi' AND DATE(u.last_reviewed_at) = CURDATE()");
+    $stmtTodayF->execute([CURRENT_LANG]);
+    $statTodayF = (int)$stmtTodayF->fetchColumn();
 
     $stmtTodayTotal = $pdo->prepare("SELECT COUNT(DISTINCT u.sentence_id) FROM user_progress u INNER JOIN sentences s ON u.sentence_id = s.id WHERE s.target_lang = ? AND DATE(u.last_reviewed_at) = CURDATE()");
     $stmtTodayTotal->execute([CURRENT_LANG]);
@@ -153,13 +184,16 @@ try {
         }
     }
 } catch (Exception $e) {
+    // 發生錯誤時確保變數都有初始值，避免畫面噴白
     $modeTotalTimeDisplay = "0小時 0分";
     $overallTotalHours = 0;
     $progressPercent = 0;
     $listenTotalHours = "0.0";
     $speakTotalHours = "0.0";
+    $outputTotalHours = "0.0";
+    $fsiTotalHours = "0.0";
     $remainingHours = "600.0";
-    $statTotal = $statHist = $statTodayL = $statTodayS = $statTodayTotal = 0;
+    $statTotal = $statHist = $statTodayL = $statTodayS = $statTodayO = $statTodayF = $statTodayTotal = 0;
     $todayNewCount = $todayRevCount = $totalAchievedDays = $currentStreak = 0;
     $todayAchieved = false;
 }
@@ -168,15 +202,13 @@ $stmtL = $pdo->prepare("SELECT * FROM lessons WHERE target_lang = ? ORDER BY id 
 $stmtL->execute([CURRENT_LANG]);
 $lessons = $stmtL->fetchAll();
 
-// 🚀 定義各模式的「解鎖門檻 (Prerequisites)」與專屬過濾
+// 定義各模式的「解鎖門檻 (Prerequisites)」與專屬過濾
 $prereqSql = "";
 if ($currentMode === 'speaking') {
     $prereqSql = " AND EXISTS (SELECT 1 FROM user_progress up_req WHERE up_req.sentence_id = s.id AND up_req.review_mode = 'listening') ";
 } elseif ($currentMode === 'output') {
-    // 輸出模式：口說模式的分數必須 >= 2.5 才能解鎖
     $prereqSql = " AND EXISTS (SELECT 1 FROM user_progress up_req WHERE up_req.sentence_id = s.id AND up_req.review_mode = 'speaking' AND up_req.ease_factor >= 2.5) ";
 } elseif ($currentMode === 'fsi') {
-    // FSI模式：未來只抓取標記為變形題的卡片
     $prereqSql = " AND s.is_drill = 1 ";
 }
 
@@ -199,7 +231,7 @@ try {
     // 3. 剩餘未複習新卡片
     $lessonNewRemaining = max(0, $lessonTotalCount - $lessonReviewedCount);
 
-    // 🚀 3.5 撈取「待複習卡片數量」
+    // 3.5 撈取「待複習卡片數量」
     $stmtDue = $pdo->prepare("
         SELECT COUNT(DISTINCT s.id) 
         FROM sentences s 
@@ -211,7 +243,7 @@ try {
     $stmtDue->execute([CURRENT_LANG, $currentMode]);
     $dueReviewCount = (int)$stmtDue->fetchColumn();
 
-    // 4. 撈取今日累積學習時數
+    // 4. 撈取今日累積學習時數 (總和)
     $stmtTodayTime = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND DATE(created_at) = CURDATE()");
     $stmtTodayTime->execute([CURRENT_LANG]);
     $todaySeconds = (int)$stmtTodayTime->fetchColumn();

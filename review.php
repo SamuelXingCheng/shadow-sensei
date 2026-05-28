@@ -164,10 +164,12 @@
             <div class="goal-progress-track">
                 <div class="goal-progress-fill" style="width: <?= $progressPercent ?>%;"></div>
             </div>
-            <div style="display: flex; justify-content: space-between; margin-top: 10px; font-size: 0.8rem; color: var(--text-muted); font-weight: 600;">
-                <span>聽力輸入：<?= $listenTotalHours ?> 小時</span>
-                <span>口說輸出：<?= $speakTotalHours ?> 小時</span>
-                <span>距離達標剩餘：<?= $remainingHours ?> 小時</span>
+            <div style="display: flex; justify-content: space-between; margin-top: 10px; font-size: 0.8rem; color: var(--text-muted); font-weight: 600; flex-wrap: wrap; gap: 8px;">
+                <span>聽力: <?= $listenTotalHours ?? 0 ?>h</span>
+                <span>口說: <?= $speakTotalHours ?? 0 ?>h</span>
+                <span>輸出: <?= $outputTotalHours ?? 0 ?>h</span>
+                <span>FSI: <?= $fsiTotalHours ?? 0 ?>h</span>
+                <span style="color: var(--primary-color); width: 100%; margin-top: 4px;">距離達標剩餘：<?= $remainingHours ?? 0 ?> 小時</span>
             </div>
         </div>
 
@@ -224,11 +226,11 @@
                     <span>今日累計學習時數</span>
                     <span style="color: var(--btn-hard); font-weight: 800; font-size: 1.1rem;"><?= $todayTotalTimeDisplay ?? '00:00:00' ?></span>
                 </div>
-                <div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 4px;">包含聽力與口說總投入時間</div>
+                <div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 4px;">包含聽、說、輸出、FSI四大模式總投入時間</div>
             </div>
         </div>
 
-        <div class="stats-panel">
+        <div class="stats-panel" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px;">
             <div class="stat-item">
                 <div class="stat-num"><?= $statTotal ?></div>
                 <div class="stat-lbl">總庫存句子</div>
@@ -244,6 +246,14 @@
             <div class="stat-item">
                 <div class="stat-num" id="stat-today-s"><?= $statTodayS ?></div>
                 <div class="stat-lbl">今日口說數</div>
+            </div>
+            <div class="stat-item">
+                <div class="stat-num" id="stat-today-o"><?= $statTodayO ?? 0 ?></div>
+                <div class="stat-lbl">今日輸出數</div>
+            </div>
+            <div class="stat-item">
+                <div class="stat-num" id="stat-today-f"><?= $statTodayF ?? 0 ?></div>
+                <div class="stat-lbl">今日FSI數</div>
             </div>
         </div>
 
@@ -357,6 +367,8 @@
             todayPracticedCount: <?= $statTodayTotal ?>,
             todayLCount: <?= $statTodayL ?>,
             todaySCount: <?= $statTodayS ?>,
+            todayOCount: <?= $statTodayO ?? 0 ?>, // 新增
+            todayFCount: <?= $statTodayF ?? 0 ?>, // 新增
             todayNewCount: <?= $todayNewCount ?>,
             todayRevCount: <?= $todayRevCount ?>,
             currentStreak: <?= $currentStreak ?>,

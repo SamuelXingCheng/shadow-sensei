@@ -8,6 +8,8 @@ let hasAnswered = false;
 let todayPracticedCount = AppConfig.todayPracticedCount;
 let todayLCount = AppConfig.todayLCount;
 let todaySCount = AppConfig.todaySCount;
+let todayOCount = AppConfig.todayOCount; // 新增
+let todayFCount = AppConfig.todayFCount; // 新增
 
 let todayNewCount = AppConfig.todayNewCount;
 let todayRevCount = AppConfig.todayRevCount;
@@ -445,8 +447,51 @@ function updateUIState() {
         }
     } else if (AppConfig.currentMode === 'fsi') {
         dictTogglePanel.style.display = 'none';
+
         if (cardState === 0) {
-            inst.innerText = "【FSI 變形特訓】系統建置中...未來將在此進行高壓替換訓練";
+            // 第 1 階段：極限施壓 (無聲、無中文、2秒視覺倒數)
+            inst.innerText = "【FSI 極限變形】請在 2 秒內大聲說出變形後的句子！(點擊看解答)";
+            inst.style.color = "var(--danger-color)";
+            
+            // 動態產生 FSI 戰鬥面板與 CSS 倒數計時條 (深色模式適配版)
+            uiHtml.innerHTML = `
+                <div style="background: var(--card-bg); border: 2px solid var(--danger-color); padding: 24px; border-radius: 8px; margin-bottom: 20px; position: relative; overflow: hidden; box-shadow: 0 4px 12px rgba(222, 53, 11, 0.15);">
+                    <div id="fsi-timer-bar" style="position: absolute; top: 0; left: 0; height: 6px; background: var(--danger-color); width: 100%; transition: width 2s linear;"></div>
+                    
+                    <div style="font-size: 0.95rem; color: var(--text-muted); font-weight: 600; margin-bottom: 8px; margin-top: 8px;">母句 (Base Sentence)：</div>
+                    <div style="font-size: 1.3rem; font-weight: 500; color: var(--text-main); margin-bottom: 20px;">${s.base_sentence || '(無母句資料)'}</div>
+                    
+                    <div style="font-size: 0.95rem; color: var(--danger-color); font-weight: 700; margin-bottom: 8px;">轉換提示 (Cue)：</div>
+                    <div style="font-size: 1.8rem; font-weight: 800; color: var(--danger-color);">${s.drill_cue || '(無提示詞)'}</div>
+                </div>
+            `;
+            uiHtml.style.display = 'block';
+            uiTw.style.display = 'none';
+            uiPlain.style.display = 'none';
+
+            // 觸發 CSS 動畫 (使用 setTimeout 確保 DOM 已經渲染完畢)
+            setTimeout(() => {
+                const timerBar = document.getElementById('fsi-timer-bar');
+                if (timerBar) timerBar.style.width = '0%';
+            }, 50);
+
+        } else if (cardState === 1) {
+            // 第 2 階段：看解答、聽原音跟讀、嚴格評分
+            inst.innerText = "【核對與評分】請聽原音跟讀，並誠實評估變形速度與準確度";
+            inst.style.color = "var(--text-muted)"; // 恢復預設顏色
+
+            // 顯示正解與拼音
+            if (AppConfig.currentLang === 'ja' && s.jp_html) {
+                uiHtml.innerHTML = `<div style="font-size: 0.9rem; color: var(--success-color); font-weight: 700; margin-bottom: 8px;">[ 目標正解 Target Sentence ]</div>` + s.jp_html; 
+                uiHtml.style.display = 'block'; 
+            } else {
+                uiPlain.innerHTML = `<div style="font-size: 0.9rem; color: var(--success-color); font-weight: 700; margin-bottom: 8px;">[ 目標正解 Target Sentence ]</div>` + s.jp_plain;
+                uiPlain.style.display = 'block';
+            }
+            
+            // 顯示中文翻譯作為輔助確認
+            uiTw.innerText = s.tw_translation;
+            uiTw.style.display = 'block'; 
         }
     }
     
@@ -571,12 +616,26 @@ function submitRating(score) {
     if (AppConfig.currentMode === 'listening') {
         if (typeof todayLCount === 'number') {
            todayLCount++;
-           document.getElementById('stat-today-l').innerText = todayLCount;
+           const el = document.getElementById('stat-today-l');
+           if (el) el.innerText = todayLCount;
         }
-    } else {
+    } else if (AppConfig.currentMode === 'speaking') {
         if (typeof todaySCount === 'number') {
             todaySCount++;
-            document.getElementById('stat-today-s').innerText = todaySCount;
+            const el = document.getElementById('stat-today-s');
+            if (el) el.innerText = todaySCount;
+        }
+    } else if (AppConfig.currentMode === 'output') {
+        if (typeof todayOCount === 'number') {
+            todayOCount++;
+            const el = document.getElementById('stat-today-o');
+            if (el) el.innerText = todayOCount;
+        }
+    } else if (AppConfig.currentMode === 'fsi') {
+        if (typeof todayFCount === 'number') {
+            todayFCount++;
+            const el = document.getElementById('stat-today-f');
+            if (el) el.innerText = todayFCount;
         }
     }
 

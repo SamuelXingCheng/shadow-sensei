@@ -294,4 +294,52 @@ PROMPT;
         
         throw new Exception("API 呼叫失敗 (HTTP {$httpCode})。伺服器回應：" . $response);
     }
+
+    /**
+     * 新增功能 5：FSI 語料淬鍊引擎 (Pattern Drill Generator)
+     */
+    public function upgradeToFsiDrill($baseSentences) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+
+        $langCode = defined('CURRENT_LANG') ? CURRENT_LANG : 'ja';
+        $langName = ($langCode === 'en') ? '英文' : '日文';
+
+        // 繼承我們剛才設定好的鐵血拼音規則
+        $htmlRule = ($langCode === 'en') 
+            ? "1. 目標語言為英文，【絕對不要】使用 <ruby> 或拼音標籤。若需標記重點字彙，請使用 <b> 標籤。" 
+            : "1. 只要目標語言為日文，在所有日文欄位 (jp_html) 裡，【所有漢字必須強制、逐字使用】 <ruby><rt></rt></ruby> 標籤標註平假名。請務必「一個漢字配一個 ruby 標籤」，例如「漢字」必須分開寫成 `<ruby>漢<rt>かん</rt></ruby><ruby>字<rt>じ</rt></ruby>`，嚴禁把多個漢字包在同一個標籤內！純文字欄位 (jp_plain) 則維持純漢字與假名，不加標籤。";
+
+        $prompt = <<<PROMPT
+你是一位精通雙語的 FSI (美國外交學院) 語言訓練專家。
+請利用以下學習者已經熟練的「基底句」，設計出剛好 3 題實用的「FSI 句型操練 (Pattern Drill)」。
+
+【基底句清單】：
+{$baseSentences}
+
+【操練設計原則】：
+1. 題型可以是「單字替換 (Substitution)」或「句型轉換 (Transformation，如否定、過去式、て形等)」。
+2. 提示詞 (Cue) 必須簡短明確，例如「明天」、「請~」、「否定」、「圖書館」等。
+3. 輸出的目標句 (Target Sentence) 必須是基底句套用提示詞後的完美變形，且符合真實生活母語人士的自然表達。
+
+【HTML 標籤規則 (CRITICAL)】:
+{$htmlRule}
+2. 所有的中文翻譯必須是純文字。
+3. 絕對不可使用表情符號。
+
+【JSON 結構】：
+{
+  "drills": [
+    {
+      "base_sentence": "被選中的基底句 (純文字即可，不含ruby)",
+      "drill_cue": "變形提示詞 (例如: 過去式 / 圖書館)",
+      "jp_html": "標準{$langName}目標句 (HTML格式，依規定標註)",
+      "jp_plain": "標準{$langName}目標句 (純文字)",
+      "tw": "繁體中文翻譯 (純文字)"
+    }
+  ]
+}
+PROMPT;
+
+        return $this->callGeminiApi($prompt);
+    }
 }
