@@ -101,7 +101,9 @@ if ($sortOption === 'score_desc') {
 try {
     $sql = "
         SELECT s.*, 
-        (SELECT MAX(ease_factor) FROM user_progress WHERE sentence_id = s.id AND review_mode = 'speaking') as speak_score
+        (SELECT MAX(ease_factor) FROM user_progress WHERE sentence_id = s.id AND review_mode = 'speaking') as speak_score,
+        -- 新增：檢查是否有其他卡片的 base_sentence 是這句話的純文字，回傳 1 或 0
+        (SELECT COUNT(*) FROM sentences WHERE base_sentence = s.jp_plain AND target_lang = ?) as has_fsi_drills
         FROM sentences s 
         WHERE s.target_lang = ? 
         {$lessonFilterSql} 
@@ -109,7 +111,8 @@ try {
         {$orderBySql}
     ";
     $stmt = $pdo->prepare($sql);
-    $stmt->execute([CURRENT_LANG]);
+    // 關鍵修正：因為 SQL 裡面多了一個問號，這裡 execute 陣列最前面要多塞一個 CURRENT_LANG
+    $stmt->execute([CURRENT_LANG, CURRENT_LANG]);
     $sentences = $stmt->fetchAll(PDO::FETCH_ASSOC);
     
     $cachedRecords = $pdo->query("SELECT text_hash FROM audio_cache")->fetchAll(PDO::FETCH_COLUMN);
@@ -224,7 +227,8 @@ foreach ($sentences as $s) {
         'speak_score' => $s['speak_score'], 
         'segments' => $segmentsGrouped[$s['id']] ?? [],
         'is_drill' => $s['is_drill'],
-        'drill_cue' => $s['drill_cue']
+        'drill_cue' => $s['drill_cue'],
+        'has_fsi_drills' => $s['has_fsi_drills']
     ];
 }
 
@@ -506,7 +510,14 @@ $totalNeeds = $localCacheCount + count($missingTasks);
                         ?>
                         <tr class="item-row" data-search="<?= htmlspecialchars($row['search_text']) ?>">
                             <td data-label="選取">
-                                <input type="checkbox" name="sentence_ids[]" value="<?= $row['id'] ?>" class="item-checkbox" style="width:16px; height:16px; cursor:pointer;" <?= $score >= 2.5 ? 'checked' : '' ?>>
+                                <?php 
+                                    $hasFsi = (isset($row['has_fsi_drills']) && $row['has_fsi_drills'] > 0);
+                                    $isFsiDrill = (isset($row['is_drill']) && $row['is_drill'] == 1);
+                                    
+                                    // 條件：必須是 >= 2.5 的高分句，且「未生成過 FSI」，且「本身不是變形題」才會預設打勾
+                                    $shouldAutoCheck = ($score >= 2.5 && !$hasFsi && !$isFsiDrill);
+                                ?>
+                                <input type="checkbox" name="sentence_ids[]" value="<?= $row['id'] ?>" class="item-checkbox" data-has-fsi="<?= $hasFsi || $isFsiDrill ? '1' : '0' ?>" style="width:16px; height:16px; cursor:pointer;" <?= $shouldAutoCheck ? 'checked' : '' ?>>
                             </td>
                             <td data-label="課程">
                                 <span class="lesson-badge" title="<?= htmlspecialchars($lessonMap[$row['lesson_id']] ?? '未知課程') ?>">
@@ -554,9 +565,18 @@ $totalNeeds = $localCacheCount + count($missingTasks);
                             </td>
                             <td data-label="操作" style="vertical-align: middle;">
                                 <div style="display: flex; flex-direction: column; gap: 6px;">
+                                    
                                     <?php if (!isset($row['is_drill']) || $row['is_drill'] != 1): ?>
-                                        <button type="button" class="btn btn-sm" style="background: var(--btn-hard); color: white;" onclick="generateSingleFSI(<?= $row['id'] ?>, this)">生成 FSI</button>
+                                        <?php if (isset($row['has_fsi_drills']) && $row['has_fsi_drills'] > 0): ?>
+                                            <span style="background: var(--light-bg-1); color: var(--text-muted); padding: 6px 12px; border-radius: 4px; font-size: 0.85rem; font-weight: 600; text-align: center; border: 1px solid var(--border-color); cursor: not-allowed;">
+                                                已生成 FSI
+                                            </span>
+                                        <?php else: ?>
+                                            <button type="button" class="btn btn-sm" style="background: var(--btn-hard); color: white;" onclick="generateSingleFSI(<?= $row['id'] ?>, this)">生成 FSI</button>
+                                        <?php endif; ?>
+
                                     <?php endif; ?>
+                                    
                                     <button type="button" class="btn btn-danger btn-sm" onclick="deleteSentence(<?= $row['id'] ?>)">刪除</button>
                                 </div>
                             </td>
@@ -609,12 +629,18 @@ $totalNeeds = $localCacheCount + count($missingTasks);
             }
         }
 
-        // 全選功能邏輯
+        // 全選功能邏輯 (排除已生成 FSI 或是變形題的選項)
         document.getElementById('selectAll')?.addEventListener('change', function(e) {
             document.querySelectorAll('.item-row').forEach(row => {
                 if (row.style.display !== 'none') {
                     const cb = row.querySelector('.item-checkbox');
-                    if (cb) cb.checked = e.target.checked;
+                    if (cb) {
+                        if (e.target.checked && cb.getAttribute('data-has-fsi') === '1') {
+                            cb.checked = false; 
+                        } else {
+                            cb.checked = e.target.checked;
+                        }
+                    }
                 }
             });
         });
@@ -692,13 +718,16 @@ $totalNeeds = $localCacheCount + count($missingTasks);
 
         // 2. 勾選多句的 JS 佇列排隊異步生成邏輯 (無表情符號純淨版)
         async function submitFSIBatch() {
-            const checkboxes = document.querySelectorAll('.item-checkbox:checked');
+            // 抓取所有打勾的選項，過濾掉 data-has-fsi="1" 的元素，進行雙重防護
+            const allChecked = Array.from(document.querySelectorAll('.item-checkbox:checked'));
+            const checkboxes = allChecked.filter(cb => cb.getAttribute('data-has-fsi') !== '1');
+            
             if (checkboxes.length === 0) {
-                alert('請至少勾選一個句子進行 FSI 淬鍊。');
+                alert('您目前的勾選項中，沒有任何「尚未生成過 FSI」的母句。');
                 return;
             }
 
-            if (!confirm(`確定要將這 ${checkboxes.length} 個句子送入 FSI 引擎排隊生成嗎？\n(這可能需要一點時間，請勿關閉網頁)`)) {
+            if (!confirm(`過濾已生成的句子後，確定要將 ${checkboxes.length} 個句子送入 FSI 引擎排隊生成嗎？\n(這可能需要一點時間，請勿關閉網頁)`)) {
                 return;
             }
 

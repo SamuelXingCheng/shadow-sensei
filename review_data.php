@@ -205,9 +205,12 @@ $lessons = $stmtL->fetchAll();
 // 定義各模式的「解鎖門檻 (Prerequisites)」與專屬過濾
 $prereqSql = "";
 if ($currentMode === 'speaking') {
-    $prereqSql = " AND EXISTS (SELECT 1 FROM user_progress up_req WHERE up_req.sentence_id = s.id AND up_req.review_mode = 'listening') ";
+    // 取消門檻：原本需要聽力練過，現在直接為空，新卡片可直接進入口說
+    $prereqSql = ""; 
 } elseif ($currentMode === 'output') {
-    $prereqSql = " AND EXISTS (SELECT 1 FROM user_progress up_req WHERE up_req.sentence_id = s.id AND up_req.review_mode = 'speaking' AND up_req.ease_factor >= 2.5) ";
+    // 輸出模式目前依然保留：需要「口說分數 >= 2.5」才能解鎖
+    // (如果你希望輸出模式也完全沒有限制，可以將下方這行也改成 $prereqSql = "";)
+    $prereqSql = " AND EXISTS (SELECT 1 FROM user_progress up_req WHERE up_req.sentence_id = s.id AND up_req.review_mode = 'speaking' AND up_req.ease_factor >= 2.3) ";
 } elseif ($currentMode === 'fsi') {
     $prereqSql = " AND s.is_drill = 1 ";
 }
