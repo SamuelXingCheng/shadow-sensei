@@ -166,7 +166,7 @@ if ($currentLessonId > 0) {
         <div class="navbar-nav">
             <a href="dashboard.php" class="nav-link">內容解析台</a>
             <a href="waitlist.php" class="nav-link">待歸檔清單<span class="badge"><?= $waitlistCount ?></span></a>
-            <a href="index.php" class="nav-link active">逐句特訓</a>
+            <a href="mock_test.php" class="nav-link">模擬考測驗</a>
             <a href="review.php" class="nav-link">智能複習</a>
             <a href="vocab_manager.php" class="nav-link">單字管理</a>
             <a href="audio_manager.php" class="nav-link">句子管理</a>

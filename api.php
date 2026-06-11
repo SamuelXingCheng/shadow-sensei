@@ -84,8 +84,13 @@ try {
 
     // 8. 情況 C：完全沒有快取，正式呼叫 Google API 生成
     $url = "https://texttospeech.googleapis.com/v1/text:synthesize?key=" . $apiKey;
+    
+    // 判斷是否為 SSML 標記語言 (用於多重語音對話)
+    $isSsml = (strpos(trim($text), '<speak>') === 0);
+    $inputData = $isSsml ? ['ssml' => $text] : ['text' => $text];
+
     $data = [
-        'input' => ['text' => $text],
+        'input' => $inputData,
         'voice' => ['languageCode' => $lang, 'name' => $voiceName],
         'audioConfig' => ['audioEncoding' => 'MP3', 'speakingRate' => 0.9] 
     ];

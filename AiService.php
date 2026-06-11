@@ -278,7 +278,7 @@ PROMPT;
                 $rawJson = $responseData['candidates'][0]['content']['parts'][0]['text'];
                 
                 // 🚀 新增防護罩：用正規表達式強制挖出大括號 {} 包圍的 JSON 區塊
-                if (preg_match('/\{[\s\S]*\}/', $rawJson, $matches)) {
+                if (preg_match('/\[[\s\S]*\]|\{[\s\S]*\}/', $rawJson, $matches)) {
                     $rawJson = $matches[0];
                 }
 
@@ -341,5 +341,312 @@ PROMPT;
 PROMPT;
 
         return $this->callGeminiApi($prompt);
+    }
+// =================================================================
+    // 以下為 J.test 模擬考出題引擎 (共 7 大題型，已修復陣列解析與防重複機制)
+    // =================================================================
+
+    /**
+     * 1. 文法語彙 (選擇題)
+     */
+    public function generateMockGrammarQuestions($level = 'F-G', $count = 5) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+
+        $levelPrompt = ($level === 'F-G') ? "JLPT N5~N4 (J.test F-G級) 的基礎文法與單字" : (($level === 'D-E') ? "JLPT N3~N2 (J.test D-E級) 的進階文法、慣用語與職場單字" : "JLPT N1 以上 (J.test A-C級) 的高階文法、商務敬語與報章雜誌用語");
+        $themes = ['辦公室日常', '商務會議與簡報', '機場與出差', '餐廳點餐與客訴', '醫院看診', '電子郵件往來', '客戶拜訪', '電話預約與確認', '商品採購與殺價', '朋友聚會', '搬家與租屋', '面試與求職', '銀行與郵局業務', '迷路與問路', '突發事故與道歉'];
+        $randomTheme = $themes[array_rand($themes)];
+
+        $prompt = <<<PROMPT
+你是一位資深的 J.test 日語檢定出題委員。
+請為我生成 {$count} 題標準的「J.test 文法・語彙」四選一選擇題。
+
+【出題要求】
+1. 難度設定：{$levelPrompt}
+2. 題目類型：請混合「助詞填空」、「動詞/形容詞變形」、「副詞/連接詞語意」等純文法與單字題型。(請勿出「漢字讀音或寫法題」，漢字題由其他模組負責)
+3. 情境限制：為了增加題庫多樣性，本次出題請務必圍繞在【{$randomTheme}】的相關情境與字彙。
+4. 題目格式：題目若有挖空處，請使用「（  ）」表示。
+5. 選項格式：必須提供剛好 4 個選項。
+6. 【重要】絕對不要使用 HTML 標籤或 <ruby> 標音！維持真實考試的樣貌。
+7. 【重要】解析 (ai_explanation) 必須用繁體中文，簡潔地解釋正確選項為何，以及其他選項為何錯誤，並附上整句中文翻譯。
+8. 絕對不可在生成的內容中使用任何表情符號。
+9. 【強制規定】所有生成的題目物件中，"section" 欄位的值必須且只能填寫 "grammar"，絕對不可擅自更改為其他名稱！
+
+【JSON 回傳格式嚴格限制】
+請直接回傳 JSON 陣列，開頭和結尾必須是中括號 [ ]。
+
+[
+  {
+    "section": "grammar",
+    "question_text": "あの人は いつも（  ）そうに していますね。",
+    "options": ["A. 楽しい", "B. 楽しく", "C. 楽し", "D. 楽しみ"],
+    "correct_index": 2, 
+    "ai_explanation": "正確答案是 C. 楽し。解析：「～そうです」接在形容詞語幹後，表示看起來的樣子。楽しい的語幹是「楽し」。中文翻譯：那個人總是一副看起來很開心的樣子呢。"
+  }
+]
+PROMPT;
+
+        $response = $this->callGeminiApi($prompt);
+        if (is_array($response)) return $response;
+        throw new Exception("AI 生成題目失敗，回傳格式無法解析。");
+    }
+
+    /**
+     * 2. 讀解問題 (長文閱讀)
+     */
+    public function generateMockReadingQuestions($level = 'F-G') {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+
+        $levelPrompt = ($level === 'F-G') ? "N5~N4 基礎文章，長度約 150~200 字" : (($level === 'D-E') ? "N3~N2 進階文章，長度約 300~400 字" : "N1 以上高階文章，長度約 500 字");
+        $themes = ['辦公室日常', '商務會議與簡報', '機場與出差', '餐廳點餐與客訴', '醫院看診', '電子郵件往來', '客戶拜訪', '電話預約與確認', '商品採購與殺價', '朋友聚會', '搬家與租屋', '面試與求職', '銀行與郵局業務', '迷路與問路', '突發事故與道歉'];
+        $randomTheme = $themes[array_rand($themes)];
+
+        $prompt = <<<PROMPT
+你是一位資深的 J.test 日語檢定出題委員。
+請撰寫一篇符合要求的日文短文，並根據該短文出 3 題「四選一」的閱讀測驗題。
+
+【出題要求】
+1. 難度與主題：{$levelPrompt}
+2. 情境限制：文章主題請設定為【{$randomTheme}】的相關情境。
+3. 選項格式：每題必須提供剛好 4 個選項。
+4. 【重要】絕對不要使用 HTML 標籤或 <ruby> 標音！維持真實考試的純文字樣貌。
+5. 【重要】解析必須用繁體中文，清楚說明為什麼選該答案，並點出文章中的關鍵句。
+6. 絕對不可使用任何表情符號。
+7. 為了系統相容，請將生成的「文章內容 (context_text)」放在每一個題目物件中。
+
+【JSON 回傳格式嚴格限制】
+請直接回傳 JSON 陣列，開頭和結尾必須是中括號 [ ]。
+
+[
+  {
+    "section": "reading",
+    "context_text": "【閱讀本文】（請將你寫的日文短文放在這裡，支援換行符號）",
+    "question_text": "1. 筆者はどうして怒っているのですか。",
+    "options": ["A. 選項一", "B. 選項二", "C. 選項三", "D. 選項四"],
+    "correct_index": 1, 
+    "ai_explanation": "正確答案是 B。解析：文章第二段提到..."
+  }
+]
+PROMPT;
+
+        $response = $this->callGeminiApi($prompt);
+        if (is_array($response)) return $response;
+        throw new Exception("AI 生成題目失敗，回傳格式無法解析。");
+    }
+
+    /**
+     * 3. 聽解應答問題 (短句回應)
+     */
+    public function generateMockListeningResponse($level = 'F-G', $count = 5) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+
+        $levelPrompt = ($level === 'F-G') ? "N5~N4 基礎對話" : (($level === 'D-E') ? "N3~N2 職場對話" : "N1 以上高級商務敬語");
+        $themes = ['辦公室日常', '商務會議與簡報', '機場與出差', '餐廳點餐與客訴', '醫院看診', '電子郵件往來', '客戶拜訪', '電話預約與確認', '商品採購與殺價', '朋友聚會', '搬家與租屋', '面試與求職', '銀行與郵局業務', '迷路與問路', '突發事故與道歉'];
+        $randomTheme = $themes[array_rand($themes)];
+
+        $prompt = <<<PROMPT
+你是一位資深的 J.test 日語檢定出題委員。
+請為我生成 {$count} 題標準的「J.test 聽解・應答問題」。
+
+【出題要求】
+1. 題型說明：此題型為「聆聽一句簡短的日文（如提問或寒暄），選出最自然的回應」。
+2. 難度設定：{$levelPrompt}
+3. 情境限制：請務必設計與【{$randomTheme}】相關的情境對話。
+4. 提示句 (context_text)：請寫出一句讓使用者聽的簡短發言 (例如：コーヒー、もう一杯いかがですか)。
+5. 選項格式：J.test 的應答問題通常是 3 個或 4 個選項，請統一提供 3 個選項。
+6. 解析：請附上情境的繁體中文翻譯，並解釋為何該回應最自然。
+7. 絕對不可使用任何表情符號。
+
+【JSON 回傳格式嚴格限制】
+請直接回傳 JSON 陣列，開頭和結尾必須是中括號 [ ]。
+
+[
+  {
+    "section": "listening_response",
+    "context_text": "A: コーヒー、もう一杯いかがですか。",
+    "question_text": "（請聆聽語音，選出最適當的回應）",
+    "options": ["A. はい、いただきます。", "B. ごちそうさまでした。", "C. どういたしまして。"],
+    "correct_index": 0, 
+    "ai_explanation": "正確答案是 A。解析：A 問「要不要再來一杯咖啡？」，最自然的回應是接受或委婉拒絕。A「好的，我喝」符合情境。"
+  }
+]
+PROMPT;
+
+        $response = $this->callGeminiApi($prompt);
+        if (is_array($response)) return $response;
+        throw new Exception("AI 生成題目失敗，回傳格式無法解析。");
+    }
+
+    /**
+     * 4. 漢字問題 (讀音與寫法)
+     */
+    public function generateMockKanjiQuestions($level = 'F-G', $count = 5) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+
+        $levelPrompt = ($level === 'F-G') ? "N5~N4 程度的基礎漢字" : (($level === 'D-E') ? "N3~N2 程度的進階與職場漢字" : "N1 以上的高階、報章雜誌與商務漢字");
+        $themes = ['辦公室日常', '商務會議與簡報', '機場與出差', '餐廳點餐與客訴', '醫院看診', '電子郵件往來', '客戶拜訪', '電話預約與確認', '商品採購與殺價', '朋友聚會', '搬家與租屋', '面試與求職', '銀行與郵局業務', '迷路與問路', '突發事故與道歉'];
+        $randomTheme = $themes[array_rand($themes)];
+
+        $prompt = <<<PROMPT
+你是一位資深的 J.test 日語檢定出題委員。
+請為我生成 {$count} 題標準的「J.test 漢字問題」四選一選擇題。
+
+【出題要求】
+1. 難度設定：{$levelPrompt}
+2. 題目類型：請混合「讀音題」(給漢字選讀音) 與「寫法題」(給平假名選漢字)。
+3. 情境限制：題目所使用的句子情境，請盡量設計為【{$randomTheme}】相關的情境。
+4. 題目格式：請提供一個完整的日文句子，並用「（  ）」將要測驗的單字挖空。
+5. 選項格式：必須提供剛好 4 個選項。
+6. 【重要】解析 (ai_explanation) 必須用繁體中文。
+7. 絕對不可使用任何表情符號。
+8. 絕對不要使用 HTML 標籤或 <ruby> 標音！維持真實考試的純文字樣貌。
+
+【JSON 回傳格式嚴格限制】
+請直接回傳 JSON 陣列，開頭和結尾必須是中括號 [ ]。
+
+[
+  {
+    "section": "kanji",
+    "question_text": "毎日、（ 朝 ）早く起きます。括號中單字的正確讀音為何？",
+    "options": ["A. あさ", "B. けさ", "C. よる", "D. ゆうがた"],
+    "correct_index": 0, 
+    "ai_explanation": "正確答案是 A. あさ。解析：「朝」的訓讀為「あさ」，意思是早上。「けさ」漢字為「今朝」。中文翻譯：我每天早上都很早起床。"
+  }
+]
+PROMPT;
+
+        $response = $this->callGeminiApi($prompt);
+        if (is_array($response)) return $response;
+        throw new Exception("AI 生成題目失敗，回傳格式無法解析。");
+    }
+
+    /**
+     * 5. 會話・說明問題 (長對話聽力)
+     */
+    public function generateMockListeningConversation($level = 'F-G') {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+
+        $levelPrompt = ($level === 'F-G') ? "N5~N4 日常生活對話 (約 100 字)" : (($level === 'D-E') ? "N3~N2 職場溝通或服務業情境對話 (約 200 字)" : "N1 以上商業談判、會議或學術探討 (約 300 字)");
+        $themes = ['辦公室日常', '商務會議與簡報', '機場與出差', '餐廳點餐與客訴', '醫院看診', '電子郵件往來', '客戶拜訪', '電話預約與確認', '商品採購與殺價', '朋友聚會', '搬家與租屋', '面試與求職', '銀行與郵局業務', '迷路與問路', '突發事故與道歉'];
+        $randomTheme = $themes[array_rand($themes)];
+
+        $prompt = <<<PROMPT
+你是一位資深的 J.test 日語檢定出題委員。
+請撰寫一段符合要求的日文對話腳本，並根據該對話出 3 題「四選一」的聽力測驗題。
+
+【出題要求】
+1. 難度與主題：{$levelPrompt}
+2. 情境限制：請務必將對話情境設定在【{$randomTheme}】的背景下。
+3. 文本格式 (context_text)：請撰寫兩人(A與B)的對話，這段對話未來會轉成語音播放。
+4. 選項格式：每題必須提供剛好 4 個選項。
+5. 【重要】解析必須用繁體中文，清楚說明為什麼選該答案，並點出對話中的關鍵線索。
+6. 絕對不可使用任何表情符號。
+7. 為了系統相容，請將生成的「對話腳本 (context_text)」放在每一個題目物件中。
+
+【JSON 回傳格式嚴格限制】
+請直接回傳 JSON 陣列，開頭和結尾必須是中括號 [ ]。
+
+[
+  {
+    "section": "listening_conversation",
+    "context_text": "【語音腳本】\nA: 社長、明日の会議の資料ですが、机の上に置いておきました。\nB: ありがとう。後で見ておくよ。あ、コピーはもう済んでいる？\nA: はい、10部用意しました。",
+    "question_text": "1. 男の人（B）はこの後、まず何をしますか。",
+    "options": ["A. 資料をコピーする", "B. 会議の準備をする", "C. 資料を読む", "D. 机を片付ける"],
+    "correct_index": 2, 
+    "ai_explanation": "正確答案是 C. 資料を読む。解析：A 說把資料放在桌上了，B 回答「後で見ておくよ（待會會看）」，因此 B 接下來會看資料。"
+  }
+]
+PROMPT;
+
+        $response = $this->callGeminiApi($prompt);
+        if (is_array($response)) return $response;
+        throw new Exception("AI 生成題目失敗，回傳格式無法解析。");
+    }
+
+    /**
+     * 6. 寫真問題 (以文字情境描述取代圖片)
+     */
+    public function generateMockPictureQuestions($level = 'F-G', $count = 5) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+
+        $levelPrompt = ($level === 'F-G') ? "N5~N4 日常生活與基本交際" : (($level === 'D-E') ? "N3~N2 職場應對與公共場所" : "N1 以上高級商務與特殊狀況");
+        $themes = ['辦公室日常', '商務會議與簡報', '機場與出差', '餐廳點餐與客訴', '醫院看診', '電子郵件往來', '客戶拜訪', '電話預約與確認', '商品採購與殺價', '朋友聚會', '搬家與租屋', '面試與求職', '銀行與郵局業務', '迷路與問路', '突發事故與道歉'];
+        $randomTheme = $themes[array_rand($themes)];
+
+        $prompt = <<<PROMPT
+你是一位資深的 J.test 日語檢定出題委員。
+請為我生成 {$count} 題標準的「J.test 寫真問題」，但因為系統無法顯示圖片，請改用「情境描述文字」來取代照片。
+
+【出題要求】
+1. 題型說明：給定一個情境，請使用者選出在該情境下最適合的日文發言或描述。
+2. 難度設定：{$levelPrompt}
+3. 情境限制：請設計與【{$randomTheme}】相關的情境。
+4. 提示句 (context_text)：請明確寫出【情境描述】（例如：你在餐廳吃飽了，想要結帳，請問要怎麼跟店員說？）。
+5. 選項格式：請提供 4 個選項。
+6. 解析：必須用繁體中文，解釋為何該選項最符合情境。
+7. 絕對不可使用任何表情符號。
+8. 絕對不要使用 HTML 標籤或 <ruby> 標音！維持純文字樣貌。
+
+【JSON 回傳格式嚴格限制】
+請直接回傳 JSON 陣列，開頭和結尾必須是中括號 [ ]。
+
+[
+  {
+    "section": "picture",
+    "context_text": "【情境描述】你在餐廳用餐完畢，想要請服務生過來結帳。請問這時你應該說什麼？",
+    "question_text": "請選出最符合上述情境的發言。",
+    "options": ["A. お会計、お願いします。", "B. ごちそうさまでした。", "C. 注文をお願いします。", "D. メニューを見せてください。"],
+    "correct_index": 0, 
+    "ai_explanation": "正確答案是 A。解析：在餐廳要結帳時，最標準的說法是「お会計、お願いします」。"
+  }
+]
+PROMPT;
+
+        $response = $this->callGeminiApi($prompt);
+        if (is_array($response)) return $response;
+        throw new Exception("AI 生成題目失敗，回傳格式無法解析。");
+    }
+
+    /**
+     * 7. 聽讀解問題 (以文字情報取代圖表)
+     */
+    public function generateMockListeningReadingQuestions($level = 'F-G') {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+
+        $levelPrompt = ($level === 'F-G') ? "N5~N4 簡單的傳單、菜單或時刻表" : (($level === 'D-E') ? "N3~N2 職場業績圖表、出差行程或公告" : "N1 以上的經濟數據、專案預算或學術統計");
+        $themes = ['辦公室日常', '商務會議與簡報', '機場與出差', '餐廳點餐與客訴', '醫院看診', '電子郵件往來', '客戶拜訪', '電話預約與確認', '商品採購與殺價', '朋友聚會', '搬家與租屋', '面試與求職', '銀行與郵局業務', '迷路與問路', '突發事故與道歉'];
+        $randomTheme = $themes[array_rand($themes)];
+
+        $prompt = <<<PROMPT
+你是一位資深的 J.test 日語檢定出題委員。
+請撰寫一段「聽讀解問題」的素材，並根據該素材出 3 題「四選一」的聽力測驗題。
+
+【出題要求】
+1. 難度與主題：{$levelPrompt}
+2. 情境限制：請務必將背景設定在【{$randomTheme}】的相關情境。
+3. 文本格式 (context_text)：因為系統沒有圖表，請務必包含兩個區塊：
+   第一部分是【書面資料】(模擬原本寫在圖表上的資訊)。
+   第二部分是【語音腳本】(兩人的對話，對話內容必須涉及到上述的書面資料)。
+4. 選項格式：每題必須提供剛好 4 個選項。
+5. 【重要】解析必須用繁體中文，清楚說明如何結合「書面資料」與「對話內容」推導出正確答案。
+6. 絕對不可使用任何表情符號。
+
+【JSON 回傳格式嚴格限制】
+請直接回傳 JSON 陣列，開頭和結尾必須是中括號 [ ]。
+
+[
+  {
+    "section": "listening_reading",
+    "context_text": "【書面資料】\nA定食：800円\nB定食：900円\n\n【語音腳本】\n男：お昼、何にする？\n女：昨日お肉だったから、今日は魚がいいな。でも刺身は高いし…。\n男：じゃあ、これにすれば？僕も同じものにするよ。",
+    "question_text": "1. 女の人はどの定食にしますか。",
+    "options": ["A. A定食", "B. B定食", "C. C定食", "D. お弁当"],
+    "correct_index": 0, 
+    "ai_explanation": "正確答案是 A。解析：女生說想吃魚，但刺身太貴。因此根據書面資料，她會選擇有魚的 A 定食。"
+  }
+]
+PROMPT;
+
+        $response = $this->callGeminiApi($prompt);
+        if (is_array($response)) return $response;
+        throw new Exception("AI 生成題目失敗，回傳格式無法解析。");
     }
 }
