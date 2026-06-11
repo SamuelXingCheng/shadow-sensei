@@ -37,6 +37,8 @@ $score = isset($_POST['score']) ? (int)$_POST['score'] : 0;
 $mode = isset($_POST['mode']) ? $_POST['mode'] : 'speaking';
 $dictationPassed = isset($_POST['dictation_passed']) ? (int)$_POST['dictation_passed'] : 1;
 
+$userId = CURRENT_USER_ID;
+
 if ($sentenceId <= 0 || $score < 1 || $score > 4) {
     writeLog("錯誤：參數異常 (SentenceID: $sentenceId, Score: $score)");
     echo json_encode(['success' => false, 'error' => '參數傳遞錯誤']);
@@ -56,8 +58,8 @@ try {
     }
 
     // 取得舊有進度
-    $stmt = $pdo->prepare("SELECT * FROM user_progress WHERE sentence_id = ? AND review_mode = ?");
-    $stmt->execute([$sentenceId, $mode]);
+    $stmt = $pdo->prepare("SELECT * FROM user_progress WHERE sentence_id = ? AND review_mode = ? AND user_id = ?");
+    $stmt->execute([$sentenceId, $mode, $userId]);
     $progress = $stmt->fetch(PDO::FETCH_ASSOC);
 
     $easeFactor = $progress ? (float)$progress['ease_factor'] : 2.5;
@@ -94,22 +96,20 @@ try {
 
     // 寫入資料庫 (採用傳統 IF/ELSE 寫法，避免 ON DUPLICATE KEY 引發非預期衝突)
     if ($progress) {
-        writeLog("準備執行 UPDATE (更新舊紀錄)");
+        // UPDATE 維持原本寫法 (用 WHERE id = ?)
         $updateStmt = $pdo->prepare("
             UPDATE user_progress 
             SET ease_factor = ?, interval_days = ?, repetitions = ?, next_review_time = ?, last_reviewed_at = NOW(), dictation_passed = ? 
             WHERE id = ?
         ");
         $updateStmt->execute([$easeFactor, $intervalDays, $repetitions, $nextReviewTime, $dictationPassed, $progress['id']]);
-        writeLog("UPDATE 執行成功");
     } else {
-        writeLog("準備執行 INSERT (新增紀錄)");
+        // 🚀 修改 INSERT 語法，把 user_id 放進去
         $insertStmt = $pdo->prepare("
-            INSERT INTO user_progress (sentence_id, review_mode, ease_factor, interval_days, repetitions, next_review_time, last_reviewed_at, dictation_passed) 
-            VALUES (?, ?, ?, ?, ?, ?, NOW(), ?)
+            INSERT INTO user_progress (user_id, sentence_id, review_mode, ease_factor, interval_days, repetitions, next_review_time, last_reviewed_at, dictation_passed) 
+            VALUES (?, ?, ?, ?, ?, ?, ?, NOW(), ?)
         ");
-        $insertStmt->execute([$sentenceId, $mode, $easeFactor, $intervalDays, $repetitions, $nextReviewTime, $dictationPassed]);
-        writeLog("INSERT 執行成功");
+        $insertStmt->execute([$userId, $sentenceId, $mode, $easeFactor, $intervalDays, $repetitions, $nextReviewTime, $dictationPassed]);
     }
 
     echo json_encode([

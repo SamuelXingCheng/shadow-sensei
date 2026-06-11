@@ -1,34 +1,52 @@
 <?php
-// db.php (正式版：安全讀取 .env + 多語系支援)
+// db.php
 
-// 1. 啟動 Session 以記憶使用者的語言設定
 if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 
-// 2. 處理切換語言的請求 (若網址帶有 ?set_lang=en 或 ?set_lang=ja)
+// 1. 原本的切換語言邏輯...
 if (isset($_GET['set_lang'])) {
     $allowedLangs = ['ja', 'en'];
     if (in_array($_GET['set_lang'], $allowedLangs)) {
         $_SESSION['target_lang'] = $_GET['set_lang'];
     }
-    // 切換後去除網址參數，重新導向回原頁面，維持網址乾淨
     $currentUrl = strtok($_SERVER["REQUEST_URI"], '?');
     header("Location: " . $currentUrl);
     exit;
 }
 
-// 3. 預設語言為日文 (若無設定過)
+// 🚀 2. 新增：隱藏版切換使用者邏輯 (網址帶入 ?u=2)
+if (isset($_GET['u'])) {
+    $allowedUsers = [1, 2]; // 1 = 你, 2 = 太太
+    if (in_array((int)$_GET['u'], $allowedUsers)) {
+        $_SESSION['user_id'] = (int)$_GET['u'];
+        // 🚀 終極解法：寫入 Cookie，保存 10 年！讓這台手機永遠記住她是誰
+        setcookie('user_id', (int)$_GET['u'], time() + (10 * 365 * 24 * 60 * 60), '/'); 
+    }
+    // 轉址清除參數，保持網址乾淨 (這行保留沒關係，因為已經存入 Cookie 了)
+    $currentUrl = strtok($_SERVER["REQUEST_URI"], '?');
+    header("Location: " . $currentUrl);
+    exit;
+}
+
+// 3. 預設值設定
 if (!isset($_SESSION['target_lang'])) {
     $_SESSION['target_lang'] = 'ja';
 }
 
-// 4. 定義全域常數，讓整個系統隨時知道現在的語境
-define('CURRENT_LANG', $_SESSION['target_lang']); 
-// 設定傳給 TTS API 的語系代碼 (日文: ja-JP, 英文: en-US)
-define('TTS_LANG_CODE', CURRENT_LANG === 'ja' ? 'ja-JP' : 'en-US');
+// 🚀 判斷當前使用者：優先看 Session，沒有的話找 Cookie，最後才預設為 1
+if (!isset($_SESSION['user_id'])) {
+    if (isset($_COOKIE['user_id']) && in_array((int)$_COOKIE['user_id'], [1, 2])) {
+        $_SESSION['user_id'] = (int)$_COOKIE['user_id'];
+    } else {
+        $_SESSION['user_id'] = 1; // 預設你自己
+    }
+}
 
-// 5. 原本的資料庫連線邏輯
+define('CURRENT_LANG', $_SESSION['target_lang']); 
+define('TTS_LANG_CODE', CURRENT_LANG === 'ja' ? 'ja-JP' : 'en-US');
+define('CURRENT_USER_ID', $_SESSION['user_id']);
 $config = require_once __DIR__ . '/config.php';
 
 $dbHost = $config['DB_HOST'] ?? 'localhost'; 

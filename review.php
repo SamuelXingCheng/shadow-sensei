@@ -143,6 +143,9 @@
                 <a href="?<?= http_build_query(array_merge($queryParams ?? [], ['set_lang' => 'ja'])) ?>" style="padding: 4px 10px; text-decoration: none; color: <?= CURRENT_LANG === 'ja' ? 'white' : 'var(--text-muted)' ?>; background: <?= CURRENT_LANG === 'ja' ? 'var(--primary-color)' : 'transparent' ?>; font-weight: <?= CURRENT_LANG === 'ja' ? '600' : '500' ?>;">日文</a>
                 <a href="?<?= http_build_query(array_merge($queryParams ?? [], ['set_lang' => 'en'])) ?>" style="padding: 4px 10px; text-decoration: none; color: <?= CURRENT_LANG === 'en' ? 'white' : 'var(--text-muted)' ?>; background: <?= CURRENT_LANG === 'en' ? 'var(--primary-color)' : 'transparent' ?>; font-weight: <?= CURRENT_LANG === 'en' ? '600' : '500' ?>;">英文</a>
             </div>
+            <div style="display: inline-flex; background: <?= CURRENT_USER_ID === 1 ? '#e3fcef' : '#ffebe6' ?>; color: <?= CURRENT_USER_ID === 1 ? '#006644' : '#de350b' ?>; border-radius: 4px; margin-left: 12px; font-size: 0.8rem; padding: 4px 10px; font-weight: 700; vertical-align: middle; border: 1px solid <?= CURRENT_USER_ID === 1 ? '#00875a' : '#de350b' ?>;">
+                目前身分：<?= CURRENT_USER_ID === 1 ? '信呈' : '倚恩' ?>
+            </div>
         </div>
         <div class="navbar-nav">
             <a href="dashboard.php" class="nav-link">內容解析台</a>

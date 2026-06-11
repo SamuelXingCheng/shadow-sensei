@@ -16,8 +16,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     if ($duration > 5) {
         try {
             // 確保你的 study_logs 表有 target_lang, study_mode, duration_sec 這三個欄位
-            $stmt = $pdo->prepare("INSERT INTO study_logs (target_lang, study_mode, duration_sec) VALUES (?, ?, ?)");
-            $stmt->execute([$lang, $mode, $duration]);
+            $stmt = $pdo->prepare("INSERT INTO study_logs (user_id, target_lang, study_mode, duration_sec) VALUES (?, ?, ?, ?)");
+            $stmt->execute([CURRENT_USER_ID, $lang, $mode, $duration]);
         } catch (Exception $e) {
             error_log("儲存時數失敗: " . $e->getMessage()); // 寫入錯誤日誌方便追蹤
         }
@@ -36,13 +36,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 
     try {
         $stmt = $pdo->prepare("
-            INSERT INTO daily_stats (stat_date, target_lang, study_mode, practiced_count, is_achieved) 
-            VALUES (CURDATE(), ?, ?, 1, 0) 
+            INSERT INTO daily_stats (stat_date, user_id, target_lang, study_mode, practiced_count, is_achieved) 
+            VALUES (CURDATE(), ?, ?, ?, 1, 0) 
             ON DUPLICATE KEY UPDATE 
             practiced_count = practiced_count + 1,
             is_achieved = IF(practiced_count >= 20, 1, is_achieved)
         ");
-        $stmt->execute([$lang, $mode]);
+        $stmt->execute([CURRENT_USER_ID, $lang, $mode]);
     } catch (Exception $e) {
         error_log("儲存日統計失敗: " . $e->getMessage());
     }
@@ -88,34 +88,36 @@ if (!empty($filterLessonIds)) {
 $queryString = http_build_query($queryParams);
 
 try {
-    $stmtModeTime = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND study_mode = ?");
-    $stmtModeTime->execute([CURRENT_LANG, $currentMode]);
+    // 1. 當前模式的累積時數 (加入 AND user_id = ?，後方對齊 3 個參數)
+    $stmtModeTime = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND study_mode = ? AND user_id = ?");
+    $stmtModeTime->execute([CURRENT_LANG, $currentMode, CURRENT_USER_ID]);
     $modeTotalSeconds = (int)$stmtModeTime->fetchColumn();
     $modeTotalHours = floor($modeTotalSeconds / 3600);
     $modeTotalMinutes = floor(($modeTotalSeconds % 3600) / 60);
     $modeTotalTimeDisplay = "{$modeTotalHours}小時 {$modeTotalMinutes}分";
 
-    $stmtOverallTime = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ?");
-    $stmtOverallTime->execute([CURRENT_LANG]);
+    // 2. 長期計畫總時數 (加入 AND user_id = ?，後方對齊 2 個參數)
+    $stmtOverallTime = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND user_id = ?");
+    $stmtOverallTime->execute([CURRENT_LANG, CURRENT_USER_ID]);
     $overallTotalSeconds = (int)$stmtOverallTime->fetchColumn();
     $overallTotalHoursRaw = $overallTotalSeconds / 3600;
     $overallTotalHours = floor($overallTotalHoursRaw);
     
-    // 🚀 3. 修正：精準撈取四大模式的時數，並防止 null 報錯
-    $stmtListenTime = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND study_mode = 'listening'");
-    $stmtListenTime->execute([CURRENT_LANG]);
+    // 3. 四大模式細項時數 (通通加入 AND user_id = ?，後方對齊 2 個參數)
+    $stmtListenTime = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND study_mode = 'listening' AND user_id = ?");
+    $stmtListenTime->execute([CURRENT_LANG, CURRENT_USER_ID]);
     $listenTotalHours = number_format((int)$stmtListenTime->fetchColumn() / 3600, 1);
 
-    $stmtSpeakTime = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND study_mode = 'speaking'");
-    $stmtSpeakTime->execute([CURRENT_LANG]);
+    $stmtSpeakTime = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND study_mode = 'speaking' AND user_id = ?");
+    $stmtSpeakTime->execute([CURRENT_LANG, CURRENT_USER_ID]);
     $speakTotalHours = number_format((int)$stmtSpeakTime->fetchColumn() / 3600, 1);
 
-    $stmtOutputTime = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND study_mode = 'output'");
-    $stmtOutputTime->execute([CURRENT_LANG]);
+    $stmtOutputTime = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND study_mode = 'output' AND user_id = ?");
+    $stmtOutputTime->execute([CURRENT_LANG, CURRENT_USER_ID]);
     $outputTotalHours = number_format((int)$stmtOutputTime->fetchColumn() / 3600, 1);
 
-    $stmtFsiTime = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND study_mode = 'fsi'");
-    $stmtFsiTime->execute([CURRENT_LANG]);
+    $stmtFsiTime = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND study_mode = 'fsi' AND user_id = ?");
+    $stmtFsiTime->execute([CURRENT_LANG, CURRENT_USER_ID]);
     $fsiTotalHours = number_format((int)$stmtFsiTime->fetchColumn() / 3600, 1);
 
     $targetHours = 600;
@@ -123,44 +125,45 @@ try {
     $progressPercent = min(100, round(($overallTotalSeconds / $targetSeconds) * 100, 2));
     $remainingHours = max(0, number_format($targetHours - $overallTotalHoursRaw, 1));
 
+    // 🚀 備註：下方 $stmtTotal (總庫存句子) 屬於全系統共用資產，請「維持原本狀態」，不要加上 user_id 條件喔！
     $stmtTotal = $pdo->prepare("SELECT COUNT(*) FROM sentences WHERE target_lang = ?");
     $stmtTotal->execute([CURRENT_LANG]);
     $statTotal = (int)$stmtTotal->fetchColumn();
 
-    $stmtHist = $pdo->prepare("SELECT COUNT(DISTINCT u.sentence_id) FROM user_progress u INNER JOIN sentences s ON u.sentence_id = s.id WHERE s.target_lang = ?");
-    $stmtHist->execute([CURRENT_LANG]);
+    $stmtHist = $pdo->prepare("SELECT COUNT(DISTINCT u.sentence_id) FROM user_progress u INNER JOIN sentences s ON u.sentence_id = s.id WHERE s.target_lang = ? AND u.user_id = ?");
+    $stmtHist->execute([CURRENT_LANG, CURRENT_USER_ID]);
     $statHist = (int)$stmtHist->fetchColumn();
 
-    $stmtTodayL = $pdo->prepare("SELECT COUNT(DISTINCT u.sentence_id) FROM user_progress u INNER JOIN sentences s ON u.sentence_id = s.id WHERE s.target_lang = ? AND u.review_mode = 'listening' AND DATE(u.last_reviewed_at) = CURDATE()");
-    $stmtTodayL->execute([CURRENT_LANG]);
+    $stmtTodayL = $pdo->prepare("SELECT COUNT(DISTINCT u.sentence_id) FROM user_progress u INNER JOIN sentences s ON u.sentence_id = s.id WHERE s.target_lang = ? AND u.review_mode = 'listening' AND u.user_id = ? AND DATE(u.last_reviewed_at) = CURDATE()");
+    $stmtTodayL->execute([CURRENT_LANG, CURRENT_USER_ID]);
     $statTodayL = (int)$stmtTodayL->fetchColumn();
 
-    $stmtTodayS = $pdo->prepare("SELECT COUNT(DISTINCT u.sentence_id) FROM user_progress u INNER JOIN sentences s ON u.sentence_id = s.id WHERE s.target_lang = ? AND u.review_mode = 'speaking' AND DATE(u.last_reviewed_at) = CURDATE()");
-    $stmtTodayS->execute([CURRENT_LANG]);
+    $stmtTodayS = $pdo->prepare("SELECT COUNT(DISTINCT u.sentence_id) FROM user_progress u INNER JOIN sentences s ON u.sentence_id = s.id WHERE s.target_lang = ? AND u.review_mode = 'speaking' AND u.user_id = ? AND DATE(u.last_reviewed_at) = CURDATE()");
+    $stmtTodayS->execute([CURRENT_LANG, CURRENT_USER_ID]);
     $statTodayS = (int)$stmtTodayS->fetchColumn();
 
-    $stmtTodayO = $pdo->prepare("SELECT COUNT(DISTINCT u.sentence_id) FROM user_progress u INNER JOIN sentences s ON u.sentence_id = s.id WHERE s.target_lang = ? AND u.review_mode = 'output' AND DATE(u.last_reviewed_at) = CURDATE()");
-    $stmtTodayO->execute([CURRENT_LANG]);
+    $stmtTodayO = $pdo->prepare("SELECT COUNT(DISTINCT u.sentence_id) FROM user_progress u INNER JOIN sentences s ON u.sentence_id = s.id WHERE s.target_lang = ? AND u.review_mode = 'output' AND u.user_id = ? AND DATE(u.last_reviewed_at) = CURDATE()");
+    $stmtTodayO->execute([CURRENT_LANG, CURRENT_USER_ID]);
     $statTodayO = (int)$stmtTodayO->fetchColumn();
 
-    $stmtTodayF = $pdo->prepare("SELECT COUNT(DISTINCT u.sentence_id) FROM user_progress u INNER JOIN sentences s ON u.sentence_id = s.id WHERE s.target_lang = ? AND u.review_mode = 'fsi' AND DATE(u.last_reviewed_at) = CURDATE()");
-    $stmtTodayF->execute([CURRENT_LANG]);
+    $stmtTodayF = $pdo->prepare("SELECT COUNT(DISTINCT u.sentence_id) FROM user_progress u INNER JOIN sentences s ON u.sentence_id = s.id WHERE s.target_lang = ? AND u.review_mode = 'fsi' AND u.user_id = ? AND DATE(u.last_reviewed_at) = CURDATE()");
+    $stmtTodayF->execute([CURRENT_LANG, CURRENT_USER_ID]);
     $statTodayF = (int)$stmtTodayF->fetchColumn();
 
-    $stmtTodayTotal = $pdo->prepare("SELECT COUNT(DISTINCT u.sentence_id) FROM user_progress u INNER JOIN sentences s ON u.sentence_id = s.id WHERE s.target_lang = ? AND DATE(u.last_reviewed_at) = CURDATE()");
-    $stmtTodayTotal->execute([CURRENT_LANG]);
+    $stmtTodayTotal = $pdo->prepare("SELECT COUNT(DISTINCT u.sentence_id) FROM user_progress u INNER JOIN sentences s ON u.sentence_id = s.id WHERE s.target_lang = ? AND u.user_id = ? AND DATE(u.last_reviewed_at) = CURDATE()");
+    $stmtTodayTotal->execute([CURRENT_LANG, CURRENT_USER_ID]);
     $statTodayTotal = (int)$stmtTodayTotal->fetchColumn();
 
-    $stmtTodayNew = $pdo->prepare("SELECT COUNT(DISTINCT u.sentence_id) FROM user_progress u INNER JOIN sentences s ON u.sentence_id = s.id WHERE s.target_lang = ? AND u.review_mode = ? AND DATE(u.last_reviewed_at) = CURDATE() AND DATE(u.created_at) = CURDATE()");
-    $stmtTodayNew->execute([CURRENT_LANG, $currentMode]);
+    $stmtTodayNew = $pdo->prepare("SELECT COUNT(DISTINCT u.sentence_id) FROM user_progress u INNER JOIN sentences s ON u.sentence_id = s.id WHERE s.target_lang = ? AND u.review_mode = ? AND u.user_id = ? AND DATE(u.last_reviewed_at) = CURDATE() AND DATE(u.created_at) = CURDATE()");
+    $stmtTodayNew->execute([CURRENT_LANG, $currentMode, CURRENT_USER_ID]);
     $todayNewCount = (int)$stmtTodayNew->fetchColumn();
 
-    $stmtTodayRev = $pdo->prepare("SELECT COUNT(DISTINCT u.sentence_id) FROM user_progress u INNER JOIN sentences s ON u.sentence_id = s.id WHERE s.target_lang = ? AND u.review_mode = ? AND DATE(u.last_reviewed_at) = CURDATE() AND DATE(u.created_at) < CURDATE()");
-    $stmtTodayRev->execute([CURRENT_LANG, $currentMode]);
+    $stmtTodayRev = $pdo->prepare("SELECT COUNT(DISTINCT u.sentence_id) FROM user_progress u INNER JOIN sentences s ON u.sentence_id = s.id WHERE s.target_lang = ? AND u.review_mode = ? AND u.user_id = ? AND DATE(u.last_reviewed_at) = CURDATE() AND DATE(u.created_at) < CURDATE()");
+    $stmtTodayRev->execute([CURRENT_LANG, $currentMode, CURRENT_USER_ID]);
     $todayRevCount = (int)$stmtTodayRev->fetchColumn();
 
-    $stmtStreak = $pdo->prepare("SELECT stat_date FROM daily_stats WHERE target_lang = ? AND study_mode = ? AND is_achieved = 1 ORDER BY stat_date DESC");
-    $stmtStreak->execute([CURRENT_LANG, $currentMode]);
+    $stmtStreak = $pdo->prepare("SELECT stat_date FROM daily_stats WHERE target_lang = ? AND study_mode = ? AND user_id = ? AND is_achieved = 1 ORDER BY stat_date DESC");
+    $stmtStreak->execute([CURRENT_LANG, $currentMode, CURRENT_USER_ID]);
     $achievedDates = $stmtStreak->fetchAll(PDO::FETCH_COLUMN);
 
     $totalAchievedDays = count($achievedDates);
@@ -204,14 +207,16 @@ $lessons = $stmtL->fetchAll();
 
 // 定義各模式的「解鎖門檻 (Prerequisites)」與專屬過濾
 $prereqSql = "";
-if ($currentMode === 'speaking') {
-    // 取消門檻：原本需要聽力練過，現在直接為空，新卡片可直接進入口說
-    $prereqSql = ""; 
+if ($currentMode === 'listening') {
+    // 聽力模式：只抓取一般母句，排除 FSI 變形題
+    $prereqSql = " AND s.is_drill = 0 ";
+} elseif ($currentMode === 'speaking') {
+    // 口說模式：只抓取一般母句，取消聽力門檻，新卡片可直接練習
+    $prereqSql = " AND s.is_drill = 0 "; 
 } elseif ($currentMode === 'output') {
-    // 輸出模式目前依然保留：需要「口說分數 >= 2.5」才能解鎖
-    // (如果你希望輸出模式也完全沒有限制，可以將下方這行也改成 $prereqSql = "";)
-    $prereqSql = " AND EXISTS (SELECT 1 FROM user_progress up_req WHERE up_req.sentence_id = s.id AND up_req.review_mode = 'speaking' AND up_req.ease_factor >= 2.3) ";
+    $prereqSql = " AND s.is_drill = 0 AND EXISTS (SELECT 1 FROM user_progress up_req WHERE up_req.sentence_id = s.id AND up_req.review_mode = 'speaking' AND up_req.ease_factor >= 2.3 AND up_req.user_id = " . CURRENT_USER_ID . ") ";
 } elseif ($currentMode === 'fsi') {
+    // FSI模式：這裡是變形題的唯一主場，只抓取變形題
     $prereqSql = " AND s.is_drill = 1 ";
 }
 
@@ -226,9 +231,9 @@ try {
         SELECT COUNT(DISTINCT s.id) 
         FROM sentences s 
         JOIN user_progress u ON s.id = u.sentence_id 
-        WHERE s.target_lang = ? AND u.review_mode = ? {$lessonFilterSql} {$prereqSql}
+        WHERE s.target_lang = ? AND u.review_mode = ? AND u.user_id = ? {$lessonFilterSql} {$prereqSql}
     ");
-    $stmtLR->execute([CURRENT_LANG, $currentMode]);
+    $stmtLR->execute([CURRENT_LANG, $currentMode, CURRENT_USER_ID]);
     $lessonReviewedCount = (int)$stmtLR->fetchColumn();
 
     // 3. 剩餘未複習新卡片
@@ -239,16 +244,16 @@ try {
         SELECT COUNT(DISTINCT s.id) 
         FROM sentences s 
         JOIN user_progress u ON s.id = u.sentence_id 
-        WHERE s.target_lang = ? AND u.review_mode = ? 
+        WHERE s.target_lang = ? AND u.review_mode = ? AND u.user_id = ?
         AND u.next_review_time <= NOW() 
         {$lessonFilterSql} {$prereqSql}
     ");
-    $stmtDue->execute([CURRENT_LANG, $currentMode]);
+    $stmtDue->execute([CURRENT_LANG, $currentMode, CURRENT_USER_ID]);
     $dueReviewCount = (int)$stmtDue->fetchColumn();
 
     // 4. 撈取今日累積學習時數 (總和)
-    $stmtTodayTime = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND DATE(created_at) = CURDATE()");
-    $stmtTodayTime->execute([CURRENT_LANG]);
+    $stmtTodayTime = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND user_id = ? AND DATE(created_at) = CURDATE()");
+    $stmtTodayTime->execute([CURRENT_LANG, CURRENT_USER_ID]);
     $todaySeconds = (int)$stmtTodayTime->fetchColumn();
     
     $h = str_pad(floor($todaySeconds / 3600), 2, '0', STR_PAD_LEFT);
@@ -262,17 +267,19 @@ try {
 }
 
 try {
-    $sqlReview = "SELECT s.*, u.next_review_time, u.ease_factor, u.interval_days, u.dictation_passed, u.repetitions, u.last_reviewed_at FROM sentences s JOIN user_progress u ON s.id = u.sentence_id AND u.review_mode = ? WHERE u.next_review_time <= NOW() AND s.target_lang = ? {$lessonFilterSql} {$prereqSql} ORDER BY u.next_review_time ASC LIMIT 15";
+    // 撈取應複習的舊卡片 (加入 AND u.user_id = ?)
+    $sqlReview = "SELECT s.*, u.next_review_time, u.ease_factor, u.interval_days, u.dictation_passed, u.repetitions, u.last_reviewed_at FROM sentences s JOIN user_progress u ON s.id = u.sentence_id AND u.review_mode = ? WHERE u.next_review_time <= NOW() AND s.target_lang = ? AND u.user_id = ? {$lessonFilterSql} {$prereqSql} ORDER BY u.next_review_time ASC LIMIT 15";
     $stmt = $pdo->prepare($sqlReview);
-    $stmt->execute([$currentMode, CURRENT_LANG]);
+    $stmt->execute([$currentMode, CURRENT_LANG, CURRENT_USER_ID]);
     $reviewCards = $stmt->fetchAll();
 
     $neededNewCards = 20 - count($reviewCards);
     $newCards = [];
     if ($neededNewCards > 0) {
-        $sqlNew = "SELECT s.*, NULL as next_review_time, NULL as ease_factor, NULL as interval_days, NULL as dictation_passed, NULL as repetitions, NULL as last_reviewed_at FROM sentences s LEFT JOIN user_progress u ON s.id = u.sentence_id AND u.review_mode = ? WHERE u.id IS NULL AND s.target_lang = ? {$lessonFilterSql} {$prereqSql} ORDER BY s.id ASC LIMIT " . (int)$neededNewCards;
+        // 撈取新卡片 (加入 AND u.user_id = ? 到 LEFT JOIN 的條件中)
+        $sqlNew = "SELECT s.*, NULL as next_review_time, NULL as ease_factor, NULL as interval_days, NULL as dictation_passed, NULL as repetitions, NULL as last_reviewed_at FROM sentences s LEFT JOIN user_progress u ON s.id = u.sentence_id AND u.review_mode = ? AND u.user_id = ? WHERE u.id IS NULL AND s.target_lang = ? {$lessonFilterSql} {$prereqSql} ORDER BY s.id ASC LIMIT " . (int)$neededNewCards;
         $stmt = $pdo->prepare($sqlNew);
-        $stmt->execute([$currentMode, CURRENT_LANG]);
+        $stmt->execute([$currentMode, CURRENT_USER_ID, CURRENT_LANG]);
         $newCards = $stmt->fetchAll();
     }
 
