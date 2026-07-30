@@ -142,12 +142,24 @@
                     <div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 6px;">可手動修正辨識錯誤，或刪除已熟悉的內容。</div>
                 </div>
 
+                <?php
+                    // 取得現有的閱讀包清單
+                    $stmtArt = $pdo->prepare("SELECT id, title FROM articles WHERE target_lang = ? ORDER BY id DESC");
+                    $stmtArt->execute([CURRENT_LANG]);
+                    $existingArticles = $stmtArt->fetchAll(PDO::FETCH_ASSOC);
+                ?>
                 <div class="form-group" style="padding:15px; background:#e9f2ff; border-radius:4px; margin-bottom:15px;">
-                    <label class="form-label">建立主恢復閱讀包 (長文解析)</label>
-                    <div class="flex-row">
-                        <input type="text" id="articleTitle" class="input-control" placeholder="為這篇內容命名 (如: 7/30報導)">
-                        <button type="button" class="btn btn-success" onclick="processArticle()">解析並儲存</button>
+                    <label class="form-label">擴充 / 建立主恢復閱讀包 (長文解析)</label>
+                    <div class="flex-row" style="margin-bottom: 8px;">
+                        <select id="articleSelect" class="input-control" style="flex: 1;" onchange="document.getElementById('articleTitle').style.display = (this.value === 'new') ? 'block' : 'none';">
+                            <option value="new">+ 建立新閱讀包</option>
+                            <?php foreach($existingArticles as $art): ?>
+                                <option value="<?= $art['id'] ?>">接續放入：<?= htmlspecialchars($art['title']) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                        <input type="text" id="articleTitle" class="input-control" placeholder="為這篇新內容命名" style="flex: 1;">
                     </div>
+                    <button type="button" class="btn btn-success" style="width: 100%;" onclick="processArticle()">開始解析並寫入</button>
                 </div>
                 
                 <div class="form-group">
@@ -334,7 +346,7 @@
             currentLang: "<?= CURRENT_LANG ?>"
         };
     </script>
-    <script src="dashboard.js"></script>
+    <script src="dashboard.js?v=<?= time() ?>"></script>
 
     <script>
         // 儲存輸入的情境紀錄到 LocalStorage

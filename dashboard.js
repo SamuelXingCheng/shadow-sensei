@@ -155,30 +155,56 @@ function routeToAction(actionType) {
 }
 
 function processArticle() {
-    const extractedTextEl = document.getElementById('extractedText');
-    const base64Data = extractedTextEl.dataset.base64;
-    const mimeType = extractedTextEl.dataset.mime;
+    const textContent = document.getElementById('extractedText').value.trim();
+    const articleId = document.getElementById('articleSelect').value;
     const title = document.getElementById('articleTitle').value.trim();
 
-    if (!title) return alert("請輸入文章名稱");
-    if (!base64Data) return alert("未偵測到圖片資料，請重新上傳");
-    showLoading();
+    if (articleId === 'new' && !title) return alert("請輸入新文章名稱");
+    if (!textContent) return alert("未偵測到文字資料，請確認編輯框內有內容");
+
+    // === UI 反饋升級：顯示詳細進度 ===
+    const overlay = document.getElementById('loadingOverlay');
+    overlay.style.display = 'flex';
+    overlay.innerHTML = `
+        <div class="spinner"></div>
+        <div id="loadingStatus" style="font-size: 1.1rem; font-weight: 600; color: var(--primary-color); margin-top:15px; text-align:center; line-height: 1.6;">
+            (1/3) 正在準備發送資料...<br>
+            <span style="font-size: 0.85rem; color: var(--text-muted);">本次解析字數：${textContent.length} 字</span>
+        </div>
+        <button onclick="window.location.reload()" class="btn btn-secondary" style="margin-top: 24px; padding: 6px 12px; font-size: 0.85rem;">取消並重新整理</button>
+    `;
 
     const fd = new FormData();
     fd.append('action', 'parse_article');
-    fd.append('image_base64', base64Data);
-    fd.append('mime_type', mimeType);
+    fd.append('text_content', textContent);
+    fd.append('article_id', articleId); 
     fd.append('title', title);
 
+    // 狀態更新
+    document.getElementById('loadingStatus').innerHTML = "(2/3) 資料已送出，等待 AI 處理中...<br><span style='font-size: 0.85rem; color: var(--text-muted);'>這需要大量的運算，可能耗時 30 至 90 秒，請勿關閉視窗。</span>";
+
     fetch('api_article.php', { method: 'POST', body: fd })
-        .then(r => r.json())
-        .then(data => {
-            document.getElementById('loadingOverlay').style.display = 'none';
-            if(data.success) {
-                alert("閱讀包建立成功！");
-                window.location.href = 'reading.php';
-            } else {
-                alert("錯誤：" + data.error);
+        .then(async r => {
+            document.getElementById('loadingStatus').innerHTML = "(3/3) 伺服器已回應，正在處理結果...";
+            const text = await r.text(); 
+            try {
+                return JSON.parse(text);
+            } catch(e) {
+                console.error("【伺服器原始回應】:", text);
+                throw new Error("伺服器回應異常，可能是文章太長導致 PHP 崩潰，請按 F12 查看 Console。");
             }
+        })
+        .then(data => {
+            if(data.success) {
+                alert("閱讀包處理成功！");
+                window.location.href = 'reading.php' + (articleId !== 'new' ? '?article_id=' + articleId : '');
+            } else {
+                overlay.style.display = 'none';
+                alert("處理失敗：" + data.error);
+            }
+        })
+        .catch(err => {
+            overlay.style.display = 'none';
+            alert("發生錯誤：" + err.message);
         });
 }

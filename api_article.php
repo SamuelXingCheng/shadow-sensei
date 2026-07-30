@@ -6,30 +6,59 @@ $aiService = new AiService($config);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($_POST['action'] === 'parse_article') {
+        set_time_limit(150); 
         try {
-            $base64 = explode(',', $_POST['image_base64'])[1] ?? $_POST['image_base64'];
+            $textContent = $_POST['text_content'] ?? '';
+            $articleId = $_POST['article_id'] ?? 'new';
+            $title = trim($_POST['title'] ?? '');
             
-            // 撈取專屬發音記憶字典
+            if (empty($textContent)) throw new Exception("未接收到文字內容");
+
+            // 1. 撈取專屬發音記憶字典
             $dict = $pdo->query("SELECT kanji, correct_reading FROM custom_pronunciations WHERE target_lang = '".CURRENT_LANG."'")->fetchAll(PDO::FETCH_KEY_PAIR);
             
-            // 呼叫我們剛剛在 AiService 擴充的函數
-            $sentences = $aiService->extractAndParseArticleImage($base64, $_POST['mime_type'], $dict);
+            // 💡 關鍵修復 1：解除 PHP Session 鎖定！
+            // 讓耗時的 AI 運算不會卡住伺服器，允許使用者開啟其他分頁或重新整理
+            if (session_status() === PHP_SESSION_ACTIVE) {
+                session_write_close();
+            }
+            
+            // 2. 呼叫【純文字】解析引擎
+            $sentences = $aiService->extractAndParseArticleText($textContent, $dict);
+            
+            // 💡 關鍵修復 2：嚴格確保 AI 回傳的是陣列，防止 foreach 報錯導致伺服器 500 當機
+            if (!is_array($sentences) || empty($sentences)) {
+                throw new Exception("AI 回傳了無法辨識的格式，請檢查文字是否過長或包含特殊符號。");
+            }
             
             $pdo->beginTransaction();
-            $stmt = $pdo->prepare("INSERT INTO articles (target_lang, title) VALUES (?, ?)");
-            $stmt->execute([CURRENT_LANG, $_POST['title']]);
-            $articleId = $pdo->lastInsertId();
+            
+            if ($articleId === 'new') {
+                if (empty($title)) throw new Exception("請提供新書籍的標題");
+                $stmt = $pdo->prepare("INSERT INTO articles (target_lang, title) VALUES (?, ?)");
+                $stmt->execute([CURRENT_LANG, $title]);
+                $articleId = $pdo->lastInsertId();
+                $currentMaxSort = 0;
+            } else {
+                $articleId = (int)$articleId;
+                $stmtSort = $pdo->prepare("SELECT MAX(sort_order) FROM article_sentences WHERE article_id = ?");
+                $stmtSort->execute([$articleId]);
+                $currentMaxSort = (int)$stmtSort->fetchColumn();
+            }
             
             $stmtSent = $pdo->prepare("INSERT INTO article_sentences (article_id, jp_html, jp_plain, tw_translation, sort_order) VALUES (?, ?, ?, ?, ?)");
-            foreach ($sentences as $idx => $s) {
-                $stmtSent->execute([$articleId, $s['jp_html'], $s['jp_plain'], $s['tw'], $idx]);
+            foreach ($sentences as $s) {
+                $currentMaxSort++;
+                $stmtSent->execute([$articleId, $s['jp_html'], $s['jp_plain'], $s['tw'], $currentMaxSort]);
             }
+            
             $pdo->commit();
             echo json_encode(['success' => true]);
         } catch (Exception $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
             echo json_encode(['error' => $e->getMessage()]);
         }
-    } 
+    }
     elseif ($_POST['action'] === 'update_ruby') {
         try {
             $pdo->beginTransaction();

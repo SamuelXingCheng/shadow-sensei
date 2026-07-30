@@ -240,7 +240,7 @@ PROMPT;
     }
 
     /**
-     * 新增功能：長文圖片辨識與主恢復專屬解析 (含自訂發音字典)
+     * 新增功能：長文圖片辨識與主恢復專屬解析 (含自訂發音字典與經節判斷)
      */
     public function extractAndParseArticleImage($base64Image, $mimeType, $customDict = []) {
         if (empty($this->apiKey)) throw new Exception("找不到 Gemini API Key。");
@@ -260,13 +260,17 @@ PROMPT;
 【嚴格翻譯與拼音標準 (CRITICAL)】
 1. 中文翻譯必須嚴格遵循「主恢復」及「聖經恢復本」的專有名詞 (如：神、靈、經綸、召會、分賜等)。
 2. 每個漢字都必須使用 HTML 的 <ruby> 標籤標註平假名。
+3. 【經節出處極重要規則 (CRITICAL)】：
+   - 圖片中位於句首的「經節出處」必須【完整且強制保留】，絕對不可刪除！
+   - 包括包含書卷名與章節者（例如：「ローマ 6:19」），或是省略書卷名僅有章節者（例如：「8:11」），都請務必保留在句首（例如：「ローマ 6:19 今や自分の...」、「8:11 そして、イエスを...」）。
+   - 但是，若是一般句子【句尾括號內】附帶的參考引經（例如：...です。(ローマ 6:19)），這種括號則直接刪除不保留。
 {$dictPrompt}
 
 請嚴格回傳以下 JSON 陣列格式：
 [
   {
-    "jp_html": "含 ruby 的日文單句",
-    "jp_plain": "純文字日文單句",
+    "jp_html": "含 ruby 的日文單句（必須包含句首經節出處）",
+    "jp_plain": "純文字日文單句（必須包含句首經節出處）",
     "tw": "符合主恢復用語的中文翻譯"
   }
 ]
@@ -291,11 +295,93 @@ PROMPT;
         $responseData = json_decode($response, true);
         $rawText = $responseData['candidates'][0]['content']['parts'][0]['text'] ?? '[]';
         
-        // 防呆：聰明移除 AI 偶爾亂加的 Markdown 標記
         $rawText = preg_replace('/^[`]{3}(?:json)?\s*/i', '', trim($rawText));
         $rawText = preg_replace('/\s*[`]{3}$/', '', $rawText);
         
         return json_decode(trim($rawText), true);
+    }
+
+    /**
+     * 升級功能：將純文字解析為「書籍閱讀」專屬的長文格式 (速度更快、相容使用者編輯)
+     */
+    public function extractAndParseArticleText($textContent, $customDict = []) {
+        if (empty($this->apiKey)) throw new Exception("找不到 Gemini API Key。");
+
+        $dictPrompt = "";
+        if (!empty($customDict)) {
+            $dictPrompt = "【專屬發音強制規則 (CRITICAL)】\n若遇到以下漢字，請務必標註指定的平假名拼音：\n";
+            foreach ($customDict as $kanji => $reading) {
+                $dictPrompt .= "- 「{$kanji}」請標音為「{$reading}」\n";
+            }
+        }
+
+        $prompt = <<<PROMPT
+你是一個精通日文與繁體中文，且熟悉「主恢復」真理的翻譯專家。
+請將以下這段日文文本「一句一句」拆解。
+
+【嚴格標音規則 (CRITICAL)】
+1. 【絕對禁止】使用括號或半形括號來標示讀音（嚴禁寫成：神(かみ) 或 神（かみ））。
+2. 所有漢字必須且只能使用 HTML 的 `<ruby>` 與 `<rt>` 標籤標註平假名。
+3. 必須「逐字」標示，一個漢字配一個標籤。例如「漢字」必須精準地分開寫成 `<ruby>漢<rt>かん</rt></ruby><ruby>字<rt>じ</rt></ruby>`，嚴禁把多個漢字包在同一個標籤內！
+
+【經文處理規則 (CRITICAL)】
+1. 若文本中遇到「經節出處」(如：ローマ 6:19 或 8:11)，請務必保留在句首，絕對不可刪除！
+2. 若是句尾括號內的參考引經(如：(ローマ 6:19))，則請刪除該括號不保留。
+{$dictPrompt}
+
+【待解析文本】：
+{$textContent}
+
+請直接回傳 JSON 陣列格式：
+[
+  {
+    "jp_html": "含 ruby 的單句",
+    "jp_plain": "純文字單句",
+    "tw": "繁體中文翻譯"
+  }
+]
+PROMPT;
+
+        $url = "https://generativelanguage.googleapis.com/v1beta/models/{$this->model}:generateContent?key=" . $this->apiKey;
+        $data = [
+            "contents" => [["parts" => [["text" => $prompt]]]],
+            "generationConfig" => ["temperature" => 0.2, "responseMimeType" => "application/json"]
+        ];
+
+        $ch = curl_init($url);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_POST, true);
+        curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
+        curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
+        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+        // 💡 關鍵修正：給 cURL 充足的 120 秒，避免太早斷線
+        curl_setopt($ch, CURLOPT_TIMEOUT, 120); 
+        
+        $response = curl_exec($ch);
+        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curlError = curl_error($ch);
+        curl_close($ch);
+        
+        if ($response === false) {
+            throw new Exception("cURL 連線超時或失敗: " . $curlError);
+        }
+
+        if ($httpCode !== 200) {
+            throw new Exception("API 連線失敗 (HTTP {$httpCode})：{$response}");
+        }
+
+        $responseData = json_decode($response, true);
+        $rawText = $responseData['candidates'][0]['content']['parts'][0]['text'] ?? '[]';
+        
+        $rawText = preg_replace('/^[`]{3}(?:json)?\s*/i', '', trim($rawText));
+        $rawText = preg_replace('/\s*[`]{3}$/', '', $rawText);
+        
+        $result = json_decode(trim($rawText), true);
+        if (json_last_error() !== JSON_ERROR_NONE) {
+            throw new Exception("JSON 格式解析失敗：" . json_last_error_msg() . " 原始字串: " . $rawText);
+        }
+        
+        return $result;
     }
 
     /**
