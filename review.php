@@ -132,6 +132,43 @@
             .instruction { position: static; margin-bottom: 10px; text-align: center; }
             .history-badge { position: static; display: inline-block; margin-bottom: 15px; }
         }
+        /* --- 深度解析彈出視窗的專屬美化 --- */
+        #grammarContent {
+            line-height: 1.7;
+            font-size: 0.95rem;
+            color: var(--text-main);
+        }
+        /* 標題加上底線與顏色，區分段落 */
+        #grammarContent h1, #grammarContent h2, #grammarContent h3, #grammarContent h4 {
+            color: var(--primary-color);
+            border-bottom: 1px solid var(--border-color);
+            padding-bottom: 6px;
+            margin-top: 1.5em;
+            margin-bottom: 0.8em;
+            font-size: 1.1rem;
+        }
+        /* 讓 AI 標註的粗體字自動變成主色調，一眼抓出重點 */
+        #grammarContent strong {
+            color: var(--primary-color);
+            font-weight: 700;
+        }
+        /* 調整清單的縮排與間距，避免文字擠在一起 */
+        #grammarContent ul, #grammarContent ol {
+            padding-left: 24px;
+            margin-bottom: 1em;
+        }
+        #grammarContent li {
+            margin-bottom: 8px;
+        }
+        /* 針對日文單字可能出現的引號或反白做處理 */
+        #grammarContent code {
+            background: var(--light-bg-1);
+            color: var(--danger-color);
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-family: inherit;
+            font-size: 0.9em;
+        }
     </style>
 </head>
 <body ontouchstart=""> 
@@ -335,9 +372,12 @@
             <div class="content-tw" id="ui-tw"></div>
             
             <div class="tool-bar" onclick="event.stopPropagation()">
+                
+                
                 <button class="btn-tool" onclick="playAudio(1.0)">原音播放</button>
                 <button class="btn-tool" onclick="playAudio(0.75)">慢速播放</button>
                 <button class="btn-tool btn-record" id="btn-record" onclick="toggleRecord()">開始錄音</button>
+                <button class="btn-tool" onclick="triggerGrammarAnalysis(event)" style="border-color: var(--primary-color); color: var(--primary-color);">深度解析</button>
             </div>
 
             <div id="segment-container" class="segment-container" onclick="event.stopPropagation()"></div>
@@ -359,6 +399,19 @@
 
         <div class="skip-panel" id="skip-panel">
             <button class="btn-skip" onclick="skipCard(event)">跳過此題 (不計入紀錄)</button>
+        </div>
+    </div>
+    <div id="grammarModal" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.7); z-index:9999; align-items:center; justify-content:center; backdrop-filter: blur(3px);" onclick="closeGrammarModal()">
+        <div style="background:var(--card-bg); width:90%; max-width:650px; max-height:85vh; border-radius:8px; padding:24px; overflow-y:auto; border: 1px solid var(--border-color); box-shadow:0 10px 25px rgba(0,0,0,0.5);" onclick="event.stopPropagation()">
+            <h3 style="margin-top:0; color:var(--primary-color); border-bottom:1px dashed var(--border-color); padding-bottom:12px;">深度文法解析</h3>
+            
+            <div id="grammarContent" style="line-height:1.8; color:var(--text-main); font-size:0.95rem; margin-bottom: 20px;">
+                載入中...
+            </div>
+            
+            <button onclick="closeGrammarModal()" style="width:100%; padding:12px; background:var(--primary-color); color:#fff; border:none; border-radius:4px; cursor:pointer; font-weight:bold; font-size: 1rem; transition: filter 0.2s;">
+                關閉解析
+            </button>
         </div>
     </div>
 
@@ -383,7 +436,67 @@
             lessonNewLeft: <?= $lessonNewRemaining ?? 0 ?>,
             lessonDueLeft: <?= $dueReviewCount ?? 0 ?>
         };
+        // ================== 新增的 JS 函數開始 ==================
+        
+        // 用來記錄「打開解析前，計時器是否正在運作」
+        let isTimerAutoPaused = false;
+
+        // 關閉解析視窗
+        function closeGrammarModal() {
+            document.getElementById('grammarModal').style.display = 'none';
+            
+            // 如果剛才是系統自動幫您暫停的，關閉視窗時就自動恢復計時
+            if (isTimerAutoPaused && typeof startTimer === 'function') {
+                startTimer();
+                isTimerAutoPaused = false;
+            }
+        }
+
+        // 觸發並取得深度文法解析
+        async function triggerGrammarAnalysis(event) {
+            if (event) event.stopPropagation(); // 防止點擊事件穿透翻轉卡片
+            
+            // 判斷目前的計時器是否正在運作中 (檢查暫停按鈕是否顯示)
+            const btnPause = document.getElementById('btnPauseTimer');
+            if (btnPause && window.getComputedStyle(btnPause).display !== 'none') {
+                isTimerAutoPaused = true;
+                if (typeof pauseTimer === 'function') pauseTimer();
+            } else {
+                isTimerAutoPaused = false;
+            }
+            
+            // 從全域變數取得當前卡片的 ID
+            let idx = typeof currentIndex !== 'undefined' ? currentIndex : 0;
+            if (!AppConfig.sentences || AppConfig.sentences.length === 0) return;
+            
+            const sentenceId = AppConfig.sentences[idx].id;
+            
+            const modal = document.getElementById('grammarModal');
+            const contentDiv = document.getElementById('grammarContent');
+            
+            modal.style.display = 'flex';
+            contentDiv.innerHTML = '<div style="text-align:center; padding:30px; color:var(--text-muted);">系統正在為您調閱解析...<br>(首次生成約需 5 至 10 秒，後續將瞬間讀取)</div>';
+
+            const formData = new FormData();
+            formData.append('action', 'get_grammar_analysis');
+            formData.append('sentence_id', sentenceId);
+
+            try {
+                const res = await fetch('api.php', { method: 'POST', body: formData });
+                const data = await res.json();
+                
+                if (data.success) {
+                    contentDiv.innerHTML = data.analysis;
+                } else {
+                    contentDiv.innerHTML = `<div style="color:var(--danger-color); text-align:center;">生成失敗：${data.error}</div>`;
+                }
+            } catch (err) {
+                contentDiv.innerHTML = `<div style="color:var(--danger-color); text-align:center;">通訊異常，請檢查網路連線。</div>`;
+                console.error(err);
+            }
+        }
     </script>
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
     <script src="review.js?v=<?= time() ?>"></script>
 </body>
 </html>

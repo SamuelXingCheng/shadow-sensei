@@ -684,4 +684,36 @@ PROMPT;
         if (is_array($response)) return $response;
         throw new Exception("AI 生成題目失敗，回傳格式無法解析。");
     }
+
+/**
+     * 智能複習：生成深度文法解析 (商務專業風格)
+     */
+    public function generateGrammarAnalysis($sentence) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+
+        $prompt = <<<PROMPT
+你是一位資深的日語文法大師。請為以下句子生成深度的「文法解析」。
+
+【目標句子】
+"{$sentence}"
+
+【輸出要求】
+請嚴格按照以下格式，以繁體中文撰寫。絕對不可包含任何表情符號 (Emoji)。請將結果包裝在 JSON 格式中回傳。
+
+[輸出結構範例]
+1. 句子拆解與單字（詞性與讀音）
+(在此逐字拆解，例如：お振り込み（おふりこみ）：【名詞】轉帳...)
+を：【助詞】...
+
+2. 核心文法大剖析
+(在此詳細剖析核心文法結構、動詞變化規則與語感細節...)
+
+【JSON 格式限制】
+{
+  "analysis_text": "請將完整的解析內容 (包含 1 與 2 的區塊) 填入這個字串中，可以使用 \\n 來換行排版。"
+}
+PROMPT;
+
+        return $this->callGeminiApi($prompt);
+    }
 }

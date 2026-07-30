@@ -14,6 +14,54 @@ header('Content-Type: application/json; charset=utf-8');
 // 1. 引入資料庫連線
 require_once 'db.php';
 
+// =================================================================
+// 模組 A：處理深度文法解析請求
+// =================================================================
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'get_grammar_analysis') {
+    try {
+        require_once 'config.php';
+        require_once 'AiService.php';
+
+        $sentenceId = (int)$_POST['sentence_id'];
+        
+        // 1. 查詢資料庫是否已經有這張卡片的解析
+        $stmt = $pdo->prepare("SELECT jp_plain, ai_grammar_analysis FROM sentences WHERE id = ?");
+        $stmt->execute([$sentenceId]);
+        $sentence = $stmt->fetch(PDO::FETCH_ASSOC);
+
+        if (!$sentence) throw new Exception("找不到該句子資料。");
+
+        // 2. 如果已經有快取，直接回傳 (秒開)
+        if (!empty($sentence['ai_grammar_analysis'])) {
+            echo json_encode(['success' => true, 'analysis' => $sentence['ai_grammar_analysis']]);
+            exit;
+        }
+
+        // 3. 如果沒有，呼叫 AI 生成
+        $config = require 'config.php';
+        $ai = new AiService($config);
+        $result = $ai->generateGrammarAnalysis($sentence['jp_plain']);
+        
+        if (!isset($result['analysis_text'])) throw new Exception("AI 回傳格式異常。");
+        
+        // 處理換行符號以符合 HTML 顯示
+        $analysisHtml = nl2br(htmlspecialchars($result['analysis_text'])); 
+
+        // 4. 存入資料庫以便下次使用
+        $updateStmt = $pdo->prepare("UPDATE sentences SET ai_grammar_analysis = ? WHERE id = ?");
+        $updateStmt->execute([$analysisHtml, $sentenceId]);
+
+        echo json_encode(['success' => true, 'analysis' => $analysisHtml]);
+    } catch (Exception $e) {
+        echo json_encode(['success' => false, 'error' => $e->getMessage()]);
+    }
+    exit;
+}
+
+// =================================================================
+// 模組 B：處理 Google TTS 語音生成請求
+// =================================================================
+
 // 2. 讀取 .env
 $envFile = __DIR__ . '/.env';
 if (!file_exists($envFile)) {
@@ -62,16 +110,12 @@ try {
     $stmt->execute([$hash]);
     $cacheRecord = $stmt->fetch(PDO::FETCH_ASSOC);
 
-    // 🚀 雙重防護：只要實體檔案存在，就視為快取命中，絕對不呼叫 API
+    // 雙重防護：只要實體檔案存在，就視為快取命中，絕對不呼叫 API
     if (file_exists($filepath)) {
-        
-        // 若實體檔案存在，但資料庫沒紀錄，則自動補齊關聯
         if (!$cacheRecord) {
             $insertStmt = $pdo->prepare("INSERT IGNORE INTO audio_cache (text_hash, plain_text, file_path) VALUES (?, ?, ?)");
             $insertStmt->execute([$hash, $text, $filepath]);
         }
-        
-        // 光速回傳，標示為使用快取 (cached: true)
         echo json_encode([
             'success' => true,
             'cached' => true,
@@ -100,12 +144,8 @@ try {
     curl_setopt($ch, CURLOPT_POST, true);
     curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
     curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
-    
-    // 略過 SSL 憑證檢查
     curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
     curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
-    
-    // 加入連線超時防護 (15秒)，避免 API 異常導致伺服器資源卡死
     curl_setopt($ch, CURLOPT_TIMEOUT, 15);
     
     $response = curl_exec($ch);
@@ -119,10 +159,7 @@ try {
 
     $result = json_decode($response, true);
     if (isset($result['audioContent'])) {
-        // 將二進位音檔寫入實體檔案
         file_put_contents($filepath, base64_decode($result['audioContent']));
-        
-        // 寫入資料庫快取紀錄
         $insertStmt = $pdo->prepare("INSERT IGNORE INTO audio_cache (text_hash, plain_text, file_path) VALUES (?, ?, ?)");
         $insertStmt->execute([$hash, $text, $filepath]);
         
