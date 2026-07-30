@@ -240,6 +240,65 @@ PROMPT;
     }
 
     /**
+     * 新增功能：長文圖片辨識與主恢復專屬解析 (含自訂發音字典)
+     */
+    public function extractAndParseArticleImage($base64Image, $mimeType, $customDict = []) {
+        if (empty($this->apiKey)) throw new Exception("找不到 Gemini API Key。");
+
+        $dictPrompt = "";
+        if (!empty($customDict)) {
+            $dictPrompt = "【專屬發音強制規則 (CRITICAL)】\n若遇到以下漢字，請務必標註指定的平假名拼音：\n";
+            foreach ($customDict as $kanji => $reading) {
+                $dictPrompt .= "- 「{$kanji}」請標音為「{$reading}」\n";
+            }
+        }
+
+        $prompt = <<<PROMPT
+你是一個精通日文與繁體中文，且非常熟悉「主恢復」真理與專有名詞的專家。
+請辨識這張圖片中的日文文章，並將其「一句一句」拆解。
+
+【嚴格翻譯與拼音標準 (CRITICAL)】
+1. 中文翻譯必須嚴格遵循「主恢復」及「聖經恢復本」的專有名詞 (如：神、靈、經綸、召會、分賜等)。
+2. 每個漢字都必須使用 HTML 的 <ruby> 標籤標註平假名。
+{$dictPrompt}
+
+請嚴格回傳以下 JSON 陣列格式：
+[
+  {
+    "jp_html": "含 ruby 的日文單句",
+    "jp_plain": "純文字日文單句",
+    "tw": "符合主恢復用語的中文翻譯"
+  }
+]
+PROMPT;
+
+        $url = "https://generativelanguage.googleapis.com/v1beta/models/{$this->model}:generateContent?key=" . $this->apiKey;
+        $data = [
+            "contents" => [["parts" => [["text" => $prompt], ["inlineData" => ["mimeType" => $mimeType, "data" => $base64Image]]]]],
+            "generationConfig" => ["temperature" => 0.2, "responseMimeType" => "application/json"]
+        ];
+
+        $ch = curl_init($url);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_POST, true);
+        curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
+        curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
+        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+        
+        $response = curl_exec($ch);
+        curl_close($ch);
+        
+        $responseData = json_decode($response, true);
+        $rawText = $responseData['candidates'][0]['content']['parts'][0]['text'] ?? '[]';
+        
+        // 防呆：聰明移除 AI 偶爾亂加的 Markdown 標記
+        $rawText = preg_replace('/^[`]{3}(?:json)?\s*/i', '', trim($rawText));
+        $rawText = preg_replace('/\s*[`]{3}$/', '', $rawText);
+        
+        return json_decode(trim($rawText), true);
+    }
+
+    /**
      * 底層共用的 API 呼叫方法 (處理純文字 prompt)
      */
     private function callGeminiApi($prompt) {
@@ -712,6 +771,45 @@ PROMPT;
 {
   "analysis_text": "請將完整的解析內容 (包含 1 與 2 的區塊) 填入這個字串中，可以使用 \\n 來換行排版。"
 }
+PROMPT;
+
+        return $this->callGeminiApi($prompt);
+    }
+
+    /**
+     * 書籍閱讀專用：深度解析 (以完整句子為主，加入行內重點標註)
+     */
+    public function generateArticleSentenceAnalysis($sentence) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+
+        $prompt = <<<PROMPT
+你是一位資深的日語文法大師與「主恢復」真理專家。請為以下這句取自屬靈書報的句子，進行易於閱讀的重點解析。
+
+【目標句子】
+"{$sentence}"
+
+【輸出要求】
+使用者希望「以完整句子為主視覺」，並且在原句中直接畫底線標註重點單字與簡短中文解釋。
+請嚴格以繁體中文撰寫，並包裝在以下的 JSON 格式中回傳：
+
+{
+  "translation": "主恢復觀點的精準繁體中文翻譯",
+  "annotated_jp_html": "帶有標音與重點標記的日文原句（請參照下方規則）",
+  "overall_grammar": "整句核心文法、語境或真理意涵總結 (簡短1-2句話)",
+  "key_points": [
+    {
+      "phrase": "重要片語或單字 (例: キリスト・イエスの中に存在する)",
+      "explanation": "詳細的文法或真理意涵解釋"
+    }
+  ]
+}
+
+【annotated_jp_html 標記規則 (CRITICAL)】
+1. 必須是完整的日文原句。
+2. 所有漢字必須使用 <ruby>漢字<rt>讀音</rt></ruby> 標示平假名。
+3. 挑選 2 到 4 個重點單字或片語（如「しかし」、「キリスト・イエスの中に存在する」），使用以下 HTML 格式將其包起來，藉此產生底線與旁邊的中文小字：
+   <span class='highlight-phrase'>日文重點片語<span class='phrase-mean'>簡短中文翻譯</span></span>
+   範例：<span class='highlight-phrase'>しかし<span class='phrase-mean'>但是</span></span>
 PROMPT;
 
         return $this->callGeminiApi($prompt);

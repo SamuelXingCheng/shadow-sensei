@@ -93,6 +93,10 @@ function previewAndProcessImage(input) {
         reader.onload = function(e) {
             showLoading();
             
+            // 💡 加入這兩行暫存圖片資料
+            document.getElementById('extractedText').dataset.base64 = e.target.result;
+            document.getElementById('extractedText').dataset.mime = file.type;
+            
             const formData = new FormData();
             formData.append('action', 'ocr');
             formData.append('image_base64', e.target.result);
@@ -148,4 +152,33 @@ function routeToAction(actionType) {
     }
 
     document.getElementById('routingForm').submit();
+}
+
+function processArticle() {
+    const extractedTextEl = document.getElementById('extractedText');
+    const base64Data = extractedTextEl.dataset.base64;
+    const mimeType = extractedTextEl.dataset.mime;
+    const title = document.getElementById('articleTitle').value.trim();
+
+    if (!title) return alert("請輸入文章名稱");
+    if (!base64Data) return alert("未偵測到圖片資料，請重新上傳");
+    showLoading();
+
+    const fd = new FormData();
+    fd.append('action', 'parse_article');
+    fd.append('image_base64', base64Data);
+    fd.append('mime_type', mimeType);
+    fd.append('title', title);
+
+    fetch('api_article.php', { method: 'POST', body: fd })
+        .then(r => r.json())
+        .then(data => {
+            document.getElementById('loadingOverlay').style.display = 'none';
+            if(data.success) {
+                alert("閱讀包建立成功！");
+                window.location.href = 'reading.php';
+            } else {
+                alert("錯誤：" + data.error);
+            }
+        });
 }

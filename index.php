@@ -168,7 +168,7 @@ if ($currentLessonId > 0) {
             <a href="waitlist.php" class="nav-link">待歸檔清單<span class="badge"><?= $waitlistCount ?></span></a>
             <a href="mock_test.php" class="nav-link">模擬考測驗</a>
             <a href="review.php" class="nav-link">智能複習</a>
-            <a href="vocab_manager.php" class="nav-link">單字管理</a>
+            <a href="reading.php" class="nav-link">書籍閱讀</a>
             <a href="audio_manager.php" class="nav-link">句子管理</a>
         </div>
     </nav>

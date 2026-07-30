@@ -169,6 +169,14 @@
             font-family: inherit;
             font-size: 0.9em;
         }
+
+        /* --- 深度解析彈出視窗的專屬美化 --- */
+        #analysisContent { line-height: 1.7; font-size: 0.95rem; color: var(--text-main); }
+        #analysisContent h1, #analysisContent h2, #analysisContent h3, #analysisContent h4 { color: var(--primary-color); border-bottom: 1px solid var(--border-color); padding-bottom: 6px; margin-top: 1.5em; margin-bottom: 0.8em; font-size: 1.1rem; }
+        #analysisContent strong { color: var(--primary-color); font-weight: 700; }
+        #analysisContent ul, #analysisContent ol { padding-left: 24px; margin-bottom: 1em; }
+        #analysisContent li { margin-bottom: 8px; }
+        #analysisContent code { background: #2c2c2c; color: var(--danger-color); padding: 2px 6px; border-radius: 4px; font-family: inherit; font-size: 0.9em; }
     </style>
 </head>
 <body ontouchstart=""> 
@@ -189,7 +197,7 @@
             <a href="waitlist.php" class="nav-link">待歸檔清單<span class="badge"><?= $waitlistCount ?></span></a>
             <a href="index.php" class="nav-link">逐句特訓</a>
             <a href="review.php" class="nav-link active">智能複習</a>
-            <a href="vocab_manager.php" class="nav-link">單字管理</a>
+            <a href="reading.php" class="nav-link">書籍閱讀</a>
             <a href="audio_manager.php" class="nav-link">句子管理</a>
         </div>
     </nav>

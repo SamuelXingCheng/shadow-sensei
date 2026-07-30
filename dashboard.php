@@ -103,7 +103,7 @@
             <a href="waitlist.php" class="nav-link">待歸檔清單<span class="badge"><?= $waitlistCount ?></span></a>
             <a href="index.php" class="nav-link">逐句特訓</a>
             <a href="review.php" class="nav-link">智能複習</a>
-            <a href="vocab_manager.php" class="nav-link">單字管理</a>
+            <a href="reading.php" class="nav-link">書籍閱讀</a>
             <a href="audio_manager.php" class="nav-link">句子管理</a>
         </div>
     </nav>
@@ -140,6 +140,14 @@
                     <label class="form-label">步驟二：資料核對與編輯</label>
                     <textarea id="extractedText" class="input-control" rows="5"><?= htmlspecialchars($preservedExtractedText, ENT_QUOTES, 'UTF-8') ?></textarea>
                     <div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 6px;">可手動修正辨識錯誤，或刪除已熟悉的內容。</div>
+                </div>
+
+                <div class="form-group" style="padding:15px; background:#e9f2ff; border-radius:4px; margin-bottom:15px;">
+                    <label class="form-label">建立主恢復閱讀包 (長文解析)</label>
+                    <div class="flex-row">
+                        <input type="text" id="articleTitle" class="input-control" placeholder="為這篇內容命名 (如: 7/30報導)">
+                        <button type="button" class="btn btn-success" onclick="processArticle()">解析並儲存</button>
+                    </div>
                 </div>
                 
                 <div class="form-group">
