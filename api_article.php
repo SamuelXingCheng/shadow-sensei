@@ -46,8 +46,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $currentMaxSort = (int)$stmtSort->fetchColumn();
             }
             
+            $stmtCheck = $pdo->prepare("SELECT id FROM article_sentences WHERE article_id = ? AND jp_plain = ?");
             $stmtSent = $pdo->prepare("INSERT INTO article_sentences (article_id, jp_html, jp_plain, tw_translation, sort_order) VALUES (?, ?, ?, ?, ?)");
+            
             foreach ($sentences as $s) {
+                // 執行去重檢查
+                $stmtCheck->execute([$articleId, trim($s['jp_plain'])]);
+                if ($stmtCheck->fetchColumn()) {
+                    // 如果這本書已經有這段經文/句子，直接跳過不寫入資料庫
+                    continue; 
+                }
+                
                 $currentMaxSort++;
                 $stmtSent->execute([$articleId, $s['jp_html'], $s['jp_plain'], $s['tw'], $currentMaxSort]);
             }

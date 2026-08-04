@@ -208,3 +208,65 @@ function processArticle() {
             alert("發生錯誤：" + err.message);
         });
 }
+
+// 💡 切換批次模式顯示狀態
+function toggleBatchMode() {
+    const singleUI = document.getElementById('singleModeUI');
+    const batchUI = document.getElementById('batchModeUI');
+    if (batchUI.style.display === 'none') {
+        singleUI.style.display = 'none';
+        batchUI.style.display = 'block';
+    } else {
+        singleUI.style.display = 'inline-block';
+        batchUI.style.display = 'none';
+    }
+}
+
+// 💡 處理多圖批次 OCR，將結果「串接」在一起
+async function processMultipleImages(input) {
+    if (!input.files || input.files.length === 0) return;
+    
+    // 將檔案依照檔名排序，確保章節順序正確
+    const files = Array.from(input.files).sort((a, b) => a.name.localeCompare(b.name));
+    
+    document.getElementById('editorArea').style.display = 'block';
+    let extractedArea = document.getElementById('extractedText');
+    extractedArea.value = ""; // 清空文字框
+    
+    showLoading();
+    let progress = document.getElementById('batchProgress');
+    
+    // 依序上傳處理，避免同時發送過多請求把伺服器塞爆
+    for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        progress.innerText = `⏳ 正在進行 OCR 辨識：第 ${i + 1} / ${files.length} 張圖片 (${file.name})...`;
+        
+        // 圖片轉 Base64
+        const base64 = await new Promise(resolve => {
+            const reader = new FileReader();
+            reader.onload = e => resolve(e.target.result);
+            reader.readAsDataURL(file);
+        });
+        
+        const formData = new FormData();
+        formData.append('action', 'ocr');
+        formData.append('image_base64', base64);
+        formData.append('mime_type', file.type);
+        
+        try {
+            const res = await fetch('dashboard.php', { method: 'POST', body: formData });
+            const data = await res.json();
+            if (data.success) {
+                // 將這頁的文字加上空行，串接到下方
+                extractedArea.value += (extractedArea.value ? "\n\n" : "") + data.text;
+            } else {
+                alert(`第 ${i+1} 張圖片解析失敗：` + data.error);
+            }
+        } catch (e) {
+            alert(`第 ${i+1} 張圖片通訊失敗，請檢查網路。`);
+        }
+    }
+    
+    document.getElementById('loadingOverlay').style.display = 'none';
+    progress.innerHTML = `<span style="color:var(--success-color);">✅ ${files.length} 張圖片批次辨識完成！請選擇書籍名稱後點擊「開始解析並寫入」。</span>`;
+}

@@ -59,6 +59,8 @@ $waitlistCount = $stmtWl->fetchColumn();
         .jp-text { font-size: var(--jp-font-size); font-weight: 600; margin-bottom: 12px; line-height: 2; color: #f0f0f0; transition: font-size 0.2s; }
         .tw-text { color: var(--text-muted); font-size: 1.05rem; padding-top: 16px; border-top: 1px dashed var(--border-color); margin-bottom: 16px; display: none; }
         
+        .phrase-chunk { border-bottom: 2px solid rgba(76, 154, 255, 0.6); padding-bottom: 2px; margin-right: 8px; display: inline-block; }
+        
         ruby { ruby-position: over; margin-right: 0.05em; }
         rt { font-size: 0.55em; color: var(--primary-color); font-weight: 600; cursor: pointer; transition: 0.2s; padding: 0 2px; }
         rt:hover { background: rgba(76,154,255,0.2); border-radius: 3px; }
@@ -85,7 +87,7 @@ $waitlistCount = $stmtWl->fetchColumn();
         .highlight-phrase { border-bottom: 2px solid var(--primary-color); padding-bottom: 2px; margin: 0 2px; }
         .phrase-mean { font-size: 0.75rem; color: var(--primary-color); margin-left: 6px; font-weight: 600; vertical-align: baseline; }
         .analysis-grammar { font-size: 0.95rem; color: var(--text-muted); line-height: 1.6; border-top: 1px dashed var(--border-color); padding-top: 16px; }
-
+        
         @media (max-width: 768px) {
             .navbar { flex-direction: column; padding: 15px 10px; gap: 15px; align-items: stretch; }
             .navbar-brand { justify-content: center; margin-bottom: 5px; }

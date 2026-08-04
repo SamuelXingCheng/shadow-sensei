@@ -127,11 +127,25 @@
             <h2 class="card-header">OCR 影像解析模組</h2>
             
             <div class="form-group">
-                <span class="form-label">步驟一：影像輸入</span>
-                <div class="file-upload-wrapper">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                    <span class="form-label" style="margin-bottom: 0;">步驟一：影像輸入</span>
+                    <!-- 💡 新增：切換批次模式按鈕 -->
+                    <button type="button" class="quick-btn" onclick="toggleBatchMode()">🔄 切換「批次書籍生成」模式</button>
+                </div>
+                
+                <!-- 💡 原本的單圖上傳區 (保留為預設顯示) -->
+                <div id="singleModeUI" class="file-upload-wrapper">
                     <button class="btn btn-secondary" type="button" onclick="document.getElementById('cameraInput').click()">開啟相機或上傳圖片</button>
                     <input type="file" accept="image/*" id="cameraInput" onchange="previewAndProcessImage(this)">
                 </div>
+                
+                <!-- 💡 新增的批次多圖上傳區 (預設隱藏) -->
+                <div id="batchModeUI" style="display:none; background: #e9f2ff; padding: 15px; border-radius: 4px; border: 1px dashed var(--primary-color);">
+                    <div style="font-size: 0.9rem; font-weight: 600; margin-bottom: 10px; color: var(--primary-color);">📚 批次書籍生成 (請按住 Ctrl / Command 選擇多張圖片)</div>
+                    <input type="file" accept="image/*" multiple id="batchCameraInput" onchange="processMultipleImages(this)" class="input-control" style="background: white;">
+                    <div id="batchProgress" style="margin-top: 10px; font-size: 0.85rem; color: var(--text-main); font-weight: 600;"></div>
+                </div>
+                
                 <div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 6px;">支援實體教材拍攝或截圖上傳。</div>
             </div>
 
