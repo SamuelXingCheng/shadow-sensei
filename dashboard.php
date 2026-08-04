@@ -158,7 +158,7 @@
 
                 <?php
                     // 取得現有的閱讀包清單
-                    $stmtArt = $pdo->prepare("SELECT id, title FROM articles WHERE target_lang = ? ORDER BY id DESC");
+                    $stmtArt = $pdo->prepare("SELECT id, title FROM articles WHERE target_lang = ? AND is_archived = 0 ORDER BY id DESC");
                     $stmtArt->execute([CURRENT_LANG]);
                     $existingArticles = $stmtArt->fetchAll(PDO::FETCH_ASSOC);
                 ?>

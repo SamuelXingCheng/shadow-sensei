@@ -1,7 +1,7 @@
 <?php
 require_once 'db.php';
 
-$stmtA = $pdo->prepare("SELECT * FROM articles WHERE target_lang = ? ORDER BY id DESC");
+$stmtA = $pdo->prepare("SELECT * FROM articles WHERE target_lang = ? AND is_archived = 0 ORDER BY id DESC");
 $stmtA->execute([CURRENT_LANG]);
 $articles = $stmtA->fetchAll();
 
@@ -129,6 +129,7 @@ $waitlistCount = $stmtWl->fetchColumn();
                 <?php endif; ?>
             </select>
             <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                <button class="btn btn-secondary" onclick="archiveArticle(<?= $currentArticleId ?>)" <?= $currentArticleId == 0 ? 'disabled' : '' ?>>封存此書</button>
                 <button class="btn btn-secondary" onclick="changeFontSize(0.2)">放大字體</button>
                 <button class="btn btn-secondary" onclick="changeFontSize(-0.2)">縮小字體</button>
                 <button class="btn btn-secondary" onclick="toggleTw()">顯示/隱藏翻譯</button>
@@ -379,6 +380,29 @@ $waitlistCount = $stmtWl->fetchColumn();
             return;
         }
     });
+
+    // === 新增：封存文章功能 ===
+    function archiveArticle(articleId) {
+        if (articleId === 0) return;
+        if (!confirm('確定要封存此閱讀包嗎？\n封存後將不會出現在下拉選單中，但句子庫仍會保留，以防止未來重複匯入。')) return;
+
+        const fd = new FormData();
+        fd.append('action', 'archive_article');
+        fd.append('article_id', articleId);
+
+        fetch('api_article.php', { method: 'POST', body: fd })
+            .then(r => r.json())
+            .then(data => {
+                if (data.success) {
+                    alert('書籍已成功封存！');
+                    window.location.href = 'reading.php'; // 重新整理並載入下一本未封存的書
+                } else {
+                    alert('封存失敗：' + data.error);
+                }
+            }).catch(e => {
+                alert('連線失敗，請檢查網路狀態。');
+            });
+    }
     </script>
 </body>
 </html>

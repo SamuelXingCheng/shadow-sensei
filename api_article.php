@@ -46,12 +46,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $currentMaxSort = (int)$stmtSort->fetchColumn();
             }
             
-            $stmtCheck = $pdo->prepare("SELECT id FROM article_sentences WHERE article_id = ? AND jp_plain = ?");
+            $stmtCheck = $pdo->prepare("SELECT id FROM article_sentences WHERE jp_plain = ?");
+
             $stmtSent = $pdo->prepare("INSERT INTO article_sentences (article_id, jp_html, jp_plain, tw_translation, sort_order) VALUES (?, ?, ?, ?, ?)");
             
             foreach ($sentences as $s) {
                 // 執行去重檢查
-                $stmtCheck->execute([$articleId, trim($s['jp_plain'])]);
+                $stmtCheck->execute([trim($s['jp_plain'])]);
                 if ($stmtCheck->fetchColumn()) {
                     // 如果這本書已經有這段經文/句子，直接跳過不寫入資料庫
                     continue; 
@@ -77,6 +78,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmtDict = $pdo->prepare("INSERT INTO custom_pronunciations (target_lang, kanji, correct_reading) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE correct_reading = VALUES(correct_reading)");
             $stmtDict->execute([CURRENT_LANG, $_POST['kanji'], $_POST['correct_reading']]);
             $pdo->commit();
+            echo json_encode(['success' => true]);
+        } catch (Exception $e) {
+            echo json_encode(['error' => $e->getMessage()]);
+        }
+    } elseif ($_POST['action'] === 'archive_article') {
+        try {
+            $articleId = (int)$_POST['article_id'];
+            $stmtUpdate = $pdo->prepare("UPDATE articles SET is_archived = 1 WHERE id = ?");
+            $stmtUpdate->execute([$articleId]);
             echo json_encode(['success' => true]);
         } catch (Exception $e) {
             echo json_encode(['error' => $e->getMessage()]);
