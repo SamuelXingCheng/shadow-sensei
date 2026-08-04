@@ -175,6 +175,13 @@ $waitlistCount = $stmtWl->fetchColumn();
                 <button class="btn btn-secondary" onclick="changeFontSize(0.2)">放大字體</button>
                 <button class="btn btn-secondary" onclick="changeFontSize(-0.2)">縮小字體</button>
                 <button class="btn btn-secondary" onclick="toggleTw()">顯示/隱藏翻譯</button>
+                
+                <select id="globalSpeed" class="btn btn-secondary" style="appearance: auto; outline: none; cursor: pointer;">
+                    <option value="1.0">正常語速 (1.0x)</option>
+                    <option value="0.85">稍慢語速 (0.85x)</option>
+                    <option value="0.7">極慢語速 (0.7x)</option>
+                </select>
+                
                 <button class="btn btn-secondary" id="batchAnalyzeBtn" onclick="batchAnalyzeArticle()" style="border-color: var(--primary-color); color: var(--primary-color);">批次生成解析</button>
                 <button class="btn btn-secondary" onclick="window.print()" style="border-color: #36b37e; color: #36b37e;">匯出 PDF</button>
             </div>
@@ -212,6 +219,24 @@ $waitlistCount = $stmtWl->fetchColumn();
 
     <script>
     const globalAudioPlayer = new Audio();
+
+    // === 💡 新增：動態萃取畫面上的拼音 (純平假名) ===
+    function getPhoneticText(element) {
+        if (!element) return '';
+        // 複製一份 DOM 避免改到畫面
+        const clone = element.cloneNode(true);
+        const rubies = clone.querySelectorAll('ruby');
+        
+        rubies.forEach(ruby => {
+            const rt = ruby.querySelector('rt');
+            if (rt) {
+                // 將整個 <ruby> 漢字區塊，替換成 <rt> 裡面的平假名
+                ruby.replaceWith(rt.textContent.trim());
+            }
+        });
+        // 回傳去除 HTML 標籤後的純拼音字串
+        return clone.textContent.trim();
+    }
 
     function toggleTw() {
         document.querySelectorAll('.translation-box').forEach(el => {
@@ -287,7 +312,7 @@ $waitlistCount = $stmtWl->fetchColumn();
         }
     }
 
-    async function playSingleAudio(text) {
+    async function playSingleAudio(text, speed = 1.0) {
         const formData = new FormData();
         formData.append('text', text);
         formData.append('lang', '<?= CURRENT_LANG === "ja" ? "ja-JP" : "en-US" ?>');
@@ -297,6 +322,7 @@ $waitlistCount = $stmtWl->fetchColumn();
             
             return new Promise((resolve) => {
                 globalAudioPlayer.src = data.audioUrl;
+                globalAudioPlayer.playbackRate = speed;
                 globalAudioPlayer.onended = resolve;
                 globalAudioPlayer.onerror = resolve;
                 globalAudioPlayer.play();
@@ -318,8 +344,10 @@ $waitlistCount = $stmtWl->fetchColumn();
             blocks[i].classList.add('playing');
             blocks[i].scrollIntoView({ behavior: 'smooth', block: 'center' });
             
-            const plainText = blocks[i].getAttribute('data-plain');
-            await playSingleAudio(plainText); 
+            const jpTextEl = blocks[i].querySelector('.jp-text');
+            const plainText = getPhoneticText(jpTextEl) || blocks[i].getAttribute('data-plain');
+            const currentSpeed = parseFloat(document.getElementById('globalSpeed').value) || 1.0;
+            await playSingleAudio(plainText, currentSpeed);
             
             blocks[i].classList.remove('playing');
             await new Promise(r => setTimeout(r, 800)); 
@@ -415,7 +443,14 @@ $waitlistCount = $stmtWl->fetchColumn();
         if (playBtn) {
             e.preventDefault();
             e.stopPropagation();
-            playSingleAudio(playBtn.getAttribute('data-text'));
+            
+            const block = playBtn.closest('.sentence-block');
+            const jpTextEl = block.querySelector('.jp-text');
+            const textToPlay = getPhoneticText(jpTextEl) || playBtn.getAttribute('data-text');
+            
+            // 💡 讀取下拉選單的值並傳入
+            const currentSpeed = parseFloat(document.getElementById('globalSpeed').value) || 1.0;
+            playSingleAudio(textToPlay, currentSpeed);
             return;
         }
 
