@@ -94,6 +94,48 @@ $waitlistCount = $stmtWl->fetchColumn();
             .navbar-nav { grid-template-columns: repeat(3, 1fr); text-align: center; gap: 10px 5px; }
             .nav-link { font-size: 0.85rem; padding: 4px 0; }
         }
+
+        /* === 💡 新增：PDF 匯出專屬列印樣式 === */
+        @media print {
+            /* 1. 隱藏所有不需要印出來的網頁 UI */
+            .navbar, .header-panel, .tools, .tw-text, .modal-overlay {
+                display: none !important;
+            }
+            /* 2. 強制白底黑字，去除邊界 */
+            body, .container {
+                background: #fff !important;
+                color: #000 !important;
+                margin: 0 !important;
+                padding: 0 !important;
+                max-width: 100% !important;
+            }
+            /* 3. 去除卡片外框，並加入 0.75 行的句子間距 */
+            .sentence-block {
+                background: #fff !important;
+                border: none !important;
+                box-shadow: none !important;
+                padding: 0 !important;
+                margin-bottom: 0.75em !important; /* 💡 句子之間的間距 */
+                page-break-inside: avoid;
+            }
+            /* 4. 嚴格鎖定 12號字 (12pt)，行高微調 */
+            .jp-text {
+                font-size: 12pt !important; /* 💡 改為 12號字 */
+                color: #000 !important;
+                line-height: 2.2 !important;
+                margin-bottom: 0 !important;
+            }
+            /* 5. 確保斷句底線貼近文字 */
+            .phrase-chunk {
+                border-bottom: 1px solid #000 !important; /* 💡 底線稍微改細一點會更精緻 */
+                padding-bottom: 0 !important; /* 💡 移除 padding 讓底線貼齊文字 */
+                line-height: 1.2 !important; /* 💡 壓扁 chunk 自身的高度，避免底線被撐開 */
+            }
+            rt {
+                color: #555 !important; /* 拼音用深灰色稍微區分 */
+                font-size: 7pt !important;
+            }
+        }
     </style>
 </head>
 <body>
@@ -134,7 +176,7 @@ $waitlistCount = $stmtWl->fetchColumn();
                 <button class="btn btn-secondary" onclick="changeFontSize(-0.2)">縮小字體</button>
                 <button class="btn btn-secondary" onclick="toggleTw()">顯示/隱藏翻譯</button>
                 <button class="btn btn-secondary" id="batchAnalyzeBtn" onclick="batchAnalyzeArticle()" style="border-color: var(--primary-color); color: var(--primary-color);">批次生成解析</button>
-                <button class="btn btn-primary" id="playAllBtn" onclick="playAllSentences()">整篇朗讀</button>
+                <button class="btn btn-secondary" onclick="window.print()" style="border-color: #36b37e; color: #36b37e;">匯出 PDF</button>
             </div>
         </div>
 
