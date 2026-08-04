@@ -133,6 +133,7 @@ $waitlistCount = $stmtWl->fetchColumn();
                 <button class="btn btn-secondary" onclick="changeFontSize(0.2)">放大字體</button>
                 <button class="btn btn-secondary" onclick="changeFontSize(-0.2)">縮小字體</button>
                 <button class="btn btn-secondary" onclick="toggleTw()">顯示/隱藏翻譯</button>
+                <button class="btn btn-secondary" id="batchAnalyzeBtn" onclick="batchAnalyzeArticle()" style="border-color: var(--primary-color); color: var(--primary-color);">批次生成解析</button>
                 <button class="btn btn-primary" id="playAllBtn" onclick="playAllSentences()">整篇朗讀</button>
             </div>
         </div>
@@ -147,6 +148,11 @@ $waitlistCount = $stmtWl->fetchColumn();
                     <div class="tools">
                         <button type="button" class="btn btn-secondary btn-sm btn-play" data-text="<?= htmlspecialchars($s['jp_plain'] ?? '', ENT_QUOTES, 'UTF-8') ?>">單句發音</button>
                         <button type="button" class="btn btn-secondary btn-sm btn-analyze" data-id="<?= $s['id'] ?? '' ?>" data-text="<?= htmlspecialchars($s['jp_plain'] ?? '', ENT_QUOTES, 'UTF-8') ?>">單句解析</button>
+                        <?php $isShort = mb_strlen(trim($s['jp_plain'])) < 4; ?>
+                        <label style="display: flex; align-items: center; font-size: 0.85rem; color: var(--text-muted); cursor: pointer; margin-left: 8px;">
+                            <input type="checkbox" class="batch-cb" <?= $isShort ? '' : 'checked' ?> style="margin-right: 4px; accent-color: var(--primary-color);"> 
+                            參與批次
+                        </label>
                     </div>
                 </div>
             <?php endforeach; ?>
@@ -402,6 +408,66 @@ $waitlistCount = $stmtWl->fetchColumn();
             }).catch(e => {
                 alert('連線失敗，請檢查網路狀態。');
             });
+    }
+
+    // === 新增：批次生成單句解析引擎 ===
+    async function batchAnalyzeArticle() {
+        // 💡 修改：改為掃描所有區塊，只挑出「有打勾」的按鈕
+        const blocks = document.querySelectorAll('.sentence-block');
+        let analyzeBtns = [];
+        
+        blocks.forEach(block => {
+            const cb = block.querySelector('.batch-cb');
+            const btn = block.querySelector('.btn-analyze');
+            if (cb && cb.checked && btn) {
+                analyzeBtns.push(btn);
+            }
+        });
+
+        if (analyzeBtns.length === 0) {
+            alert('沒有勾選任何需要批次解析的句子！');
+            return;
+        }
+
+        const batchBtn = document.getElementById('batchAnalyzeBtn');
+        batchBtn.disabled = true;
+
+        let successCount = 0;
+
+        // 依序向後端請求...
+        for (let i = 0; i < analyzeBtns.length; i++) {
+            const btn = analyzeBtns[i];
+            const id = btn.getAttribute('data-id');
+            const text = btn.getAttribute('data-text');
+
+            batchBtn.innerText = `批次解析中 (${i + 1}/${analyzeBtns.length})...`;
+
+            const fd = new FormData();
+            fd.append('action', 'analyze');
+            fd.append('sentence_id', id);
+            fd.append('sentence', text);
+
+            try {
+                // 發送請求 (後端會自動判斷：有快取就瞬間回傳，沒快取才叫 AI)
+                const res = await fetch('api_article.php', { method: 'POST', body: fd });
+                const data = await res.json();
+                
+                if (data.annotated_jp_html) {
+                    // 成功的話，把該句子的解析按鈕變綠色，作為視覺回饋
+                    btn.style.borderColor = "var(--success-color)";
+                    btn.style.color = "var(--success-color)";
+                    successCount++;
+                }
+            } catch (e) {
+                console.error(`句子 ID ${id} 批次解析通訊失敗`);
+            }
+        }
+
+        batchBtn.innerText = `批次完成！(共 ${successCount} 句)`;
+        setTimeout(() => {
+            batchBtn.innerText = "批次生成解析";
+            batchBtn.disabled = false;
+        }, 3000);
     }
     </script>
 </body>
