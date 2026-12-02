@@ -191,6 +191,88 @@ PROMPT;
     }
 
     /**
+     * 課本一鍵生成：句型頁 + 單字頁 → 同時涵蓋句型與單字的跟讀句
+     * 可傳入圖片 (第一次生成)，或傳入先前辨識出的文字 (重新執行時不用再傳圖片)
+     */
+    public function generateFromTextbookPages($grammarImage = null, $vocabImage = null, $grammarText = '', $vocabText = '', $lessonContext = '', $generateCount = 10, $customPrompt = '') {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+
+        $langCode = defined('CURRENT_LANG') ? CURRENT_LANG : 'ja';
+        $langName = ($langCode === 'en') ? '英文' : '日文';
+        $generateCount = max(1, min(20, intval($generateCount)));
+
+        $parts = [];
+        $sourceDesc = [];
+        if (!empty($grammarImage)) {
+            $sourceDesc[] = "第一張圖片是【句型/文法頁】，請從中找出本課要學的句型。";
+            $parts[] = ["inlineData" => ["mimeType" => $grammarImage['mime'], "data" => $grammarImage['data']]];
+        } elseif (trim($grammarText) !== '') {
+            $sourceDesc[] = "【本課句型】(使用者已確認)：\n{$grammarText}";
+        }
+        if (!empty($vocabImage)) {
+            $which = !empty($grammarImage) ? "第二張圖片" : "這張圖片";
+            $sourceDesc[] = "{$which}是【單字頁】，請從中找出本課的{$langName}單字 (忽略頁碼、插圖)。";
+            $parts[] = ["inlineData" => ["mimeType" => $vocabImage['mime'], "data" => $vocabImage['data']]];
+        } elseif (trim($vocabText) !== '') {
+            $sourceDesc[] = "【本課單字】(使用者已確認)：\n{$vocabText}";
+        }
+        if (empty($sourceDesc)) throw new Exception("請至少提供句型頁或單字頁其中一項。");
+        $sourceBlock = implode("\n\n", $sourceDesc);
+
+        $lessonLine = trim($lessonContext) !== '' ? "目前課程：「{$lessonContext}」。" : '';
+        $extraRule = !empty($customPrompt) ? "8. 【特別客製化條件】：使用者特別指示「{$customPrompt}」。請在所有例句中嚴格貫徹此條件。" : '';
+
+        $htmlRule = ($langCode === 'en')
+            ? "目標語言為英文，【絕對不要】使用 <ruby> 或拼音標籤。若需標記重點字彙，請使用 <b> 標籤。"
+            : "日文 HTML 欄位 (translated_jp_html 以及 practice_sentences 內的 jp_html) 中【所有漢字必須逐字使用】 <ruby><rt></rt></ruby> 標註平假名，一個漢字配一個 ruby 標籤，例如 `<ruby>漢<rt>かん</rt></ruby><ruby>字<rt>じ</rt></ruby>`。純文字欄位 (jp_plain) 不加標籤。";
+
+        $prompt = <<<PROMPT
+你是一位專業的{$langName}教材設計師，正在幫一位在學校上{$langName}課的學生做課後跟讀練習。{$lessonLine}
+
+【教材來源】
+{$sourceBlock}
+
+【任務】
+1. 先整理出本課的句型清單 (extracted_patterns) 與單字清單 (extracted_vocab)。句型請寫成簡短公式，例如「V て ください」「V ないで ください」。
+2. 生成剛好【{$generateCount}】句練習句，每一句都必須：
+   - 使用本課句型清單中的「其中一個」句型 (若沒有句型資料，就用最適合這些單字的初級句型)；
+   - 自然地放入 1~3 個本課單字 (若沒有單字資料，就用初級常見單字)；
+   - 除了本課單字以外，其他用字盡量選初級常見字，讓學生專心在本課內容。
+3. 平均分配：每個句型都要有句子練到，句數盡量平均；單字盡量全部用到，用不到的寧可列入 missed_words，也不要硬塞成不自然的句子。
+4. 動詞、形容詞要依句型正確變化 (例如て形、ない形)，並符合母語人士的自然說法。
+5. 每一筆練習句只能是一個獨立的句子，簡短好跟讀。
+6. 每一筆練習句的 pattern 欄位，填上它使用的句型公式 (要和 extracted_patterns 的寫法一致)。
+7. 不要使用任何表情符號。JSON 的 key 必須維持下方命名 (jp_html / jp_plain 等)，內容填入{$langName}。
+{$extraRule}
+
+【HTML 標籤規則 (CRITICAL)】
+{$htmlRule}
+中文翻譯、句型公式與說明必須是純文字。
+
+【JSON 結構】
+{
+  "original_input": "課本一鍵生成：{$lessonContext}",
+  "translated_jp_html": "本組練習的簡短標題 ({$langName}, HTML格式, 20 字以內)",
+  "translated_jp_plain": "簡短標題 (純文字)",
+  "translated_tw": "本課句型與單字已整合進以下練習句。",
+  "pattern_formula": "本課句型彙整 (純文字，用「／」分隔)",
+  "grammar_point": "各句型的用法重點與注意事項 (純文字，繁體中文)",
+  "extracted_patterns": ["句型公式1", "句型公式2"],
+  "extracted_vocab": ["單字1", "單字2"],
+  "usage_analysis": {
+    "used_words": ["已用到的單字"],
+    "missed_words": ["未用到的單字"]
+  },
+  "practice_sentences": [
+    {"jp_html": "含 HTML 的句子1", "jp_plain": "純文字句子1", "tw": "中文翻譯1", "pattern": "使用的句型公式"}
+  ]
+}
+PROMPT;
+
+        return $this->callGeminiApi($prompt, $parts);
+    }
+
+    /**
      * 新增功能 4：視覺文字萃取 (OCR) - 透過 Gemini 處理圖片
      */
     public function extractTextFromImage($base64Image, $mimeType) {
@@ -400,10 +482,12 @@ PROMPT;
     /**
      * 底層共用的 API 呼叫方法 (處理純文字 prompt)
      */
-    private function callGeminiApi($prompt) {
+    private function callGeminiApi($prompt, $extraParts = []) {
         $url = "https://generativelanguage.googleapis.com/v1beta/models/{$this->model}:generateContent?key=" . $this->apiKey;
+        // $extraParts 可附加圖片等內容 (例如 ["inlineData" => [...]])，排在文字提示之後
+        $parts = array_merge([["text" => $prompt]], $extraParts);
         $data = [
-            "contents" => [["parts" => [["text" => $prompt]]]],
+            "contents" => [["parts" => $parts]],
             "generationConfig" => ["responseMimeType" => "application/json"]
         ];
 
@@ -417,8 +501,8 @@ PROMPT;
         curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
         curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
         
-        // 設定連線超時
-        curl_setopt($ch, CURLOPT_TIMEOUT, 90);
+        // 設定連線超時 (附圖片時需要較長時間)
+        curl_setopt($ch, CURLOPT_TIMEOUT, empty($extraParts) ? 90 : 150);
         
         $response = curl_exec($ch);
         $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
