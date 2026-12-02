@@ -652,7 +652,7 @@ function openReasonSheet(score) {
     const s = AppConfig.sentences[currentIndex];
     const wordBox = document.getElementById('reason-word-chips');
     wordBox.innerHTML = '';
-    (s.candidate_words || []).forEach(w => {
+    buildWordChoices(s).forEach(w => {
         const b = document.createElement('button');
         b.type = 'button';
         b.className = 'reason-chip';
@@ -664,6 +664,50 @@ function openReasonSheet(score) {
     document.getElementById('reason-word-input').value = '';
     document.getElementById('reason-words').style.display = 'none';
     document.getElementById('reason-backdrop').style.display = 'flex';
+}
+
+// 單字選項：先放單字庫比對到的字，再用瀏覽器內建的斷詞把句子拆開補上 (舊句子多半不在單字庫裡)
+const JA_PARTICLES = new Set(['は', 'が', 'を', 'に', 'で', 'と', 'へ', 'も', 'の', 'や', 'ね', 'よ', 'から', 'まで', 'より', 'けど', 'ので', 'のに', 'って', 'など']);
+const JA_SKIP_CHUNKS = new Set(['です', 'でした', 'ます', 'ました', 'ません', 'ませんでした', 'でしょう', 'だ', 'た', 'て', 'する', 'ある', 'いる']);
+const hasKanjiOrKana = t => /[\u4e00-\u9fff\u3005\u30a0-\u30ff]/.test(t);
+const leadingKanji = t => (t.match(/^[\u4e00-\u9fff\u3005]+/) || [''])[0];
+
+function segmentJapanese(text) {
+    if (typeof Intl === 'undefined' || !Intl.Segmenter) return [];
+    const tokens = [...new Intl.Segmenter('ja', { granularity: 'word' }).segment(text)]
+        .filter(t => t.isWordLike).map(t => t.segment);
+    // 斷詞會把「書いて」切成「書／い／て」，把漢字或片假名後面的平假名接回去；遇到助詞或「て／で」結尾就斷開
+    const chunks = [];
+    let cur = '';
+    const flush = () => { if (cur) chunks.push(cur); cur = ''; };
+    for (const t of tokens) {
+        const hiraOnly = /^[\u3040-\u309f]+$/.test(t);
+        if (hiraOnly && JA_PARTICLES.has(t)) { flush(); continue; }
+        if (!hiraOnly) { flush(); cur = t; }
+        else cur += t;
+        if (/[てで]$/.test(cur) && cur.length > 1) flush();
+    }
+    flush();
+    return chunks.filter(c => !JA_SKIP_CHUNKS.has(c) && (hasKanjiOrKana(c) || c.length >= 2));
+}
+
+function buildWordChoices(s) {
+    const list = [...(s.candidate_words || [])];
+    if (AppConfig.currentLang === 'en') {
+        (s.jp_plain || '').split(/[^A-Za-z'-]+/).forEach(w => {
+            if (w.length >= 3 && !list.some(x => x.toLowerCase() === w.toLowerCase())) list.push(w);
+        });
+        return list.slice(0, 20);
+    }
+    const kanjiHeads = new Set(list.map(leadingKanji).filter(Boolean));
+    segmentJapanese(s.jp_plain || '').forEach(c => {
+        if (list.includes(c)) return;
+        const head = leadingKanji(c);
+        if (head && kanjiHeads.has(head)) return; // 例如單字庫已有「書きます」，就不再列「書いて」
+        list.push(c);
+        if (head) kanjiHeads.add(head);
+    });
+    return list.slice(0, 20);
 }
 
 function toggleReason(btn) {
