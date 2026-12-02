@@ -417,7 +417,7 @@ $totalNeeds = $localCacheCount + count($missingTasks);
             </div>
         </div>
 
-        <h2 style="font-size: 1.15rem; font-weight: 600; margin-bottom: 16px;">句子庫管理 (進階篩選與段落)</h2>
+        <h2 style="font-size: 1.15rem; font-weight: 600; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">句子庫管理 (進階篩選與段落) <a href="library_check.php" style="font-size: 0.85rem; color: var(--primary-color); text-decoration: none;">句庫健檢：找重複、缺漏 →</a></h2>
             
         <div class="controls-bar">
             <form method="GET">

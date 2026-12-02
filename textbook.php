@@ -177,7 +177,7 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
         <?php if ($dbError): ?><div class="alert alert-error"><?= h($dbError) ?></div><?php endif; ?>
 
         <div class="card">
-            <h2 class="card-header">選擇課本與課程</h2>
+            <h2 class="card-header" style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">選擇課本與課程 <a href="library_check.php" style="font-size: 0.85rem; font-weight: 600; color: var(--primary-color); text-decoration: none;">句庫健檢 →</a></h2>
             <div class="flex-row" style="margin-bottom: 10px;">
                 <select class="input-control" style="flex: 1; min-width: 200px;" onchange="location.href = 'textbook.php?book=' + this.value">
                     <?php foreach ($textbooks as $t): ?>
