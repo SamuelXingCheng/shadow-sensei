@@ -136,7 +136,7 @@ $langName = (CURRENT_LANG === 'en') ? '英文' : '日文';
             --primary-color: #0052cc; --primary-hover: #0047b3; 
             --success-color: #00875a; --danger-color: #de350b; 
             --bg-color: #f4f5f7; --card-bg: #ffffff; 
-            --text-main: #172b4d; --text-muted: #5e6c84; --border-color: #dfe1e6; 
+            --text-main: #172b4d; --text-muted: #5e6c84; --border-color: var(--border-color); 
         }
         
         body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: var(--bg-color); color: var(--text-main); margin: 0; padding: 0; line-height: 1.5; }
@@ -146,15 +146,15 @@ $langName = (CURRENT_LANG === 'en') ? '英文' : '日文';
         .navbar-nav { display: grid; grid-template-columns: repeat(3, auto); gap: 10px 24px; align-items: center; }
         .nav-link { color: var(--text-muted); text-decoration: none; font-weight: 500; font-size: 0.95rem; transition: color 0.2s; padding: 4px 0; }
         .nav-link:hover, .nav-link.active { color: var(--primary-color); font-weight: 600; }
-        .badge { background-color: #e9f2ff; color: var(--primary-color); padding: 2px 8px; border-radius: 12px; font-size: 0.8rem; font-weight: 600; margin-left: 6px; }
+        .badge { background-color: var(--badge-bg); color: var(--primary-color); padding: 2px 8px; border-radius: 12px; font-size: 0.8rem; font-weight: 600; margin-left: 6px; }
 
         .container { max-width: 1000px; margin: 40px auto; padding: 0 20px; }
         .card { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 6px; padding: 32px; margin-bottom: 24px; box-shadow: 0 1px 3px rgba(9, 30, 66, 0.04); }
         .card-header { margin-top: 0; margin-bottom: 20px; font-size: 1.15rem; font-weight: 600; color: var(--text-main); border-bottom: 1px solid var(--border-color); padding-bottom: 12px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
         
         .alert { padding: 16px; border-radius: 4px; margin-bottom: 24px; font-size: 0.95rem; border-left: 4px solid transparent; }
-        .alert-success { background: #e3fcef; color: #006644; border-left-color: var(--success-color); }
-        .alert-error { background: #ffebe6; color: #de350b; border-left-color: var(--danger-color); }
+        .alert-success { background: rgba(54, 179, 126, 0.15); color: #57d9a3; border-left-color: var(--success-color); }
+        .alert-error { background: rgba(255, 86, 48, 0.15); color: #ff8f73; border-left-color: var(--danger-color); }
 
         .form-label { display: block; font-size: 0.85rem; font-weight: 600; color: var(--text-muted); margin-bottom: 6px; }
         .input-control { width: 100%; padding: 10px 12px; border: 1px solid var(--border-color); border-radius: 4px; font-size: 0.95rem; box-sizing: border-box; outline: none; transition: border-color 0.2s; }
@@ -163,17 +163,17 @@ $langName = (CURRENT_LANG === 'en') ? '英文' : '日文';
         .btn { padding: 8px 16px; border-radius: 4px; font-weight: 600; cursor: pointer; border: none; font-size: 0.9rem; transition: 0.2s; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
         .btn-primary { background: var(--primary-color); color: white; }
         .btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
-        .btn-primary:disabled { background: #a5adba; cursor: not-allowed; }
+        .btn-primary:disabled { background: #444444; cursor: not-allowed; }
         .btn-success { background: var(--success-color); color: white; }
-        .btn-secondary { background: white; color: var(--text-main); border: 1px solid var(--border-color); }
-        .btn-secondary:hover { background: #fafbfc; border-color: #c1c7d0; }
+        .btn-secondary { background: var(--card-bg); color: var(--text-main); border: 1px solid var(--border-color); }
+        .btn-secondary:hover { background: var(--light-bg-2); border-color: var(--border-color); }
         
         .btn-danger { background: transparent; color: var(--danger-color); border: 1px solid var(--border-color); }
-        .btn-danger:hover { background: #ffebe6; border-color: var(--danger-color); }
+        .btn-danger:hover { background: rgba(255, 86, 48, 0.15); border-color: var(--danger-color); }
         .btn-danger-solid { background: var(--danger-color); color: white; }
-        .btn-danger-solid:disabled { background: #a5adba; cursor: not-allowed; }
+        .btn-danger-solid:disabled { background: #444444; cursor: not-allowed; }
 
-        .action-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; padding: 12px 16px; background: #fafbfc; border: 1px solid var(--border-color); border-radius: 4px; flex-wrap: wrap; gap: 10px; }
+        .action-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; padding: 12px 16px; background: var(--light-bg-2); border: 1px solid var(--border-color); border-radius: 4px; flex-wrap: wrap; gap: 10px; }
         
         table { width: 100%; border-collapse: separate; border-spacing: 0 8px; margin-top: 10px; }
         th { font-size: 0.85rem; color: var(--text-muted); font-weight: 600; padding: 8px 16px; text-transform: uppercase; letter-spacing: 0.05em; text-align: left; }
@@ -189,12 +189,12 @@ $langName = (CURRENT_LANG === 'en') ? '英文' : '日文';
         .td-word:hover { color: var(--primary-hover); }
 
         .status-badge { display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 0.75rem; font-weight: 600; margin-left: 8px; white-space: nowrap; }
-        .status-hard { background: #ffebe6; color: var(--danger-color); }
-        .status-good { background: #e3fcef; color: var(--success-color); }
-        .status-none { background: #ebecf0; color: var(--text-muted); }
+        .status-hard { background: rgba(255, 86, 48, 0.15); color: var(--danger-color); }
+        .status-good { background: rgba(54, 179, 126, 0.15); color: var(--success-color); }
+        .status-none { background: var(--light-bg-1); color: var(--text-muted); }
 
         .modal-overlay { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(9, 30, 66, 0.54); z-index: 1000; justify-content: center; align-items: center; padding: 20px; box-sizing: border-box; }
-        .modal { background: #fff; width: 100%; max-width: 600px; border-radius: 6px; padding: 32px; box-shadow: 0 8px 16px rgba(9, 30, 66, 0.15); position: relative; max-height: 80vh; overflow-y: auto; }
+        .modal { background: var(--card-bg); width: 100%; max-width: 600px; border-radius: 6px; padding: 32px; box-shadow: 0 8px 16px rgba(9, 30, 66, 0.15); position: relative; max-height: 80vh; overflow-y: auto; }
         .modal-title { margin-top: 0; margin-bottom: 20px; font-size: 1.25rem; font-weight: 600; border-bottom: 2px solid var(--primary-color); padding-bottom: 10px; }
 
         ruby { ruby-position: over; margin-right: 0.05em; }
@@ -216,27 +216,11 @@ $langName = (CURRENT_LANG === 'en') ? '英文' : '日文';
             td:before { position: absolute; left: 16px; top: 12px; font-weight: 600; font-size: 0.85rem; color: var(--text-muted); content: attr(data-label); }
         }
     </style>
+    <link rel="stylesheet" href="theme.css">
 </head>
 <body>
 
-    <nav class="navbar">
-        <div class="navbar-brand">
-            語言加強中心
-            <div style="display: inline-flex; background: #ebecf0; border-radius: 4px; margin-left: 16px; font-size: 0.8rem; overflow: hidden; vertical-align: middle;">
-                <a href="?set_lang=ja" style="padding: 4px 10px; text-decoration: none; color: <?= CURRENT_LANG === 'ja' ? 'white' : 'var(--text-muted)' ?>; background: <?= CURRENT_LANG === 'ja' ? 'var(--primary-color)' : 'transparent' ?>;">日文</a>
-                <a href="?set_lang=en" style="padding: 4px 10px; text-decoration: none; color: <?= CURRENT_LANG === 'en' ? 'white' : 'var(--text-muted)' ?>; background: <?= CURRENT_LANG === 'en' ? 'var(--primary-color)' : 'transparent' ?>;">英文</a>
-            </div>
-        </div>
-        <div class="navbar-nav">
-            <a href="dashboard.php" class="nav-link">內容解析台</a>
-            <a href="waitlist.php" class="nav-link">待歸檔清單<span class="badge"><?= $waitlistCount ?></span></a>
-            <a href="index.php" class="nav-link">逐句特訓</a>
-            <a href="review.php" class="nav-link">智能複習</a>
-            <a href="vocab_manager.php" class="nav-link active">單字管理</a>
-            <a href="audio_manager.php" class="nav-link">句子管理</a>
-            <a href="textbook.php" class="nav-link">課本資料庫</a>
-        </div>
-    </nav>
+    <?php include 'nav.php'; ?>
 
     <div class="container">
         <?php if ($errorMessage) echo "<div class='alert alert-error'>{$errorMessage}</div>"; ?>

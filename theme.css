@@ -1,0 +1,47 @@
+/* theme.css
+ * 全站共用深色主題（配色同智能複習的深色模式）＋共用導航列。
+ * 每頁在自己的 <style> 之後載入，這裡的變數會蓋掉頁面原本的淺色設定。
+ */
+:root {
+    color-scheme: dark;
+    --primary-color: #4c9aff; --primary-hover: #357adb;
+    --secondary-color: #9e9e9e;
+    --success-color: #36b37e; --success-hover: #2a9466;
+    --danger-color: #ff5630; --warn-color: #ffab00;
+    --bg-color: #121212; --card-bg: #1e1e1e;
+    --text-main: #e0e0e0; --text-muted: #9e9e9e;
+    --border-color: #333333;
+    --btn-again: #ff5630; --btn-hard: #ffab00;
+    --btn-good: #36b37e; --btn-easy: #00c7e6;
+    --light-bg-1: #2c2c2c; --light-bg-2: #181818;
+    --badge-bg: rgba(76, 154, 255, 0.15); --skip-hover: #333333;
+    --box-bg: #181818; --item-bg: #1e1e1e; --item-hover-bg: #2c2c2c;
+    --option-selected-bg: rgba(76, 154, 255, 0.15); --option-selected-text: #4c9aff;
+    --option-correct-bg: rgba(54, 179, 126, 0.15); --option-correct-text: #57d9a3;
+    --option-wrong-bg: rgba(255, 86, 48, 0.15); --option-wrong-text: #ff8f73;
+}
+body { background-color: var(--bg-color); color: var(--text-main); }
+input, select, textarea { background-color: var(--light-bg-2); color: var(--text-main); border-color: var(--border-color); }
+input::placeholder, textarea::placeholder { color: #6b6b6b; }
+
+/* ===== 共用導航列（nav.php） ===== */
+.site-nav { background: var(--card-bg); border-bottom: 1px solid var(--border-color); padding: 12px 24px; display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-shrink: 0; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3); font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+.site-nav .brand { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 1.15rem; font-weight: 600; color: var(--text-main); white-space: nowrap; }
+.site-nav .brand-name { color: var(--text-main); text-decoration: none; }
+.site-nav .seg { display: inline-flex; background: var(--light-bg-1); border-radius: 4px; font-size: 0.8rem; overflow: hidden; }
+.site-nav .seg a { padding: 4px 10px; text-decoration: none; color: var(--text-muted); font-weight: 500; }
+.site-nav .seg a.on { background: var(--primary-color); color: #121212; font-weight: 700; }
+.site-nav .seg.user a.on { background: var(--success-color); }
+.site-nav .seg.user.u2 a.on { background: #ff8f73; }
+.site-nav .links { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px 20px; }
+.site-nav .links a { color: var(--text-muted); text-decoration: none; font-size: 0.95rem; font-weight: 500; padding: 4px 0; white-space: nowrap; transition: color 0.2s; }
+.site-nav .links a:hover, .site-nav .links a.active { color: var(--primary-color); font-weight: 600; }
+.site-nav .links a.active { box-shadow: inset 0 -2px 0 var(--primary-color); }
+.site-nav .count { background: var(--badge-bg); color: var(--primary-color); padding: 1px 7px; border-radius: 10px; font-size: 0.75rem; font-weight: 600; margin-left: 4px; }
+@media (max-width: 900px) {
+    .site-nav { flex-direction: column; align-items: stretch; padding: 12px 10px; gap: 10px; }
+    .site-nav .brand { justify-content: center; }
+    .site-nav .links { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px 4px; text-align: center; }
+    .site-nav .links a { font-size: 0.8rem; padding: 4px 0; }
+    .site-nav .count { padding: 0 5px; margin-left: 2px; }
+}

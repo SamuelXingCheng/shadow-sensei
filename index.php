@@ -73,7 +73,7 @@ if ($currentLessonId > 0) {
             --card-bg: #ffffff; 
             --text-main: #172b4d; 
             --text-muted: #5e6c84;
-            --border-color: #dfe1e6; 
+            --border-color: var(--border-color); 
         }
         
         body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: var(--bg-color); color: var(--text-main); margin: 0; padding: 0; line-height: 1.5; }
@@ -85,7 +85,7 @@ if ($currentLessonId > 0) {
         .navbar-nav { display: grid; grid-template-columns: repeat(3, auto); gap: 10px 24px; align-items: center; }
         .nav-link { color: var(--text-muted); text-decoration: none; font-weight: 500; font-size: 0.95rem; transition: color 0.2s; padding: 4px 0; }
         .nav-link:hover, .nav-link.active { color: var(--primary-color); font-weight: 600; }
-        .badge { background-color: #e9f2ff; color: var(--primary-color); padding: 2px 8px; border-radius: 12px; font-size: 0.8rem; font-weight: 600; margin-left: 6px; }
+        .badge { background-color: var(--badge-bg); color: var(--primary-color); padding: 2px 8px; border-radius: 12px; font-size: 0.8rem; font-weight: 600; margin-left: 6px; }
 
         .container { max-width: 800px; margin: 40px auto; padding: 0 20px; }
         
@@ -98,7 +98,7 @@ if ($currentLessonId > 0) {
         .custom-selector { padding: 8px 12px; border: 2px solid var(--border-color); border-radius: 4px; font-size: 0.95rem; font-weight: 600; color: var(--text-main); outline: none; cursor: pointer; }
         .custom-selector:focus { border-color: var(--primary-color); }
 
-        .options-grid { display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 24px; background: #fafbfc; padding: 16px; border-radius: 4px; border: 1px solid #ebecf0; }
+        .options-grid { display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 24px; background: var(--light-bg-2); padding: 16px; border-radius: 4px; border: 1px solid var(--border-color); }
         .option-item { display: flex; align-items: center; font-size: 0.95rem; font-weight: 500; cursor: pointer; }
         .option-item input { margin-right: 8px; cursor: pointer; width: 16px; height: 16px; }
 
@@ -112,30 +112,30 @@ if ($currentLessonId > 0) {
         /* 句子卡片清單 */
         .list-container { display: flex; flex-direction: column; gap: 12px; }
         .card { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 6px; padding: 20px; display: flex; justify-content: space-between; align-items: center; border-left: 4px solid transparent; transition: all 0.2s; }
-        .card.active-row { border-left-color: var(--primary-color); background-color: #ebecf0; box-shadow: 0 4px 12px rgba(9,30,66,0.08); transform: translateY(-2px); }
+        .card.active-row { border-left-color: var(--primary-color); background-color: var(--light-bg-1); box-shadow: 0 4px 12px rgba(9,30,66,0.08); transform: translateY(-2px); }
 
         .text-group { flex-grow: 1; padding-right: 20px; }
         .text-jp { font-size: 1.4rem; font-weight: 600; margin-bottom: 8px; letter-spacing: 0.02em; }
         .text-tw { font-size: 0.95rem; color: var(--text-muted); display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
         
         .status-badge { display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 0.75rem; font-weight: 600; }
-        .status-hard { background: #ffebe6; color: var(--danger-color); }
-        .status-good { background: #e3fcef; color: var(--success-color); }
-        .status-normal { background: #fff0b3; color: #ff991f; }
-        .status-none { background: #ebecf0; color: var(--text-muted); }
+        .status-hard { background: rgba(255, 86, 48, 0.15); color: var(--danger-color); }
+        .status-good { background: rgba(54, 179, 126, 0.15); color: var(--success-color); }
+        .status-normal { background: rgba(255, 171, 0, 0.15); color: #ff991f; }
+        .status-none { background: var(--light-bg-1); color: var(--text-muted); }
 
-        .ai-hint { display: inline-flex; align-items: center; background: #fafbfc; border: 1px solid var(--border-color); color: var(--text-main); font-size: 0.85rem; padding: 4px 10px; border-radius: 4px; margin-top: 10px; font-weight: 500; }
+        .ai-hint { display: inline-flex; align-items: center; background: var(--light-bg-2); border: 1px solid var(--border-color); color: var(--text-main); font-size: 0.85rem; padding: 4px 10px; border-radius: 4px; margin-top: 10px; font-weight: 500; }
         .ai-hint-label { color: var(--primary-color); font-weight: 600; margin-right: 6px; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; }
         
         ruby { ruby-position: over; margin-right: 0.05em; }
         rt { font-size: 0.55em; font-weight: 500; color: var(--primary-color); letter-spacing: 0; }
 
         .action-group { display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; width: 100px; }
-        .btn-sm { padding: 8px 0; font-size: 0.85rem; border: 1px solid var(--border-color); background: white; color: var(--text-main); border-radius: 4px; cursor: pointer; font-weight: 600; width: 100%; transition: background 0.2s; }
-        .btn-sm:hover:not(:disabled) { background: #fafbfc; border-color: #c1c7d0; }
-        .btn-sm:disabled { color: #a5adba; cursor: not-allowed; background: #fafbfc; border-color: #dfe1e6; }
+        .btn-sm { padding: 8px 0; font-size: 0.85rem; border: 1px solid var(--border-color); background: var(--card-bg); color: var(--text-main); border-radius: 4px; cursor: pointer; font-weight: 600; width: 100%; transition: background 0.2s; }
+        .btn-sm:hover:not(:disabled) { background: var(--light-bg-2); border-color: var(--border-color); }
+        .btn-sm:disabled { color: #a5adba; cursor: not-allowed; background: var(--light-bg-2); border-color: var(--border-color); }
         
-        .btn-record.has-audio { border-color: var(--primary-color); color: var(--primary-color); background: #e9f2ff; }
+        .btn-record.has-audio { border-color: var(--primary-color); color: var(--primary-color); background: var(--badge-bg); }
         .recording-active { background-color: var(--danger-color) !important; color: white !important; border-color: var(--danger-color) !important; animation: pulse 1.5s infinite; }
 
         @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.7; } 100% { opacity: 1; } }
@@ -154,27 +154,11 @@ if ($currentLessonId > 0) {
             .action-group { width: 100%; flex-direction: row; }
         }
     </style>
+    <link rel="stylesheet" href="theme.css">
 </head>
 <body>
 
-    <nav class="navbar">
-        <div class="navbar-brand">
-            語言加強中心
-            <div style="display: inline-flex; background: #ebecf0; border-radius: 4px; margin-left: 16px; font-size: 0.8rem; overflow: hidden; vertical-align: middle;">
-                <a href="?set_lang=ja&lesson_id=<?= $currentLessonId ?>&sort=<?= $sortOption ?>" style="padding: 4px 10px; text-decoration: none; color: <?= CURRENT_LANG === 'ja' ? 'white' : 'var(--text-muted)' ?>; background: <?= CURRENT_LANG === 'ja' ? 'var(--primary-color)' : 'transparent' ?>; font-weight: <?= CURRENT_LANG === 'ja' ? '600' : '500' ?>;">日文</a>
-                <a href="?set_lang=en&lesson_id=<?= $currentLessonId ?>&sort=<?= $sortOption ?>" style="padding: 4px 10px; text-decoration: none; color: <?= CURRENT_LANG === 'en' ? 'white' : 'var(--text-muted)' ?>; background: <?= CURRENT_LANG === 'en' ? 'var(--primary-color)' : 'transparent' ?>; font-weight: <?= CURRENT_LANG === 'en' ? '600' : '500' ?>;">英文</a>
-            </div>
-        </div>
-        <div class="navbar-nav">
-            <a href="dashboard.php" class="nav-link">內容解析台</a>
-            <a href="waitlist.php" class="nav-link">待歸檔清單<span class="badge"><?= $waitlistCount ?></span></a>
-            <a href="mock_test.php" class="nav-link">模擬考測驗</a>
-            <a href="review.php" class="nav-link">智能複習</a>
-            <a href="reading.php" class="nav-link">書籍閱讀</a>
-            <a href="audio_manager.php" class="nav-link">句子管理</a>
-            <a href="textbook.php" class="nav-link">課本資料庫</a>
-        </div>
-    </nav>
+    <?php include 'nav.php'; ?>
 
     <div class="container">
         <div class="dashboard">
@@ -234,7 +218,7 @@ if ($currentLessonId > 0) {
 
         <div class="list-container" id="lesson-container">
             <?php if (count($sentences) === 0): ?>
-                <div style="text-align: center; padding: 40px; color: var(--text-muted); background: white; border-radius: 6px; border: 1px dashed var(--border-color);">
+                <div style="text-align: center; padding: 40px; color: var(--text-muted); background: var(--card-bg); border-radius: 6px; border: 1px dashed var(--border-color);">
                     此課程目前沒有符合條件的<?= $langName ?>語料，請前往「待歸檔清單」匯入，或切換至其他課程。
                 </div>
             <?php endif; ?>

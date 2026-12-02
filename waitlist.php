@@ -96,7 +96,7 @@ $lessons = $stmtL->fetchAll();
     <style>
         :root { 
             --primary-color: #0052cc; --primary-hover: #0047b3; --success-color: #00875a; --danger-color: #de350b;
-            --bg-color: #f4f5f7; --card-bg: #ffffff; --text-main: #172b4d; --text-muted: #5e6c84; --border-color: #dfe1e6; 
+            --bg-color: #f4f5f7; --card-bg: #ffffff; --text-main: #172b4d; --text-muted: #5e6c84; --border-color: var(--border-color); 
         }
         
         body { font-family: 'Segoe UI', sans-serif; background: var(--bg-color); color: var(--text-main); margin: 0; padding: 0; line-height: 1.5; }
@@ -107,13 +107,13 @@ $lessons = $stmtL->fetchAll();
         .navbar-nav { display: grid; grid-template-columns: repeat(3, auto); gap: 10px 24px; align-items: center; }
         .nav-link { color: var(--text-muted); text-decoration: none; font-weight: 500; font-size: 0.95rem; transition: color 0.2s; padding: 4px 0; }
         .nav-link:hover, .nav-link.active { color: var(--primary-color); font-weight: 600; }
-        .badge { background-color: #e9f2ff; color: var(--primary-color); padding: 2px 8px; border-radius: 12px; font-size: 0.8rem; font-weight: 600; margin-left: 6px; }
+        .badge { background-color: var(--badge-bg); color: var(--primary-color); padding: 2px 8px; border-radius: 12px; font-size: 0.8rem; font-weight: 600; margin-left: 6px; }
 
         .container { max-width: 900px; margin: 40px auto; padding: 0 20px; }
         
         .alert { padding: 16px; border-radius: 4px; margin-bottom: 24px; font-size: 0.95rem; border-left: 4px solid transparent; }
-        .alert-success { background: #e3fcef; color: #006644; border-left-color: var(--success-color); }
-        .alert-error { background: #ffebe6; color: #de350b; border-left-color: var(--danger-color); }
+        .alert-success { background: rgba(54, 179, 126, 0.15); color: #57d9a3; border-left-color: var(--success-color); }
+        .alert-error { background: rgba(255, 86, 48, 0.15); color: #ff8f73; border-left-color: var(--danger-color); }
 
         .bulk-action-bar { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 6px; padding: 16px 24px; margin-bottom: 20px; display: flex; justify-content: space-between; align-items: center; position: sticky; top: 20px; z-index: 100; box-shadow: 0 4px 12px rgba(9,30,66,0.08); }
         .bulk-controls { display: flex; align-items: center; gap: 15px; }
@@ -136,9 +136,9 @@ $lessons = $stmtL->fetchAll();
         .main-sentence { font-size: 1.4rem; font-weight: 600; margin-bottom: 4px; }
         .main-tw { color: var(--text-muted); font-size: 0.95rem; margin-bottom: 12px; }
         
-        .formula-tag { display: inline-block; background: #e9f2ff; color: var(--primary-color); padding: 4px 10px; border-radius: 4px; font-size: 0.85rem; font-weight: 600; margin-bottom: 12px; }
+        .formula-tag { display: inline-block; background: var(--badge-bg); color: var(--primary-color); padding: 4px 10px; border-radius: 4px; font-size: 0.85rem; font-weight: 600; margin-bottom: 12px; }
         
-        .practice-sentences { background: #fafbfc; border: 1px solid #ebecf0; border-radius: 4px; padding: 12px 16px; }
+        .practice-sentences { background: var(--light-bg-2); border: 1px solid var(--border-color); border-radius: 4px; padding: 12px 16px; }
         .practice-title { font-size: 0.85rem; color: var(--text-muted); font-weight: 600; margin-bottom: 8px; }
         .ps-item { display: flex; justify-content: space-between; font-size: 0.95rem; padding: 6px 0; border-bottom: 1px dashed #ebecf0; }
         .ps-item:last-child { border-bottom: none; padding-bottom: 0; }
@@ -168,27 +168,11 @@ $lessons = $stmtL->fetchAll();
             .ps-tw { text-align: left; margin-left: 0; }
         }
     </style>
+    <link rel="stylesheet" href="theme.css">
 </head>
 <body>
 
-    <nav class="navbar">
-        <div class="navbar-brand">
-            語言加強中心
-            <div style="display: inline-flex; background: #ebecf0; border-radius: 4px; margin-left: 16px; font-size: 0.8rem; overflow: hidden; vertical-align: middle;">
-                <a href="?set_lang=ja" style="padding: 4px 10px; text-decoration: none; color: <?= CURRENT_LANG === 'ja' ? 'white' : 'var(--text-muted)' ?>; background: <?= CURRENT_LANG === 'ja' ? 'var(--primary-color)' : 'transparent' ?>; font-weight: <?= CURRENT_LANG === 'ja' ? '600' : '500' ?>;">日文</a>
-                <a href="?set_lang=en" style="padding: 4px 10px; text-decoration: none; color: <?= CURRENT_LANG === 'en' ? 'white' : 'var(--text-muted)' ?>; background: <?= CURRENT_LANG === 'en' ? 'var(--primary-color)' : 'transparent' ?>; font-weight: <?= CURRENT_LANG === 'en' ? '600' : '500' ?>;">英文</a>
-            </div>
-        </div>
-        <div class="navbar-nav">
-            <a href="dashboard.php" class="nav-link">內容解析台</a>
-            <a href="waitlist.php" class="nav-link active">待歸檔清單<span class="badge"><?= $waitlistCount ?></span></a>
-            <a href="index.php" class="nav-link">逐句特訓</a>
-            <a href="review.php" class="nav-link">智能複習</a>
-            <a href="vocab_manager.php" class="nav-link">單字管理</a>
-            <a href="audio_manager.php" class="nav-link">句子管理</a>
-            <a href="textbook.php" class="nav-link">課本資料庫</a>
-        </div>
-    </nav>
+    <?php include 'nav.php'; ?>
 
     <div class="container">
         <?php if ($successMessage) echo "<div class='alert alert-success'>{$successMessage}</div>"; ?>

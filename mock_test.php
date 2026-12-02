@@ -287,7 +287,8 @@ if ($examId > 0) {
             --option-wrong-text: #feb2b2;
         }
         
-        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; background: var(--bg-color); color: var(--text-main); margin: 0; padding: 20px; line-height: 1.6; }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; background: var(--bg-color); color: var(--text-main); margin: 0; padding: 0; line-height: 1.6; }
+        .container { padding: 20px; box-sizing: border-box; }
         .container { max-width: 800px; margin: 0 auto; }
         .card { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 6px; padding: 32px; box-shadow: 0 4px 6px rgba(0,0,0,0.3); margin-bottom: 24px; }
         
@@ -347,17 +348,15 @@ if ($examId > 0) {
         .result-screen { text-align: center; display: none; }
         .score-circle { width: 100px; height: 100px; border-radius: 50%; border: 6px solid var(--primary-color); display: flex; align-items: center; justify-content: center; font-size: 2rem; font-weight: 700; color: var(--primary-color); margin: 0 auto 24px auto; }
     </style>
+    <link rel="stylesheet" href="theme.css">
 </head>
 <body>
+<?php include 'nav.php'; ?>
     <div class="container">
         <div class="navbar">
             <div>
-                <a href="index.php">返回特訓中心</a>
                 <a href="mock_editor.php">測驗編輯管理</a>
                 <a href="mock_test.php" class="active">測驗執行區</a>
-            </div>
-            <div style="font-size: 0.85rem; font-weight: 600; color: var(--secondary-color); background: var(--box-bg); padding: 4px 12px; border-radius: 4px; border: 1px solid var(--border-color);">
-                目前使用者：<?= CURRENT_USER_ID === 1 ? '管理員' : '使用者' ?>
             </div>
         </div>
 

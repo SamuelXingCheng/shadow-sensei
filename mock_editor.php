@@ -139,23 +139,24 @@ $examTargets = [
             --success-color: #27ae60; --success-hover: #219653;
             --bg-color: #f8f9fa; --card-bg: #ffffff; 
             --text-main: #333333; --text-muted: #7f8c8d; 
-            --border-color: #e2e8f0; 
+            --border-color: var(--border-color); 
         }
-        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background: var(--bg-color); color: var(--text-main); margin: 0; padding: 20px; line-height: 1.6; }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background: var(--bg-color); color: var(--text-main); margin: 0; padding: 0; line-height: 1.6; }
+        .container { padding: 20px; box-sizing: border-box; }
         .container { max-width: 1100px; margin: 0 auto; }
         .card { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 4px; padding: 24px; margin-bottom: 20px; box-shadow: 0 2px 4px rgba(0,0,0,0.02); }
         .btn { padding: 10px 20px; background: var(--primary-color); color: white; border: none; border-radius: 3px; cursor: pointer; font-weight: 500; font-size: 0.95rem; transition: background 0.2s; }
         .btn:hover:not(:disabled) { background: var(--primary-hover); }
-        .btn:disabled { background: #cbd5e1; cursor: not-allowed; }
+        .btn:disabled { background: #444444; cursor: not-allowed; }
         .btn-success { background: var(--success-color); }
         .btn-success:hover:not(:disabled) { background: var(--success-hover); }
         .input-control { padding: 10px 12px; border: 1px solid var(--border-color); border-radius: 3px; outline: none; width: 100%; box-sizing: border-box; margin-bottom: 12px; font-size: 0.95rem; }
         .input-control:focus { border-color: var(--primary-color); }
         .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border-color); padding-bottom: 12px; margin-bottom: 20px; }
-        .q-box { border: 1px solid var(--border-color); padding: 16px; border-radius: 4px; margin-bottom: 16px; background: #fdfdfd; }
+        .q-box { border: 1px solid var(--border-color); padding: 16px; border-radius: 4px; margin-bottom: 16px; background: var(--card-bg); }
         .q-title { font-size: 1rem; font-weight: 600; margin-bottom: 12px; color: var(--primary-color); }
         .options { margin-left: 10px; margin-bottom: 16px; color: var(--secondary-color); font-size: 0.95rem; }
-        .ans-box { background: #f1f5f9; color: var(--secondary-color); padding: 12px; border-radius: 3px; font-size: 0.9rem; border-left: 3px solid var(--primary-color); }
+        .ans-box { background: var(--light-bg-1); color: var(--secondary-color); padding: 12px; border-radius: 3px; font-size: 0.9rem; border-left: 3px solid var(--primary-color); }
         
         .navbar { display: flex; gap: 20px; margin-bottom: 24px; background: var(--card-bg); padding: 16px 24px; border-radius: 4px; border: 1px solid var(--border-color); font-weight: 500; box-shadow: 0 1px 3px rgba(0,0,0,0.02); }
         .navbar a { text-decoration: none; color: var(--text-muted); font-size: 0.95rem; padding-bottom: 4px; border-bottom: 2px solid transparent; transition: all 0.2s; }
@@ -170,13 +171,14 @@ $examTargets = [
         .progress-track { width: 100%; height: 8px; background: var(--border-color); border-radius: 4px; overflow: hidden; }
         .progress-fill { height: 100%; transition: width 0.4s ease; }
     </style>
+    <link rel="stylesheet" href="theme.css">
 </head>
 <body>
+<?php include 'nav.php'; ?>
     <div class="container">
         <div class="navbar">
-            <a href="index.php">返回特訓中心</a>
             <a href="mock_editor.php" class="active">測驗編輯管理</a>
-            <a href="mock_test.php" class="active">測驗執行區</a>
+            <a href="mock_test.php">測驗執行區</a>
             <!-- <a href="#" style="color: #cbd5e1; cursor: default;">測驗執行區 (建置中)</a> -->
         </div>
 
@@ -363,7 +365,7 @@ $examTargets = [
                 if (questions[0].section === 'listening_conversation') label = '聽力語音腳本';
                 if (questions[0].section === 'listening_reading') label = '書面資料與語音腳本';
 
-                html += `<div style="background: #f8f9fa; border-left: 4px solid var(--primary-color); padding: 16px; margin-bottom: 20px; white-space: pre-wrap; font-size: 0.95rem; line-height: 1.6;">
+                html += `<div style="background: var(--light-bg-2); border-left: 4px solid var(--primary-color); padding: 16px; margin-bottom: 20px; white-space: pre-wrap; font-size: 0.95rem; line-height: 1.6;">
                             <strong style="color:var(--primary-color); display:block; margin-bottom:8px;">[${label}]</strong>
                             ${questions[0].context_text}
                          </div>`;

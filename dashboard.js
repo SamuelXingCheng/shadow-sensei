@@ -360,7 +360,7 @@ function renderTextbookScan(patterns, vocab) {
     list.innerHTML = '';
     vocab.forEach(w => {
         const label = document.createElement('label');
-        label.style.cssText = 'display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; border: 1px solid var(--border-color); border-radius: 4px; font-size: 0.85rem; cursor: pointer; background: #fafbfc;';
+        label.style.cssText = 'display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; border: 1px solid var(--border-color); border-radius: 4px; font-size: 0.85rem; cursor: pointer; background: var(--light-bg-2);';
         const extra = [w.reading, w.meaning].filter(Boolean).join(' / ');
         label.innerHTML = `<input type="checkbox" name="vocab_words[]" value="${escapeHtml(w.word)}" checked onchange="updateTextbookTotal()"> ${escapeHtml(w.word)}` +
             (extra ? ` <span style="color: var(--text-muted);">(${escapeHtml(extra)})</span>` : '');

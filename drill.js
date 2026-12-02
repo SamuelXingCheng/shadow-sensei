@@ -1,0 +1,358 @@
+// drill.js
+// 主題特訓的共用流程：選主題 → 產生題目 → 四選一／聽音選答案／自己念 → 記錄 → 結果
+// 頁面要先定義 WORDS (課本資料庫的動詞與形容詞) 與 STATS (最近 60 天每一題的作答統計)
+
+let currentTopic = 'verb';
+let queue = [], qIndex = 0, correctCount = 0, answeredCount = 0, wrongItems = [], current = null, shownAt = 0, answered = false;
+const audio = new Audio();
+
+const GROUP_NAME = { 1: '第一類', 2: '第二類', 3: '第三類' };
+const TE_RULE = { 'う': 'う・つ・る → って', 'つ': 'う・つ・る → って', 'る': 'う・つ・る → って', 'む': 'む・ぶ・ぬ → んで', 'ぶ': 'む・ぶ・ぬ → んで', 'ぬ': 'む・ぶ・ぬ → んで', 'く': 'く → いて (行く例外：行って)', 'ぐ': 'ぐ → いで', 'す': 'す → して' };
+
+// 每個主題的勾選項目：value、顯示文字、是否預設勾選、用來算正確率的題目代號比對
+const CHIP_SETS = {
+    verb: Object.entries(VerbDrill.FORMS).map(([k, f]) => ({ value: k, label: f.label, on: ['te', 'nai', 'ta', 'dict'].includes(k), match: key => key.startsWith('verb:') && key.endsWith(':' + k) })),
+    adj: Object.entries(DrillTopics.ADJ_FORMS).map(([k, f]) => ({ value: k, label: f.label, on: ['nai', 'ta', 'nakatta', 'te'].includes(k), match: key => key.startsWith('adj:') && key.endsWith(':' + k) })),
+    numberKinds: [
+        { value: 'small', label: '11〜99', on: false },
+        { value: 'big', label: '百・千・萬', on: true },
+        { value: 'price', label: '價錢 (〜円)', on: true },
+    ].map(c => Object.assign(c, { match: key => key.startsWith(c.value + ':') })),
+    counters: Object.entries(DrillTopics.COUNTERS).map(([k, c]) => ({ value: k, label: c.label, on: ['tsu', 'nin', 'hon', 'mai', 'hiki'].includes(k), match: key => key.startsWith(`counter:${k}:`) })),
+    dateKinds: [
+        { value: 'month', label: '月份', on: true },
+        { value: 'day', label: '日期 (1〜31日)', on: true },
+        { value: 'week', label: '星期', on: true },
+        { value: 'fulldate', label: '完整日期 (4月8日（火）)', on: false },
+        { value: 'time', label: '時刻 (7:40)', on: true },
+    ].map(c => Object.assign(c, { match: key => key.startsWith(c.value + ':') })),
+    familySides: [
+        { value: 'mine', label: '自己家 (謙稱)', on: true, match: key => key.startsWith('family:') && key.endsWith(':mine') },
+        { value: 'yours', label: '對方家 (尊稱)', on: true, match: key => key.startsWith('family:') && key.endsWith(':yours') },
+    ],
+    relTime: Object.entries(DrillMore.REL_TIME).map(([k, c]) => ({ value: k, label: c.label, on: ['day', 'week', 'month', 'year'].includes(k), match: key => key.startsWith(`rel:${k}:`) })),
+    periodKinds: Object.entries(DrillMore.PERIOD_KINDS).map(([k, c]) => ({ value: k, label: c.label, on: k !== 'year', match: key => k === 'freq' ? key.startsWith('freq:') : key.startsWith(`dur:${k}:`) })),
+    kosoado: Object.entries(DrillMore.KOSOADO).map(([k, c]) => ({ value: k, label: c.label, on: ['thing', 'noun', 'place', 'dir'].includes(k), match: key => key.startsWith(`ko:${k}:`) })),
+    positionDirs: [
+        { value: 'say', label: '看中文說日文', on: true, match: key => key.startsWith('pos:say:') },
+        { value: 'read', label: '看漢字選讀音', on: false, match: key => key.startsWith('pos:read:') },
+    ],
+};
+
+function accuracyFor(match) {
+    let n = 0, wrong = 0;
+    for (const [k, s] of Object.entries(STATS)) {
+        if (match(k)) { n += s.n; wrong += s.wrong; }
+    }
+    return n ? Math.round((1 - wrong / n) * 100) : null;
+}
+
+function initDrill() {
+    document.querySelectorAll('[data-chips]').forEach(box => {
+        (CHIP_SETS[box.dataset.chips] || []).forEach(c => {
+            const acc = accuracyFor(c.match);
+            const label = document.createElement('label');
+            label.className = 'chip';
+            label.innerHTML = `<input type="checkbox" value="${c.value}" ${c.on ? 'checked' : ''}>${c.label}` +
+                (acc !== null ? ` <span class="acc" style="color: ${acc < 70 ? 'var(--danger-color)' : 'var(--text-muted)'}">${acc}%</span>` : '');
+            box.appendChild(label);
+        });
+    });
+    if (Object.keys(STATS).length) document.getElementById('statNote').innerText = '(勾選項目旁的百分比是最近 60 天的正確率)';
+    let saved = null;
+    try { saved = localStorage.getItem('drillTopic'); } catch (e) {}
+    selectTopic(saved && document.querySelector(`.topic[data-topic="${saved}"]`) ? saved : 'verb');
+}
+
+function selectTopic(topic) {
+    currentTopic = topic;
+    try { localStorage.setItem('drillTopic', topic); } catch (e) {}
+    document.querySelectorAll('.topic').forEach(t => t.classList.toggle('on', t.dataset.topic === topic));
+    document.querySelectorAll('.topic-panel').forEach(p => p.style.display = p.dataset.topic === topic ? '' : 'none');
+    // 聽音選答案只適合數字、日期這類「聽到要知道是哪一個」的主題
+    const listenOk = ['number', 'date', 'reltime', 'period'].includes(topic);
+    document.getElementById('listenModeChip').style.display = listenOk ? '' : 'none';
+    const listenRadio = document.querySelector('input[name="answerMode"][value="listen"]');
+    if (!listenOk && listenRadio.checked) document.querySelector('input[name="answerMode"][value="choice"]').checked = true;
+}
+
+const checkedValues = selector => [...document.querySelectorAll(selector + ' input:checked')].map(c => c.value);
+
+function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+
+// 把課本資料庫的動詞轉成共用的題目格式
+function verbItems(lessonIds, forms) {
+    const items = [];
+    WORDS.forEach(raw => {
+        if (raw.part_of_speech !== '動詞' || !lessonIds.includes(String(raw.lesson_id))) return;
+        const v = VerbDrill.normalize(raw);
+        if (!v) return;
+        forms.forEach(form => {
+            if (!VerbDrill.supports(v, form)) return;
+            const kana = VerbDrill.conjugate(v.dictKana, v.group, form);
+            if (!kana) return;
+            const display = VerbDrill.withKanji(v, kana);
+            let rule = `${GROUP_NAME[v.group]}動詞，辭書形 ${VerbDrill.withKanji(v, v.dictKana)}。`;
+            rule += (v.group === 1 && (form === 'te' || form === 'ta'))
+                ? ` て形／た形音便：${TE_RULE[v.dictKana.slice(-1)] || ''}`
+                : ' ' + VerbDrill.GROUP_RULE[v.group];
+            items.push({
+                key: `verb:${raw.id}:${form}`,
+                main: raw.word, sub: raw.reading || '', cue: `→ ${VerbDrill.FORMS[form].label}`,
+                answer: display, kana,
+                wrongs: VerbDrill.distractors(v, form, kana).map(k => VerbDrill.withKanji(v, k)).filter(d => d !== display),
+                rule,
+                tag: GROUP_NAME[v.group],
+            });
+        });
+    });
+    return items;
+}
+
+function buildItems(count) {
+    const t = currentTopic;
+    if (t === 'verb' || t === 'adj') {
+        const lessonIds = [...document.querySelectorAll(`.lesson-pick-${t}:checked`)].map(c => c.value);
+        const forms = checkedValues(`[data-chips="${t}"]`);
+        if (!document.querySelector(`.lesson-pick-${t}`)) return { error: '課本資料庫裡還沒有可以出題的單字。' };
+        if (!lessonIds.length) return { error: '請至少勾選一課。' };
+        if (!forms.length) return { error: '請至少勾選一種變化。' };
+        if (t === 'verb') return { items: verbItems(lessonIds, forms) };
+        const adjs = WORDS.filter(w => (w.part_of_speech === 'い形容詞' || w.part_of_speech === 'な形容詞') && lessonIds.includes(String(w.lesson_id)));
+        return { items: DrillTopics.adjItems(adjs, forms) };
+    }
+    if (t === 'number') {
+        const kinds = checkedValues('[data-chips="numberKinds"]');
+        const counters = checkedValues('[data-chips="counters"]');
+        if (!kinds.length && !counters.length) return { error: '請至少勾選一項。' };
+        return { items: [...(kinds.length ? DrillTopics.numberItems(kinds, count) : []), ...DrillTopics.counterItems(counters)] };
+    }
+    if (t === 'date') {
+        const kinds = checkedValues('[data-chips="dateKinds"]');
+        if (!kinds.length) return { error: '請至少勾選一項。' };
+        return { items: DrillTopics.dateItems(kinds) };
+    }
+    if (t === 'family') {
+        const sides = checkedValues('[data-chips="familySides"]');
+        if (!sides.length) return { error: '請至少勾選一邊。' };
+        return { items: DrillTopics.familyItems(sides) };
+    }
+    if (t === 'reltime') {
+        const groups = checkedValues('[data-chips="relTime"]');
+        if (!groups.length) return { error: '請至少勾選一項。' };
+        return { items: DrillMore.relTimeItems(groups) };
+    }
+    if (t === 'period') {
+        const kinds = checkedValues('[data-chips="periodKinds"]');
+        if (!kinds.length) return { error: '請至少勾選一項。' };
+        return { items: DrillMore.periodItems(kinds) };
+    }
+    if (t === 'kosoado') {
+        const groups = checkedValues('[data-chips="kosoado"]');
+        const dirs = checkedValues('[data-chips="positionDirs"]');
+        if (!groups.length && !dirs.length) return { error: '請至少勾選一項。' };
+        return { items: [...DrillMore.kosoadoItems(groups), ...DrillMore.positionItems(dirs)] };
+    }
+    return { error: '未知的主題' };
+}
+
+// 依過去答錯比例加權抽題：沒練過的稍微優先，常錯的明顯優先；同一題不重複 (題目不夠才重複)
+function weightedPick(pool, count) {
+    const seen = new Set();
+    const items = [];
+    pool.forEach(it => { if (!seen.has(it.key)) { seen.add(it.key); items.push(it); } });
+    const weighted = items.map(it => {
+        const s = STATS[it.key];
+        return { it, w: s ? 1 + 4 * (s.wrong / s.n) : 1.5 };
+    });
+    const picked = [];
+    while (picked.length < count && weighted.length) {
+        const total = weighted.reduce((t, x) => t + x.w, 0);
+        let r = Math.random() * total;
+        let idx = weighted.findIndex(x => (r -= x.w) <= 0);
+        if (idx < 0) idx = weighted.length - 1;
+        picked.push(weighted[idx].it);
+        weighted.splice(idx, 1);
+    }
+    while (picked.length < count && items.length) picked.push(items[Math.floor(Math.random() * items.length)]);
+    return picked;
+}
+
+function answerMode() {
+    const el = document.querySelector('input[name="answerMode"]:checked');
+    return el ? el.value : 'choice';
+}
+
+function startDrill(items) {
+    if (!items) {
+        const count = parseInt(document.querySelector('input[name="count"]:checked').value, 10);
+        const res = buildItems(count);
+        if (res.error) return alert(res.error);
+        let pool = res.items;
+        if (answerMode() === 'listen') pool = pool.filter(it => it.listen);
+        if (!pool.length) return alert('這些設定出不了題目。動詞、形容詞請確認課本資料庫裡的讀音和分類都有填。');
+        items = weightedPick(pool, count);
+    }
+    queue = items.slice();
+    qIndex = 0; correctCount = 0; answeredCount = 0; wrongItems = [];
+    document.getElementById('setupScreen').style.display = 'none';
+    document.getElementById('endScreen').style.display = 'none';
+    document.getElementById('drillScreen').style.display = 'block';
+    showQuestion();
+}
+
+function tts(text, force = false) {
+    if (!force && !document.getElementById('autoSpeak').checked) return;
+    const fd = new FormData();
+    fd.append('text', text);
+    fd.append('lang', 'ja-JP');
+    fetch('api.php', { method: 'POST', body: fd }).then(r => r.json()).then(d => {
+        if (d.audioUrl) { audio.src = d.audioUrl; audio.play().catch(() => {}); }
+    }).catch(() => {});
+}
+
+function playCurrent() { if (current) tts(current.kana, true); }
+
+function showQuestion() {
+    if (qIndex >= queue.length) return finishDrill();
+    current = queue[qIndex];
+    answered = false;
+    const mode = answerMode();
+    const listen = mode === 'listen' && current.listen;
+    document.getElementById('progText').innerText = `第 ${qIndex + 1} / ${queue.length} 題`;
+    document.getElementById('scoreText').innerText = answeredCount ? `答對 ${correctCount} / ${answeredCount}` : '';
+    document.getElementById('progBar').style.width = `${qIndex / queue.length * 100}%`;
+    document.getElementById('listenBox').style.display = listen ? 'block' : 'none';
+    document.getElementById('promptWord').innerText = listen ? '聽到的是哪一個？' : current.main;
+    document.getElementById('promptWord').style.fontSize = listen ? '1.4rem' : '';
+    document.getElementById('promptReading').innerText = listen ? '' : (current.sub || '');
+    document.getElementById('promptForm').innerText = listen ? '' : (current.cue || '');
+    document.getElementById('feedback').style.display = 'none';
+    document.getElementById('nextBtn').style.display = 'none';
+
+    const opts = document.getElementById('options');
+    const speakBox = document.getElementById('speakBox');
+    if (mode === 'speak') {
+        opts.style.display = 'none';
+        speakBox.style.display = 'block';
+        document.getElementById('revealBtn').style.display = 'block';
+        document.getElementById('speakAnswer').style.display = 'none';
+    } else {
+        speakBox.style.display = 'none';
+        opts.style.display = 'grid';
+        const right = listen ? current.listen.answer : current.answer;
+        const pool = listen ? current.listen.wrongs : current.wrongs;
+        const wrongs = shuffle([...new Set(pool)].filter(w => w && w !== right)).slice(0, 3);
+        opts.innerHTML = '';
+        shuffle([right, ...wrongs]).forEach(c => {
+            const b = document.createElement('button');
+            b.className = 'option';
+            b.innerText = c;
+            if (c.length > 9) b.style.fontSize = '0.95rem';
+            b.onclick = () => choose(b, c, right);
+            opts.appendChild(b);
+        });
+        if (listen) tts(current.kana, true);
+    }
+    shownAt = Date.now();
+}
+
+function topicOfKey(key) {
+    const p = key.split(':')[0];
+    if (p === 'verb' || p === 'adj' || p === 'family') return p;
+    if (['small', 'big', 'price', 'counter'].includes(p)) return 'number';
+    if (p === 'rel') return 'reltime';
+    if (p === 'dur' || p === 'freq') return 'period';
+    if (p === 'ko' || p === 'pos') return 'kosoado';
+    return 'date';
+}
+
+function record(isCorrect, userAnswer, rightAnswer) {
+    const ms = Date.now() - shownAt;
+    answeredCount++;
+    if (isCorrect) correctCount++;
+    else if (!wrongItems.some(w => w.key === current.key)) wrongItems.push(current);
+    const fd = new FormData();
+    fd.append('action', 'log');
+    fd.append('topic', topicOfKey(current.key));
+    fd.append('item_key', current.key);
+    fd.append('prompt', `${current.main} ${current.cue || ''}`.trim());
+    fd.append('answer', rightAnswer);
+    fd.append('user_answer', userAnswer);
+    fd.append('is_correct', isCorrect ? 1 : 0);
+    fd.append('response_ms', ms);
+    fetch('drill_api.php', { method: 'POST', body: fd }).catch(() => {});
+
+    // 答錯的題目在 3 題後再考一次 (同一題最多重考一次)
+    if (!isCorrect && !current.retried) {
+        queue.splice(Math.min(queue.length, qIndex + 4), 0, Object.assign({}, current, { retried: true }));
+    }
+
+    const listen = answerMode() === 'listen' && current.listen;
+    const fb = document.getElementById('feedback');
+    fb.className = 'feedback ' + (isCorrect ? 'ok' : 'ng');
+    const full = listen ? `${current.listen.answer}（${current.kana}）` : (current.answer === current.kana ? current.answer : `${current.answer}（${current.kana}）`);
+    fb.innerHTML = (isCorrect ? `答對了！${listen ? full : ''}` : `正確答案是 <b>${full}</b>，等一下會再考一次。`) +
+        (current.rule ? `<div style="margin-top: 6px;">${current.rule}</div>` : '');
+    fb.style.display = 'block';
+    if (listen) {
+        document.getElementById('promptWord').innerText = current.main;
+    } else {
+        tts(current.kana);
+    }
+
+    if (isCorrect) {
+        const me = current;
+        setTimeout(() => { if (answered && current === me) nextQuestion(); }, 1300);
+    } else {
+        document.getElementById('nextBtn').style.display = 'block';
+    }
+}
+
+function choose(btn, choice, right) {
+    if (answered) return;
+    answered = true;
+    const ok = choice === right;
+    document.querySelectorAll('#options .option').forEach(b => {
+        b.disabled = true;
+        if (b.innerText === right) b.classList.add('correct');
+    });
+    if (!ok) btn.classList.add('wrong');
+    record(ok, choice, right);
+}
+
+function revealSpeak() {
+    document.getElementById('revealBtn').style.display = 'none';
+    document.getElementById('speakAnswerText').innerText = current.answer === current.kana ? current.answer : `${current.answer}（${current.kana}）`;
+    document.getElementById('speakAnswer').style.display = 'block';
+    tts(current.kana);
+}
+
+function markSpeak(ok) {
+    if (answered) return;
+    answered = true;
+    document.getElementById('speakAnswer').style.display = 'none';
+    record(ok, ok ? '(自評念對)' : '(自評念錯)', current.answer);
+}
+
+function nextQuestion() {
+    qIndex++;
+    showQuestion();
+}
+
+function finishDrill() {
+    document.getElementById('drillScreen').style.display = 'none';
+    document.getElementById('endScreen').style.display = 'block';
+    const pct = answeredCount ? Math.round(correctCount / answeredCount * 100) : 0;
+    document.getElementById('resultNum').innerText = `${pct}%`;
+    document.getElementById('resultSub').innerText = `答對 ${correctCount} / ${answeredCount} 題（含重考）`;
+    const esc = t => String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    document.getElementById('wrongList').innerHTML = wrongItems.length
+        ? wrongItems.map(it => `<div>${esc(it.main)} ${esc(it.cue && it.cue.startsWith('→') ? it.cue : '')}：<b>${esc(it.answer)}</b>${it.answer !== it.kana ? ` <span class="hint">${esc(it.kana)}</span>` : ''}${it.tag ? ` <span class="hint">${esc(it.tag)}</span>` : ''}</div>`).join('')
+        : '<div class="hint">全部答對，太強了！</div>';
+    document.getElementById('retryWrongBtn').style.display = wrongItems.length ? 'block' : 'none';
+}
+
+function retryWrong() {
+    startDrill(shuffle(wrongItems.map(it => Object.assign({}, it, { retried: false }))));
+}
