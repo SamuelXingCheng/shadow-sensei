@@ -125,38 +125,63 @@
 
         <div class="card" style="border-left: 4px solid var(--success-color);">
             <h2 class="card-header">課本一鍵生成</h2>
-            <div style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 14px;">拍一張句型頁、一張單字頁，直接生成同時練到本課句型和單字的跟讀句。只拍其中一張也可以。</div>
-            <form method="POST" id="textbookForm" onsubmit="return submitTextbookCombo()">
-                <input type="hidden" name="action" value="textbook_combo">
-                <input type="hidden" name="grammar_image" id="tbGrammarData">
-                <input type="hidden" name="vocab_image" id="tbVocabData">
-                <div class="flex-row" style="margin-bottom: 12px;">
-                    <div class="form-group" style="flex: 1;">
-                        <label class="form-label">句型頁照片</label>
-                        <input type="file" accept="image/*" id="tbGrammarFile" class="input-control" style="background: white;" onchange="loadTextbookImage(this, 'tbGrammarData', 'tbGrammarStatus')">
-                        <div id="tbGrammarStatus" style="font-size: 0.8rem; color: var(--text-muted); margin-top: 4px;"></div>
-                    </div>
-                    <div class="form-group" style="flex: 1;">
-                        <label class="form-label">單字頁照片</label>
-                        <input type="file" accept="image/*" id="tbVocabFile" class="input-control" style="background: white;" onchange="loadTextbookImage(this, 'tbVocabData', 'tbVocabStatus')">
-                        <div id="tbVocabStatus" style="font-size: 0.8rem; color: var(--text-muted); margin-top: 4px;"></div>
-                    </div>
+            <div style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 14px;">步驟一：選句型頁和單字頁的照片 (各可多張，最多 6 張) 並掃描。步驟二：確認讀到的句型和單字，調整每個句型要幾句，再生成句子。</div>
+            <input type="hidden" id="tbGrammarData">
+            <input type="hidden" id="tbVocabData">
+            <div class="flex-row" style="margin-bottom: 12px;">
+                <div class="form-group" style="flex: 1;">
+                    <label class="form-label">句型頁照片 (可多張)</label>
+                    <input type="file" accept="image/*" multiple id="tbGrammarFile" class="input-control" style="background: white;" onchange="loadTextbookImage(this, 'tbGrammarData', 'tbGrammarStatus')">
+                    <div id="tbGrammarStatus" style="font-size: 0.8rem; color: var(--text-muted); margin-top: 4px;"></div>
                 </div>
+                <div class="form-group" style="flex: 1;">
+                    <label class="form-label">單字頁照片 (可多張)</label>
+                    <input type="file" accept="image/*" multiple id="tbVocabFile" class="input-control" style="background: white;" onchange="loadTextbookImage(this, 'tbVocabData', 'tbVocabStatus')">
+                    <div id="tbVocabStatus" style="font-size: 0.8rem; color: var(--text-muted); margin-top: 4px;"></div>
+                </div>
+            </div>
+            <button type="button" class="btn btn-primary btn-block" onclick="scanTextbookPages()">步驟一：掃描照片</button>
+
+            <form method="POST" id="textbookForm" onsubmit="return submitTextbookCombo()" style="display: none; margin-top: 20px; border-top: 1px solid var(--border-color); padding-top: 16px;">
+                <input type="hidden" name="action" value="textbook_combo">
+                <div id="tbSummary" style="font-weight: 600; margin-bottom: 12px;"></div>
+
+                <div class="form-group">
+                    <label class="form-label">句型與句數 (句數填 0 代表這次不練；句型文字可修改)</label>
+                    <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 8px; font-size: 0.85rem;">
+                        每個句型都設成
+                        <input type="number" id="tbDefaultCount" class="input-control" value="3" min="0" max="10" style="width: 70px;">
+                        句 <button type="button" class="quick-btn" onclick="applyDefaultPatternCount()">套用</button>
+                    </div>
+                    <div id="tbPatternRows"></div>
+                    <button type="button" class="quick-btn" style="margin-top: 6px;" onclick="addPatternRow('', '', 3)">+ 新增句型</button>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label">要放進句子的單字 (取消勾選就不會用到)</label>
+                    <div style="margin-bottom: 6px;">
+                        <button type="button" class="quick-btn" onclick="toggleAllVocab(true)">全選</button>
+                        <button type="button" class="quick-btn" onclick="toggleAllVocab(false)">全不選</button>
+                    </div>
+                    <div id="tbVocabList" style="display: flex; flex-wrap: wrap; gap: 6px;"></div>
+                </div>
+
                 <div class="flex-row">
                     <div class="form-group" style="flex: 2;">
                         <label class="form-label">課程名稱 (選填)</label>
                         <input type="text" name="lesson_context" class="input-control" placeholder="例如：大學的日本語 第 8 課">
                     </div>
-                    <div class="form-group" style="flex: 1;">
-                        <label class="form-label">句數</label>
-                        <input type="number" name="generate_count" class="input-control" value="10" min="1" max="20">
+                    <div class="form-group" style="flex: 1;" id="tbCountGroup">
+                        <label class="form-label">句數 (沒有句型時使用)</label>
+                        <input type="number" name="generate_count" class="input-control" value="10" min="1" max="30">
                     </div>
                 </div>
                 <div class="form-group">
                     <label class="form-label">額外指示 (選填)</label>
                     <input type="text" name="custom_prompt" class="input-control" placeholder="例如：每個動詞都出一句〜てください和一句〜ないでください">
                 </div>
-                <button type="submit" class="btn btn-success btn-block">一鍵生成</button>
+                <div id="tbTotal" style="font-size: 0.9rem; margin-bottom: 10px;"></div>
+                <button type="submit" class="btn btn-success btn-block">步驟二：生成句子</button>
             </form>
         </div>
 
@@ -296,6 +321,15 @@
                     <p style="font-size: 0.95rem; color: var(--text-muted); margin: 0;"><?= htmlspecialchars(safeString($resultData['grammar_point']), ENT_QUOTES, 'UTF-8') ?></p>
                 </div>
 
+                <?php if (!empty($resultData['pattern_coverage'])): ?>
+                    <div style="margin-bottom: 16px; padding: 16px 20px; background: #fff; border: 1px solid var(--border-color); border-radius: 4px;">
+                        <div style="font-size: 0.85rem; font-weight: 600; color: var(--text-muted); margin-bottom: 12px;">句型涵蓋檢查 (實際句數 / 設定句數)</div>
+                        <?php foreach ($resultData['pattern_coverage'] as $pc): $ok = ($pc['actual'] == $pc['planned']); ?>
+                            <span style="display: inline-block; background: <?= $ok ? '#e3fcef' : '#ffebe6' ?>; color: <?= $ok ? '#006644' : '#de350b' ?>; padding: 4px 10px; border-radius: 4px; font-size: 0.85rem; margin-right: 6px; margin-bottom: 6px; font-weight: 500;"><?= htmlspecialchars($pc['pattern'], ENT_QUOTES, 'UTF-8') ?>：<?= (int)$pc['actual'] ?> / <?= (int)$pc['planned'] ?></span>
+                        <?php endforeach; ?>
+                    </div>
+                <?php endif; ?>
+
                 <?php if (!empty($resultData['usage_analysis'])): ?>
                     <div style="margin-bottom: 24px; padding: 16px 20px; background: #fff; border: 1px solid var(--border-color); border-radius: 4px; box-shadow: 0 1px 2px rgba(9,30,66,0.03);">
                         <div style="font-size: 0.85rem; font-weight: 600; color: var(--text-muted); margin-bottom: 12px; text-transform: uppercase; letter-spacing: 0.02em;">單字涵蓋率檢查</div>
@@ -324,19 +358,20 @@
                     <div class="section-title" style="border:none; margin-bottom: 8px;">參數調整與重試</div>
                     <form method="POST" id="regenerateForm" onsubmit="saveRegenHistory()">
                         <?php if ($isTextbookResult): ?>
-                            <!-- 課本一鍵生成：重試時改送辨識出的句型與單字文字，不用再傳圖片；可在這裡修正辨識錯誤 -->
+                            <!-- 課本一鍵生成：重試時沿用這次的句型句數與單字，可直接微調，不用再傳圖片 -->
                             <input type="hidden" name="action" value="textbook_combo">
                             <input type="hidden" name="lesson_context" value="<?= htmlspecialchars($resultData['source_context'] ?? '', ENT_QUOTES, 'UTF-8') ?>">
-                            <div class="flex-row" style="margin-bottom: 12px;">
-                                <div style="flex: 1;">
-                                    <div style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 4px;">辨識出的句型 (可修改)</div>
-                                    <textarea name="grammar_text" class="input-control" rows="4"><?= htmlspecialchars($resultData['source_grammar_text'] ?? '', ENT_QUOTES, 'UTF-8') ?></textarea>
-                                </div>
-                                <div style="flex: 1;">
-                                    <div style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 4px;">辨識出的單字 (可修改)</div>
-                                    <textarea name="vocab_text_src" class="input-control" rows="4"><?= htmlspecialchars($resultData['source_vocab_text'] ?? '', ENT_QUOTES, 'UTF-8') ?></textarea>
-                                </div>
-                            </div>
+                            <?php if (!empty($resultData['source_plan'])): ?>
+                                <div style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 4px;">句型與句數 (可修改，0 代表不練)</div>
+                                <?php foreach ($resultData['source_plan'] as $row): ?>
+                                    <div class="flex-row" style="margin-bottom: 6px;">
+                                        <input type="text" name="plan_pattern[]" class="input-control" style="flex: 3;" value="<?= htmlspecialchars($row['pattern'], ENT_QUOTES, 'UTF-8') ?>">
+                                        <input type="number" name="plan_count[]" class="input-control" style="flex: 1;" min="0" max="10" value="<?= (int)$row['count'] ?>">
+                                    </div>
+                                <?php endforeach; ?>
+                            <?php endif; ?>
+                            <div style="font-size: 0.8rem; color: var(--text-muted); margin: 8px 0 4px;">單字 (可修改，用「、」分隔)</div>
+                            <textarea name="vocab_text_src" class="input-control" rows="3" style="margin-bottom: 12px;"><?= htmlspecialchars($resultData['source_vocab_text'] ?? '', ENT_QUOTES, 'UTF-8') ?></textarea>
                         <?php elseif ($isCompressResult): ?>
                             <!-- 單字壓縮結果：重試時重新送出原本的單字清單，而不是把標題當句子解構 -->
                             <input type="hidden" name="action" value="vocab_compress">
@@ -356,7 +391,7 @@
                         
                         <div class="flex-row">
                             <input type="text" name="custom_prompt" id="regenPromptInput" placeholder="輸入其他調整條件..." class="input-control" style="flex: 2;">
-                            <input type="number" name="generate_count" class="input-control" value="<?= $isCompressResult ? (int)($resultData['source_count'] ?? 5) : 3 ?>" min="1" max="<?= $isTextbookResult ? 20 : 10 ?>" style="flex: 1;">
+                            <input type="number" name="generate_count" class="input-control" value="<?= $isCompressResult ? (int)($resultData['source_count'] ?? 5) : 3 ?>" min="1" max="<?= $isTextbookResult ? 30 : 10 ?>" style="flex: 1;<?= ($isTextbookResult && !empty($resultData['source_plan'])) ? ' display: none;' : '' ?>">
                             <button type="submit" class="btn btn-primary" onclick="showLoading()">重新執行</button>
                         </div>
                     </form>

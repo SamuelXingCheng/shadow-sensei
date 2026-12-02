@@ -273,43 +273,156 @@ async function processMultipleImages(input) {
     progress.innerHTML = `<span style="color:var(--success-color);">✅ ${files.length} 張圖片批次辨識完成！請選擇書籍名稱後點擊「開始解析並寫入」。</span>`;
 }
 // ===== 課本一鍵生成 =====
-// 手機照片常常好幾 MB，先在瀏覽器縮小成最長邊 1600px 的 JPEG，避免超過伺服器上傳上限
-function loadTextbookImage(input, targetId, statusId) {
+// 手機照片常常好幾 MB，先在瀏覽器縮小成最長邊 1400px 的 JPEG，避免超過伺服器上傳上限
+function shrinkImageFile(file) {
+    return new Promise(resolve => {
+        const reader = new FileReader();
+        reader.onload = e => {
+            const img = new Image();
+            img.onload = () => {
+                const maxSide = 1400;
+                const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+                const canvas = document.createElement('canvas');
+                canvas.width = Math.round(img.width * scale);
+                canvas.height = Math.round(img.height * scale);
+                canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+                resolve(canvas.toDataURL('image/jpeg', 0.8));
+            };
+            // 瀏覽器無法解碼 (例如部分 HEIC)，就直接送原檔
+            img.onerror = () => resolve(e.target.result);
+            img.src = e.target.result;
+        };
+        reader.onerror = () => resolve(null);
+        reader.readAsDataURL(file);
+    });
+}
+
+async function loadTextbookImage(input, targetId, statusId) {
     const target = document.getElementById(targetId);
     const status = document.getElementById(statusId);
     target.value = '';
-    if (!input.files || !input.files[0]) { status.innerText = ''; return; }
+    if (!input.files || input.files.length === 0) { status.innerText = ''; return; }
 
-    const file = input.files[0];
+    // 依檔名數字排序，讓頁面順序正確
+    const files = Array.from(input.files).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    if (files.length > 6) {
+        alert('每一種照片最多 6 張，請分批處理。');
+        input.value = '';
+        status.innerText = '';
+        return;
+    }
     status.innerText = '處理圖片中...';
-    const reader = new FileReader();
-    reader.onload = e => {
-        const img = new Image();
-        img.onload = () => {
-            const maxSide = 1600;
-            const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
-            const canvas = document.createElement('canvas');
-            canvas.width = Math.round(img.width * scale);
-            canvas.height = Math.round(img.height * scale);
-            canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-            target.value = canvas.toDataURL('image/jpeg', 0.85);
-            status.innerText = '已準備好：' + file.name;
-        };
-        img.onerror = () => {
-            // 瀏覽器無法解碼 (例如部分 HEIC)，就直接送原檔
-            target.value = e.target.result;
-            status.innerText = '已準備好 (原始檔)：' + file.name;
-        };
-        img.src = e.target.result;
-    };
-    reader.readAsDataURL(file);
+    const results = [];
+    for (const f of files) {
+        const dataUrl = await shrinkImageFile(f);
+        if (dataUrl) results.push(dataUrl);
+    }
+    target.value = JSON.stringify(results);
+    status.innerText = `已準備好 ${results.length} 張：` + files.map(f => f.name).join('、');
+}
+
+function escapeHtml(t) {
+    return String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// 步驟一：送照片給伺服器，只讀出句型與單字
+function scanTextbookPages() {
+    const busy = ['tbGrammarStatus', 'tbVocabStatus'].some(id => document.getElementById(id).innerText === '處理圖片中...');
+    if (busy) return alert('照片還在處理中，請稍等一下再按。');
+    const g = document.getElementById('tbGrammarData').value;
+    const v = document.getElementById('tbVocabData').value;
+    if (!g && !v) return alert('請至少選擇一張句型頁或單字頁的照片。');
+
+    showLoading();
+    const fd = new FormData();
+    fd.append('action', 'textbook_scan');
+    fd.append('grammar_image', g);
+    fd.append('vocab_image', v);
+    fetch('dashboard.php', { method: 'POST', body: fd })
+        .then(r => r.json())
+        .then(data => {
+            document.getElementById('loadingOverlay').style.display = 'none';
+            if (!data.success) return alert('掃描失敗：' + (data.error || '未知錯誤'));
+            renderTextbookScan(data.patterns || [], data.vocab || []);
+        })
+        .catch(() => {
+            document.getElementById('loadingOverlay').style.display = 'none';
+            alert('通訊失敗，請檢查網路連線。');
+        });
+}
+
+function renderTextbookScan(patterns, vocab) {
+    document.getElementById('tbSummary').innerText = `掃描完成：讀到 ${patterns.length} 個句型、${vocab.length} 個單字。`;
+    document.getElementById('tbPatternRows').innerHTML = '';
+    patterns.forEach(p => addPatternRow(p.formula, p.meaning, document.getElementById('tbDefaultCount').value || 3));
+
+    const list = document.getElementById('tbVocabList');
+    list.innerHTML = '';
+    vocab.forEach(w => {
+        const label = document.createElement('label');
+        label.style.cssText = 'display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; border: 1px solid var(--border-color); border-radius: 4px; font-size: 0.85rem; cursor: pointer; background: #fafbfc;';
+        const extra = [w.reading, w.meaning].filter(Boolean).join(' / ');
+        label.innerHTML = `<input type="checkbox" name="vocab_words[]" value="${escapeHtml(w.word)}" checked onchange="updateTextbookTotal()"> ${escapeHtml(w.word)}` +
+            (extra ? ` <span style="color: var(--text-muted);">(${escapeHtml(extra)})</span>` : '');
+        list.appendChild(label);
+    });
+
+    document.getElementById('textbookForm').style.display = 'block';
+    updateTextbookTotal();
+    document.getElementById('textbookForm').scrollIntoView({ behavior: 'smooth' });
+}
+
+function addPatternRow(formula, meaning, count) {
+    const row = document.createElement('div');
+    row.className = 'flex-row tb-pattern-row';
+    row.style.cssText = 'margin-bottom: 6px; align-items: center;';
+    row.innerHTML = `
+        <input type="text" name="plan_pattern[]" class="input-control" style="flex: 3;" value="${escapeHtml(formula)}" placeholder="句型，例如：V て ください" oninput="updateTextbookTotal()">
+        <span style="flex: 2; font-size: 0.8rem; color: var(--text-muted);">${escapeHtml(meaning)}</span>
+        <input type="number" name="plan_count[]" class="input-control tb-count" style="width: 80px;" min="0" max="10" value="${parseInt(count) || 0}" oninput="updateTextbookTotal()">
+        <span style="font-size: 0.85rem;">句</span>`;
+    document.getElementById('tbPatternRows').appendChild(row);
+    updateTextbookTotal();
+}
+
+function applyDefaultPatternCount() {
+    const n = document.getElementById('tbDefaultCount').value || 0;
+    document.querySelectorAll('#tbPatternRows .tb-count').forEach(el => el.value = n);
+    updateTextbookTotal();
+}
+
+function toggleAllVocab(on) {
+    document.querySelectorAll('#tbVocabList input[type=checkbox]').forEach(el => el.checked = on);
+    updateTextbookTotal();
+}
+
+function updateTextbookTotal() {
+    let patterns = 0, total = 0;
+    document.querySelectorAll('#tbPatternRows .tb-pattern-row').forEach(row => {
+        const text = row.querySelector('input[type=text]').value.trim();
+        const n = parseInt(row.querySelector('.tb-count').value) || 0;
+        if (text && n > 0) { patterns++; total += n; }
+    });
+    const words = document.querySelectorAll('#tbVocabList input[type=checkbox]:checked').length;
+    document.getElementById('tbCountGroup').style.display = patterns > 0 ? 'none' : 'block';
+    const el = document.getElementById('tbTotal');
+    el.innerText = patterns > 0
+        ? `這次會練 ${patterns} 個句型、共 ${total} 句，用到 ${words} 個單字。`
+        : `沒有設定句型，會依上方句數生成，用到 ${words} 個單字。`;
+    el.style.color = total > 30 ? 'var(--danger-color)' : 'var(--text-main)';
+    if (total > 30) el.innerText += '（總句數最多 30 句，請減少一些）';
 }
 
 function submitTextbookCombo() {
-    const g = document.getElementById('tbGrammarData').value;
-    const v = document.getElementById('tbVocabData').value;
-    if (!g && !v) {
-        alert('請至少選擇一張句型頁或單字頁的照片。');
+    const rows = Array.from(document.querySelectorAll('#tbPatternRows .tb-pattern-row'));
+    const total = rows.reduce((sum, r) => sum + (r.querySelector('input[type=text]').value.trim() ? (parseInt(r.querySelector('.tb-count').value) || 0) : 0), 0);
+    const words = document.querySelectorAll('#tbVocabList input[type=checkbox]:checked').length;
+    if (total === 0 && words === 0) {
+        alert('請至少保留一個句型或一個單字。');
+        return false;
+    }
+    if (total > 30) {
+        alert('總句數最多 30 句，請減少一些句型的句數。');
         return false;
     }
     showLoading();
