@@ -13,6 +13,7 @@
 -- 2026-12-02 另套用 migrations/2026-12-02_add_sentence_archives.sql（已反映在下方）。
 -- 2026-12-02 另套用 migrations/2026-12-02_add_textbook_library.sql（課本資料庫：textbooks 等四張表附在檔案最後，lessons 多了 textbook_id）。
 -- 2026-12-03 另套用 migrations/2026-12-03_add_review_logs.sql（作答紀錄表，附在檔案最後）。
+-- 2026-12-03 另套用 migrations/2026-12-03_add_drill_logs.sql（主題特訓作答紀錄表，附在檔案最後）。
 --
 -- 之後若在主機上改了資料表結構，請重新匯出覆蓋這份檔案，保持一致。
 -- =====================================================================
@@ -671,6 +672,26 @@ CREATE TABLE IF NOT EXISTS `review_logs` (
   KEY `user_time` (`user_id`, `created_at`),
   KEY `sentence_id` (`sentence_id`),
   CONSTRAINT `review_logs_ibfk_1` FOREIGN KEY (`sentence_id`) REFERENCES `sentences` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+--
+-- 主題特訓作答紀錄（2026-12-03 新增，見 migrations/2026-12-03_add_drill_logs.sql）
+--
+
+CREATE TABLE IF NOT EXISTS `drill_logs` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `user_id` int NOT NULL COMMENT '作答者 ID (1=老公, 2=老婆)',
+  `topic` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '主題：verb=動詞變化 (之後會有 number、counter、date、time)',
+  `item_key` varchar(100) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '題目代號，例如 verb:12:te = 課本資料庫第 12 個單字的て形',
+  `prompt` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '題目，例如 書きます → て形',
+  `answer` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '正確答案',
+  `user_answer` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '使用者選的答案',
+  `is_correct` tinyint(1) NOT NULL,
+  `response_ms` int DEFAULT NULL COMMENT '作答花了幾毫秒',
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `user_topic_time` (`user_id`, `topic`, `created_at`),
+  KEY `item_key` (`item_key`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 COMMIT;

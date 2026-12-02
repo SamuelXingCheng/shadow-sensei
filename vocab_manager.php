@@ -235,6 +235,7 @@ $langName = (CURRENT_LANG === 'en') ? '英文' : '日文';
             <a href="vocab_manager.php" class="nav-link active">單字管理</a>
             <a href="audio_manager.php" class="nav-link">句子管理</a>
             <a href="textbook.php" class="nav-link">課本資料庫</a>
+            <a href="drill.php" class="nav-link">主題特訓</a>
         </div>
     </nav>
 

@@ -180,6 +180,7 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
             <a href="reading.php" class="nav-link">書籍閱讀</a>
             <a href="audio_manager.php" class="nav-link">句子管理</a>
             <a href="textbook.php" class="nav-link active">課本資料庫</a>
+            <a href="drill.php" class="nav-link">主題特訓</a>
         </div>
     </nav>
 

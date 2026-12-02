@@ -187,6 +187,7 @@ $lessons = $stmtL->fetchAll();
             <a href="vocab_manager.php" class="nav-link">單字管理</a>
             <a href="audio_manager.php" class="nav-link">句子管理</a>
             <a href="textbook.php" class="nav-link">課本資料庫</a>
+            <a href="drill.php" class="nav-link">主題特訓</a>
         </div>
     </nav>
 
