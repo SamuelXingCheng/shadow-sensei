@@ -35,7 +35,22 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 $sentenceId = isset($_POST['sentence_id']) ? (int)$_POST['sentence_id'] : 0;
 $score = isset($_POST['score']) ? (int)$_POST['score'] : 0;
 $mode = isset($_POST['mode']) ? $_POST['mode'] : 'speaking';
+if (!in_array($mode, ['listening', 'speaking', 'output', 'fsi'], true)) $mode = 'speaking';
 $dictationPassed = isset($_POST['dictation_passed']) ? (int)$_POST['dictation_passed'] : 1;
+$isRelearn = !empty($_POST['is_relearn']) ? 1 : 0;
+
+// 卡在哪 (只接受固定的代號)：vocab=單字不熟, listening=聽不懂, shadowing=跟讀卡卡, recall=想不出來, grammar=文法/變化不會
+$allowedReasons = ['vocab', 'listening', 'shadowing', 'recall', 'grammar'];
+$reasons = array_values(array_intersect($allowedReasons, explode(',', (string)($_POST['reasons'] ?? ''))));
+$reasonsText = $reasons ? implode(',', $reasons) : null;
+
+// 不熟的單字：前端用「、」分隔，去掉空白與重複，最多 255 字
+$weakWords = [];
+foreach (preg_split('/[、,，\s　]+/u', (string)($_POST['weak_words'] ?? '')) as $w) {
+    $w = trim($w);
+    if ($w !== '' && mb_strlen($w) <= 50) $weakWords[$w] = true;
+}
+$weakWordsText = $weakWords ? mb_substr(implode('、', array_keys($weakWords)), 0, 255) : null;
 
 $userId = CURRENT_USER_ID;
 
@@ -74,8 +89,9 @@ try {
         $intervalDays = 0; 
         $easeFactor -= 0.2;
     } elseif ($score === 2) { 
+        // 勉強：間隔小幅拉長，難度係數只微降 (原本扣 0.15，按幾次勉強就會變成每天都出現)
         $intervalDays = $intervalDays > 0 ? (int)ceil($intervalDays * 1.2) : 1;
-        $easeFactor -= 0.15;
+        $easeFactor -= 0.05;
     } elseif ($score === 3) { 
         if ($repetitions === 0) $intervalDays = 1;
         elseif ($repetitions === 1) $intervalDays = 3;
@@ -110,6 +126,17 @@ try {
             VALUES (?, ?, ?, ?, ?, ?, ?, NOW(), ?)
         ");
         $insertStmt->execute([$userId, $sentenceId, $mode, $easeFactor, $intervalDays, $repetitions, $nextReviewTime, $dictationPassed]);
+    }
+
+    // 作答紀錄 (之後弱點分析用)；還沒建表時略過，不影響評分
+    try {
+        $logStmt = $pdo->prepare("
+            INSERT INTO review_logs (user_id, sentence_id, review_mode, score, reasons, weak_words, is_relearn, interval_days, ease_factor)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ");
+        $logStmt->execute([$userId, $sentenceId, $mode, $score, $reasonsText, $weakWordsText, $isRelearn, $intervalDays, $easeFactor]);
+    } catch (PDOException $e) {
+        writeLog("作答紀錄寫入失敗 (是否尚未執行 migrations/2026-12-03_add_review_logs.sql？): " . $e->getMessage());
     }
 
     echo json_encode([

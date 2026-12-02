@@ -12,6 +12,7 @@
 -- 2026-12-02 之後另套用 migrations/2026-12-02_add_user_id_to_keys.sql（已反映在下方）。
 -- 2026-12-02 另套用 migrations/2026-12-02_add_sentence_archives.sql（已反映在下方）。
 -- 2026-12-02 另套用 migrations/2026-12-02_add_textbook_library.sql（課本資料庫：textbooks 等四張表附在檔案最後，lessons 多了 textbook_id）。
+-- 2026-12-03 另套用 migrations/2026-12-03_add_review_logs.sql（作答紀錄表，附在檔案最後）。
 --
 -- 之後若在主機上改了資料表結構，請重新匯出覆蓋這份檔案，保持一致。
 -- =====================================================================
@@ -648,6 +649,28 @@ CREATE TABLE IF NOT EXISTS `lesson_pages` (
   PRIMARY KEY (`id`),
   KEY `lesson_id` (`lesson_id`),
   CONSTRAINT `lesson_pages_ibfk_1` FOREIGN KEY (`lesson_id`) REFERENCES `lessons` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+--
+-- 作答紀錄（2026-12-03 新增，見 migrations/2026-12-03_add_review_logs.sql）
+--
+
+CREATE TABLE IF NOT EXISTS `review_logs` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `user_id` int NOT NULL COMMENT '作答者 ID (1=老公, 2=老婆)',
+  `sentence_id` int NOT NULL COMMENT '關聯至 sentences 表',
+  `review_mode` enum('listening','speaking','output','fsi') COLLATE utf8mb4_unicode_ci NOT NULL,
+  `score` tinyint NOT NULL COMMENT '1=困難 2=勉強 3=流利 4=太簡單',
+  `reasons` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '卡在哪，逗號分隔：vocab=單字不熟, listening=聽不懂, shadowing=跟讀卡卡, recall=想不出來, grammar=文法/變化不會',
+  `weak_words` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '不熟的單字，用「、」分隔',
+  `is_relearn` tinyint(1) NOT NULL DEFAULT '0' COMMENT '1 = 同一輪答錯後的重考',
+  `interval_days` int DEFAULT NULL COMMENT '評分後的新間隔天數',
+  `ease_factor` float DEFAULT NULL COMMENT '評分後的難度係數',
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `user_time` (`user_id`, `created_at`),
+  KEY `sentence_id` (`sentence_id`),
+  CONSTRAINT `review_logs_ibfk_1` FOREIGN KEY (`sentence_id`) REFERENCES `sentences` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 COMMIT;

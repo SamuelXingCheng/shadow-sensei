@@ -51,6 +51,58 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 
 $langName = (CURRENT_LANG === 'en') ? '英文' : '日文';
 
+// 「全部課程」時每個模式每天最多幾張新卡；待複習超過幾句就暫停新卡
+const DAILY_NEW_LIMIT = 10;
+const DEBT_THRESHOLD = 50;
+
+// 評分「困難/勉強」時，讓使用者點選不熟的單字：從課本資料庫與單字庫找出句子裡出現的單字
+function attachCandidateWords($pdo, &$sentences) {
+    if (empty($sentences)) return;
+    $words = [];
+    try {
+        $lessonIds = array_values(array_unique(array_map(fn($s) => (int)$s['lesson_id'], $sentences)));
+        $in = implode(',', array_fill(0, count($lessonIds), '?'));
+        $stmt = $pdo->prepare("SELECT lesson_id, word, dict_form FROM lesson_vocab WHERE lesson_id IN ($in)");
+        $stmt->execute($lessonIds);
+        foreach ($stmt->fetchAll() as $r) {
+            $words[] = ['word' => $r['word'], 'dict' => $r['dict_form'], 'lesson' => (int)$r['lesson_id']];
+        }
+    } catch (PDOException $e) {
+        // 還沒建課本資料庫時略過
+    }
+    try {
+        $stmt = $pdo->prepare("SELECT word FROM vocabulary WHERE target_lang = ?");
+        $stmt->execute([CURRENT_LANG]);
+        foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $w) $words[] = ['word' => $w, 'dict' => null, 'lesson' => 0];
+    } catch (PDOException $e) {
+    }
+
+    foreach ($sentences as &$s) {
+        $text = (string)($s['jp_plain'] ?? '');
+        $found = [];
+        foreach ($words as $w) {
+            if ($w['lesson'] && $w['lesson'] !== (int)$s['lesson_id']) continue;
+            $word = trim((string)$w['word']);
+            if ($word === '' || isset($found[$word])) continue;
+            // 動詞也比對語幹：「書きます」→「書き」；辭書形本身，以及 3 個字以上的辭書形去掉字尾 (例如「休む」→「休」不比，「起きる」→「起き」會比)
+            $keys = [$word];
+            if (mb_substr($word, -2) === 'ます' && mb_strlen($word) > 3) $keys[] = mb_substr($word, 0, -2);
+            // 動詞變化後 (書きます→書いて) 語幹會變，再比對開頭的漢字 (例如「書」)
+            if (!empty($w['dict']) && preg_match('/^\p{Han}+/u', $word, $hm)) $keys[] = $hm[0];
+            if (!empty($w['dict'])) {
+                $keys[] = $w['dict'];
+                if (mb_strlen($w['dict']) >= 3) $keys[] = mb_substr($w['dict'], 0, -1);
+            }
+            foreach ($keys as $k) {
+                if ($k !== '' && mb_strpos($text, $k) !== false) { $found[$word] = mb_strlen($word); break; }
+            }
+        }
+        arsort($found);
+        $s['candidate_words'] = array_slice(array_keys($found), 0, 10);
+    }
+    unset($s);
+}
+
 $stmtWl = $pdo->prepare("SELECT COUNT(*) FROM waitlist WHERE status = 0 AND target_lang = ?");
 $stmtWl->execute([CURRENT_LANG]);
 $waitlistCount = $stmtWl->fetchColumn();
@@ -278,6 +330,21 @@ try {
     $reviewCards = $stmt->fetchAll();
 
     $neededNewCards = 20 - count($reviewCards);
+
+    // 新卡上限：有選課程 (例如考前衝某課) 時不限制；選「全部課程」時每天每個模式最多 DAILY_NEW_LIMIT 張，
+    // 待複習超過 DEBT_THRESHOLD 句時暫停新卡，先把舊的複習完 (還債模式)
+    $newCardNotice = '';
+    if (empty($filterLessonIds)) {
+        $newLeftToday = max(0, DAILY_NEW_LIMIT - (int)($todayNewCount ?? 0));
+        if (($dueReviewCount ?? 0) > DEBT_THRESHOLD) {
+            $newLeftToday = 0;
+            $newCardNotice = "待複習有 {$dueReviewCount} 句，先暫停新卡，把舊的複習完再說。想衝某一課的話，選那一課就不受限制。";
+        } elseif ($newLeftToday === 0) {
+            $newCardNotice = '今天「全部課程」的新卡已達 ' . DAILY_NEW_LIMIT . ' 張上限，明天再繼續。想衝某一課的話，選那一課就不受限制。';
+        }
+        $neededNewCards = min($neededNewCards, $newLeftToday);
+    }
+
     $newCards = [];
     if ($neededNewCards > 0) {
         // 撈取新卡片 (加入 AND u.user_id = ? 到 LEFT JOIN 的條件中)
@@ -289,6 +356,7 @@ try {
 
     $sentences = array_merge($reviewCards, $newCards);
     shuffle($sentences);
+    attachCandidateWords($pdo, $sentences);
 
 } catch (Exception $e) {
     die("資料庫讀取失敗：" . $e->getMessage());
