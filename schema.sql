@@ -1,0 +1,569 @@
+-- =====================================================================
+-- shadow-sensei 資料庫結構
+-- =====================================================================
+-- 來源：正式主機 phpMyAdmin「只有結構」匯出（2026-12-02，MySQL 8.0.46）
+-- 只含資料表結構，不含任何資料。
+--
+-- 需求：MySQL 8.0 以上（用到 json 型別與 utf8mb4_0900_ai_ci 定序）
+--
+-- 使用方式（建立空的新資料庫後）：
+--   mysql -u <user> -p <資料庫名稱> < schema.sql
+--
+-- 2026-12-02 之後另套用 migrations/2026-12-02_add_user_id_to_keys.sql（已反映在下方）。
+--
+-- 之後若在主機上改了資料表結構，請重新匯出覆蓋這份檔案，保持一致。
+-- =====================================================================
+
+SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
+START TRANSACTION;
+SET time_zone = "+00:00";
+
+
+/*!40101 SET @OLD_CHARACTER_SET_CLIENT=@@CHARACTER_SET_CLIENT */;
+/*!40101 SET @OLD_CHARACTER_SET_RESULTS=@@CHARACTER_SET_RESULTS */;
+/*!40101 SET @OLD_COLLATION_CONNECTION=@@COLLATION_CONNECTION */;
+/*!40101 SET NAMES utf8mb4 */;
+
+--
+
+-- --------------------------------------------------------
+
+--
+-- 資料表結構 `articles`
+--
+
+CREATE TABLE `articles` (
+  `id` int NOT NULL,
+  `target_lang` varchar(10) NOT NULL,
+  `title` varchar(255) NOT NULL,
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
+  `is_archived` tinyint(1) DEFAULT '0'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- --------------------------------------------------------
+
+--
+-- 資料表結構 `article_sentences`
+--
+
+CREATE TABLE `article_sentences` (
+  `id` int NOT NULL,
+  `article_id` int NOT NULL,
+  `jp_html` text NOT NULL,
+  `jp_plain` text NOT NULL,
+  `tw_translation` text NOT NULL,
+  `ai_explanation` json DEFAULT NULL,
+  `sort_order` int NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- --------------------------------------------------------
+
+--
+-- 資料表結構 `audio_cache`
+--
+
+CREATE TABLE `audio_cache` (
+  `text_hash` varchar(32) NOT NULL,
+  `plain_text` text NOT NULL,
+  `file_path` varchar(255) NOT NULL,
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- --------------------------------------------------------
+
+--
+-- 資料表結構 `custom_pronunciations`
+--
+
+CREATE TABLE `custom_pronunciations` (
+  `id` int NOT NULL,
+  `target_lang` varchar(10) NOT NULL DEFAULT 'ja',
+  `kanji` varchar(255) NOT NULL,
+  `correct_reading` varchar(255) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- --------------------------------------------------------
+
+--
+-- 資料表結構 `daily_stats`
+--
+
+CREATE TABLE `daily_stats` (
+  `stat_date` date NOT NULL,
+  `target_lang` varchar(10) NOT NULL,
+  `study_mode` enum('listening','speaking','output','fsi') NOT NULL DEFAULT 'listening',
+  `practiced_count` int DEFAULT '0',
+  `is_achieved` tinyint(1) DEFAULT '0',
+  `user_id` int NOT NULL DEFAULT '1'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- --------------------------------------------------------
+
+--
+-- 資料表結構 `lessons`
+--
+
+CREATE TABLE `lessons` (
+  `id` int NOT NULL,
+  `target_lang` varchar(10) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'ja',
+  `title` varchar(100) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '課程名稱，例如：第三課_場所',
+  `description` text COLLATE utf8mb4_unicode_ci COMMENT '課程說明或學習目標',
+  `status` tinyint(1) DEFAULT '1' COMMENT '1:啟用, 0:停用',
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- 資料表結構 `mock_exams`
+--
+
+CREATE TABLE `mock_exams` (
+  `id` int NOT NULL,
+  `title` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '考卷名稱，例如：J.test F-G級 週末模擬考 01',
+  `level` varchar(50) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '級別，例如：F-G',
+  `description` text COLLATE utf8mb4_unicode_ci COMMENT '考卷說明',
+  `status` tinyint(1) DEFAULT '0' COMMENT '狀態：0=草稿(編輯中), 1=已發布(可測驗)',
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- 資料表結構 `mock_questions`
+--
+
+CREATE TABLE `mock_questions` (
+  `id` int NOT NULL,
+  `exam_id` int NOT NULL COMMENT '關聯的考卷 ID',
+  `section` varchar(50) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '題型：grammar(文法), reading(閱讀), listening(聽力)',
+  `context_text` text COLLATE utf8mb4_unicode_ci COMMENT '共用文本(閱讀文章或聽力腳本)',
+  `question_text` text COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '題目本身',
+  `options_json` json NOT NULL COMMENT '四個選項，格式如 ["A. 食べる", "B. 食べた", "C. 食べて", "D. 食べない"]',
+  `correct_option` varchar(10) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '正確答案的索引或代號，例如 0, 1, 2, 3 或 A, B, C, D',
+  `ai_explanation` text COLLATE utf8mb4_unicode_ci COMMENT 'AI 生成的詳細解析',
+  `audio_path` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '如果是聽力題，這裡存放產生的 mp3 路徑',
+  `sort_order` int DEFAULT '0' COMMENT '題目排序用',
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- 資料表結構 `mock_results`
+--
+
+CREATE TABLE `mock_results` (
+  `id` int NOT NULL,
+  `user_id` int NOT NULL COMMENT '作答者 ID (1=老公, 2=老婆)',
+  `exam_id` int NOT NULL COMMENT '作答的考卷 ID',
+  `total_score` int DEFAULT '0' COMMENT '總得分',
+  `user_answers_json` json DEFAULT NULL COMMENT '使用者的作答紀錄，用來考後檢討',
+  `completed_at` datetime DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- 資料表結構 `mock_user_progress`
+--
+
+CREATE TABLE `mock_user_progress` (
+  `id` int NOT NULL,
+  `user_id` int NOT NULL COMMENT '作答者 ID (1=老公, 2=老婆)',
+  `question_id` int NOT NULL COMMENT '關聯的題目 ID',
+  `ease_factor` float DEFAULT '2.5' COMMENT '記憶難度參數',
+  `interval_days` int DEFAULT '0' COMMENT '下次複習間隔天數',
+  `repetitions` int DEFAULT '0' COMMENT '連續答對次數',
+  `next_review_time` datetime DEFAULT NULL COMMENT '下次應複習時間',
+  `last_reviewed_at` datetime DEFAULT NULL COMMENT '最後複習時間',
+  `is_mastered` tinyint(1) DEFAULT '0' COMMENT '是否標記為太簡單 (1=不再出現)'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- 資料表結構 `sentences`
+--
+
+CREATE TABLE `sentences` (
+  `id` int NOT NULL COMMENT '系統流水號',
+  `target_lang` varchar(10) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'ja',
+  `lesson_id` int NOT NULL COMMENT '關聯至 lessons 表',
+  `jp_plain` text COLLATE utf8mb4_unicode_ci,
+  `jp_html` text COLLATE utf8mb4_unicode_ci,
+  `tw_translation` text COLLATE utf8mb4_unicode_ci,
+  `audio_jp_file` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '日文音檔名，例如：jp_001.mp3',
+  `audio_tw_file` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '中文音檔名，例如：tw_001.mp3',
+  `vocab_swaps` json DEFAULT NULL COMMENT '供「抽換單字」使用的 JSON 陣列',
+  `ai_explanation` text COLLATE utf8mb4_unicode_ci,
+  `difficulty_level` tinyint(1) DEFAULT '1' COMMENT '難易度評級 1-5',
+  `sort_order` int DEFAULT '0' COMMENT '排序權重，控制播放順序',
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  `is_drill` tinyint(1) NOT NULL DEFAULT '0' COMMENT '是否為FSI替換題',
+  `base_sentence` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT 'FSI基底句 (純文字)',
+  `drill_cue` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT 'FSI變形提示 (例如: 過去式 / 請...)',
+  `ai_grammar_analysis` text COLLATE utf8mb4_unicode_ci COMMENT 'AI 深度文法解析快取'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- 資料表結構 `sentence_segments`
+--
+
+CREATE TABLE `sentence_segments` (
+  `id` int NOT NULL,
+  `sentence_id` int NOT NULL,
+  `segment_order` int NOT NULL DEFAULT '0' COMMENT '段落順序',
+  `jp_text` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '段落日文',
+  `audio_path` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '實體音檔路徑',
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- 資料表結構 `study_logs`
+--
+
+CREATE TABLE `study_logs` (
+  `id` int NOT NULL,
+  `user_id` int NOT NULL DEFAULT '1',
+  `target_lang` varchar(10) NOT NULL,
+  `study_mode` enum('listening','speaking','output','fsi') NOT NULL DEFAULT 'listening',
+  `duration_sec` int NOT NULL DEFAULT '0',
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- --------------------------------------------------------
+
+--
+-- 資料表結構 `users`
+--
+
+CREATE TABLE `users` (
+  `id` int NOT NULL,
+  `token` varchar(50) NOT NULL,
+  `username` varchar(50) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- --------------------------------------------------------
+
+--
+-- 資料表結構 `user_progress`
+--
+
+CREATE TABLE `user_progress` (
+  `id` int NOT NULL,
+  `user_id` int NOT NULL DEFAULT '1',
+  `sentence_id` int NOT NULL COMMENT '關聯至 sentences 表',
+  `ease_factor` float DEFAULT '2.5' COMMENT '平滑係數：預設 2.5，代表正常難度',
+  `interval_days` int DEFAULT '0' COMMENT '下次出現的間隔天數',
+  `repetitions` int DEFAULT '0' COMMENT '連續答對的次數',
+  `next_review_time` datetime DEFAULT CURRENT_TIMESTAMP COMMENT '下次該複習的精確時間',
+  `last_reviewed_at` datetime DEFAULT NULL COMMENT '最後一次複習時間',
+  `review_mode` enum('listening','speaking','output','fsi') COLLATE utf8mb4_unicode_ci NOT NULL,
+  `dictation_passed` tinyint(1) DEFAULT '1' COMMENT '聽寫是否過關(1:過關, 0:失敗)',
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP COMMENT '首次學習時間'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- 資料表結構 `vocabulary`
+--
+
+CREATE TABLE `vocabulary` (
+  `id` int NOT NULL,
+  `target_lang` varchar(10) NOT NULL,
+  `word` varchar(100) NOT NULL,
+  `reading` varchar(100) DEFAULT NULL,
+  `meaning` text,
+  `sentence_count` int DEFAULT '0',
+  `mastery_score` int DEFAULT '0',
+  `last_used_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- --------------------------------------------------------
+
+--
+-- 資料表結構 `waitlist`
+--
+
+CREATE TABLE `waitlist` (
+  `id` int NOT NULL,
+  `target_lang` varchar(10) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'ja',
+  `original_input` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '您原本查詢的句子',
+  `translated_jp_html` text COLLATE utf8mb4_unicode_ci,
+  `translated_jp_plain` text COLLATE utf8mb4_unicode_ci,
+  `translated_tw` text COLLATE utf8mb4_unicode_ci,
+  `pattern_formula` text COLLATE utf8mb4_unicode_ci,
+  `grammar_point` text COLLATE utf8mb4_unicode_ci,
+  `practice_sentences` json NOT NULL COMMENT '3句衍生句的JSON陣列',
+  `status` tinyint(1) DEFAULT '0' COMMENT '0: 候補中, 1: 已打包成正式課程',
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+--
+-- 已傾印資料表的索引
+--
+
+--
+-- 資料表索引 `articles`
+--
+ALTER TABLE `articles`
+  ADD PRIMARY KEY (`id`);
+
+--
+-- 資料表索引 `article_sentences`
+--
+ALTER TABLE `article_sentences`
+  ADD PRIMARY KEY (`id`),
+  ADD KEY `article_id` (`article_id`);
+
+--
+-- 資料表索引 `audio_cache`
+--
+ALTER TABLE `audio_cache`
+  ADD PRIMARY KEY (`text_hash`);
+
+--
+-- 資料表索引 `custom_pronunciations`
+--
+ALTER TABLE `custom_pronunciations`
+  ADD PRIMARY KEY (`id`),
+  ADD UNIQUE KEY `unique_kanji` (`kanji`,`target_lang`);
+
+--
+-- 資料表索引 `daily_stats`
+--
+ALTER TABLE `daily_stats`
+  ADD PRIMARY KEY (`stat_date`,`user_id`,`target_lang`,`study_mode`);  -- 2026-12-02 加入 user_id，見 migrations/
+
+--
+-- 資料表索引 `lessons`
+--
+ALTER TABLE `lessons`
+  ADD PRIMARY KEY (`id`);
+
+--
+-- 資料表索引 `mock_exams`
+--
+ALTER TABLE `mock_exams`
+  ADD PRIMARY KEY (`id`);
+
+--
+-- 資料表索引 `mock_questions`
+--
+ALTER TABLE `mock_questions`
+  ADD PRIMARY KEY (`id`),
+  ADD KEY `exam_id` (`exam_id`);
+
+--
+-- 資料表索引 `mock_results`
+--
+ALTER TABLE `mock_results`
+  ADD PRIMARY KEY (`id`),
+  ADD KEY `exam_id` (`exam_id`);
+
+--
+-- 資料表索引 `mock_user_progress`
+--
+ALTER TABLE `mock_user_progress`
+  ADD PRIMARY KEY (`id`),
+  ADD UNIQUE KEY `uniq_user_question` (`user_id`,`question_id`),
+  ADD KEY `question_id` (`question_id`);
+
+--
+-- 資料表索引 `sentences`
+--
+ALTER TABLE `sentences`
+  ADD PRIMARY KEY (`id`),
+  ADD KEY `lesson_id` (`lesson_id`);
+
+--
+-- 資料表索引 `sentence_segments`
+--
+ALTER TABLE `sentence_segments`
+  ADD PRIMARY KEY (`id`),
+  ADD KEY `sentence_id` (`sentence_id`);
+
+--
+-- 資料表索引 `study_logs`
+--
+ALTER TABLE `study_logs`
+  ADD PRIMARY KEY (`id`);
+
+--
+-- 資料表索引 `users`
+--
+ALTER TABLE `users`
+  ADD PRIMARY KEY (`id`),
+  ADD UNIQUE KEY `token` (`token`);
+
+--
+-- 資料表索引 `user_progress`
+--
+ALTER TABLE `user_progress`
+  ADD PRIMARY KEY (`id`),
+  ADD UNIQUE KEY `unique_sentence_mode_user` (`sentence_id`,`review_mode`,`user_id`);  -- 2026-12-02 加入 user_id，見 migrations/
+
+--
+-- 資料表索引 `vocabulary`
+--
+ALTER TABLE `vocabulary`
+  ADD PRIMARY KEY (`id`),
+  ADD UNIQUE KEY `lang_word` (`target_lang`,`word`);
+
+--
+-- 資料表索引 `waitlist`
+--
+ALTER TABLE `waitlist`
+  ADD PRIMARY KEY (`id`);
+
+--
+-- 在傾印的資料表使用自動遞增(AUTO_INCREMENT)
+--
+
+--
+-- 使用資料表自動遞增(AUTO_INCREMENT) `articles`
+--
+ALTER TABLE `articles`
+  MODIFY `id` int NOT NULL AUTO_INCREMENT;
+
+--
+-- 使用資料表自動遞增(AUTO_INCREMENT) `article_sentences`
+--
+ALTER TABLE `article_sentences`
+  MODIFY `id` int NOT NULL AUTO_INCREMENT;
+
+--
+-- 使用資料表自動遞增(AUTO_INCREMENT) `custom_pronunciations`
+--
+ALTER TABLE `custom_pronunciations`
+  MODIFY `id` int NOT NULL AUTO_INCREMENT;
+
+--
+-- 使用資料表自動遞增(AUTO_INCREMENT) `lessons`
+--
+ALTER TABLE `lessons`
+  MODIFY `id` int NOT NULL AUTO_INCREMENT;
+
+--
+-- 使用資料表自動遞增(AUTO_INCREMENT) `mock_exams`
+--
+ALTER TABLE `mock_exams`
+  MODIFY `id` int NOT NULL AUTO_INCREMENT;
+
+--
+-- 使用資料表自動遞增(AUTO_INCREMENT) `mock_questions`
+--
+ALTER TABLE `mock_questions`
+  MODIFY `id` int NOT NULL AUTO_INCREMENT;
+
+--
+-- 使用資料表自動遞增(AUTO_INCREMENT) `mock_results`
+--
+ALTER TABLE `mock_results`
+  MODIFY `id` int NOT NULL AUTO_INCREMENT;
+
+--
+-- 使用資料表自動遞增(AUTO_INCREMENT) `mock_user_progress`
+--
+ALTER TABLE `mock_user_progress`
+  MODIFY `id` int NOT NULL AUTO_INCREMENT;
+
+--
+-- 使用資料表自動遞增(AUTO_INCREMENT) `sentences`
+--
+ALTER TABLE `sentences`
+  MODIFY `id` int NOT NULL AUTO_INCREMENT COMMENT '系統流水號';
+
+--
+-- 使用資料表自動遞增(AUTO_INCREMENT) `sentence_segments`
+--
+ALTER TABLE `sentence_segments`
+  MODIFY `id` int NOT NULL AUTO_INCREMENT;
+
+--
+-- 使用資料表自動遞增(AUTO_INCREMENT) `study_logs`
+--
+ALTER TABLE `study_logs`
+  MODIFY `id` int NOT NULL AUTO_INCREMENT;
+
+--
+-- 使用資料表自動遞增(AUTO_INCREMENT) `users`
+--
+ALTER TABLE `users`
+  MODIFY `id` int NOT NULL AUTO_INCREMENT;
+
+--
+-- 使用資料表自動遞增(AUTO_INCREMENT) `user_progress`
+--
+ALTER TABLE `user_progress`
+  MODIFY `id` int NOT NULL AUTO_INCREMENT;
+
+--
+-- 使用資料表自動遞增(AUTO_INCREMENT) `vocabulary`
+--
+ALTER TABLE `vocabulary`
+  MODIFY `id` int NOT NULL AUTO_INCREMENT;
+
+--
+-- 使用資料表自動遞增(AUTO_INCREMENT) `waitlist`
+--
+ALTER TABLE `waitlist`
+  MODIFY `id` int NOT NULL AUTO_INCREMENT;
+
+--
+-- 已傾印資料表的限制式
+--
+
+--
+-- 資料表的限制式 `article_sentences`
+--
+ALTER TABLE `article_sentences`
+  ADD CONSTRAINT `article_sentences_ibfk_1` FOREIGN KEY (`article_id`) REFERENCES `articles` (`id`) ON DELETE CASCADE;
+
+--
+-- 資料表的限制式 `mock_questions`
+--
+ALTER TABLE `mock_questions`
+  ADD CONSTRAINT `mock_questions_ibfk_1` FOREIGN KEY (`exam_id`) REFERENCES `mock_exams` (`id`) ON DELETE CASCADE;
+
+--
+-- 資料表的限制式 `mock_results`
+--
+ALTER TABLE `mock_results`
+  ADD CONSTRAINT `mock_results_ibfk_1` FOREIGN KEY (`exam_id`) REFERENCES `mock_exams` (`id`) ON DELETE CASCADE;
+
+--
+-- 資料表的限制式 `mock_user_progress`
+--
+ALTER TABLE `mock_user_progress`
+  ADD CONSTRAINT `mock_user_progress_ibfk_1` FOREIGN KEY (`question_id`) REFERENCES `mock_questions` (`id`) ON DELETE CASCADE;
+
+--
+-- 資料表的限制式 `sentences`
+--
+ALTER TABLE `sentences`
+  ADD CONSTRAINT `sentences_ibfk_1` FOREIGN KEY (`lesson_id`) REFERENCES `lessons` (`id`) ON DELETE CASCADE;
+
+--
+-- 資料表的限制式 `sentence_segments`
+--
+ALTER TABLE `sentence_segments`
+  ADD CONSTRAINT `sentence_segments_ibfk_1` FOREIGN KEY (`sentence_id`) REFERENCES `sentences` (`id`) ON DELETE CASCADE;
+
+--
+-- 資料表的限制式 `user_progress`
+--
+ALTER TABLE `user_progress`
+  ADD CONSTRAINT `user_progress_ibfk_1` FOREIGN KEY (`sentence_id`) REFERENCES `sentences` (`id`) ON DELETE CASCADE;
+COMMIT;
+
+/*!40101 SET CHARACTER_SET_CLIENT=@OLD_CHARACTER_SET_CLIENT */;
+/*!40101 SET CHARACTER_SET_RESULTS=@OLD_CHARACTER_SET_RESULTS */;
+/*!40101 SET COLLATION_CONNECTION=@OLD_COLLATION_CONNECTION */;
