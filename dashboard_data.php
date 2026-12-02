@@ -191,9 +191,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'vocab_compress') {
     $vocabList = trim($_POST['vocab_list'] ?? '');
     $context = trim($_POST['lesson_context'] ?? '');
+    $customPrompt = trim($_POST['custom_prompt'] ?? '');
+    $generateCount = max(1, min(10, intval($_POST['generate_count'] ?? 5)));
     try {
         if (empty($vocabList)) throw new Exception("請提供需處理的文字內容。");
-        $resultData = $aiService->compressVocabIntoSentences($vocabList, $context);
+        $resultData = $aiService->compressVocabIntoSentences($vocabList, $context, $generateCount, $customPrompt);
+        // 記住原始單字清單與參數，讓「重新執行」能用同一份清單重跑
+        $resultData['source_vocab_list'] = $vocabList;
+        $resultData['source_context'] = $context;
+        $resultData['source_count'] = $generateCount;
     } catch (Exception $e) {
         $errorMessage = "資料處理失敗：" . $e->getMessage();
     }

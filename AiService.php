@@ -131,11 +131,22 @@ PROMPT;
     /**
      * 新增功能 3：單字壓縮特訓 (加入防窮舉機制與語意自然優先原則)
      */
-    public function compressVocabIntoSentences($vocabList, $lessonContext = '') {
+    public function compressVocabIntoSentences($vocabList, $lessonContext = '', $generateCount = 0, $customPrompt = '') {
         if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
 
         $langCode = defined('CURRENT_LANG') ? CURRENT_LANG : 'ja';
         $langName = ($langCode === 'en') ? '英文' : '日文';
+        $generateCount = intval($generateCount);
+
+        // 句數：有指定就照數量產出，沒指定才讓 AI 自行決定
+        $countRule = ($generateCount > 0)
+            ? "3. 句數規定：請產出剛好【{$generateCount}】句「自然、合理、簡短」的句子，以利學生跟讀。若單字太多無法全部自然放入，寧可列入 missed_words，也不要超過句數或硬塞。"
+            : "3. 句數彈性：請根據單字數量自行決定句數。比起硬塞，請產出 5~10 句「自然、合理、簡短」的句子，以利學生跟讀。";
+
+        $extraRule = "";
+        if (!empty($customPrompt)) {
+            $extraRule = "8. 【特別客製化條件】：使用者特別指示「{$customPrompt}」。請在所有例句中嚴格貫徹此條件。";
+        }
         
         $prompt = <<<PROMPT
 你是一位專業的語言教材工程師。使用者目前正在學習「{$lessonContext}」，並提供了一份單字清單。
@@ -147,11 +158,12 @@ PROMPT;
 【生成原則】：
 1. 語意自然優先 (CRITICAL)：目標語言必須是【{$langName}】。句子必須符合真實生活邏輯。絕對禁止為了涵蓋單字，而把一堆同類型的名詞硬串在一起。
 2. 分散配置：如果單字庫中有互斥或同類的詞（例如多個不同的時間點、多種交通工具、多個人物），請務必將它們「分散」到不同的獨立句子中。每句話安插 1~3 個目標單字即可。
-3. 句數彈性：請根據單字數量自行決定句數。比起硬塞，請產出 5~10 句「自然、合理、簡短」的句子，以利學生跟讀。
+{$countRule}
 4. 單句原則：`practice_sentences` 陣列中的每一筆資料，必須是「單一獨立的句子」，只能包含一個句號（。或 .），嚴禁將兩句以上的話寫在同一個項目中！
 5. 詞彙檢查：請確實核對清單，並在 `usage_analysis` 欄位中分別列出「已成功使用」與「未能涵蓋」的單字。若為了保持語意自然而必須捨棄某些單字，這是允許的。
 6. 絕對不要在回傳內容中使用任何表情符號。
 7. JSON的 key 必須維持系統要求的原命名（如 jp_html, jp_plain 等），但內容請確實填入【{$langName}】。
+{$extraRule}
 
 【HTML 標籤規則 (CRITICAL)】:
 1. 若目前為【日文】模式，所有包含日文漢字的欄位 (translated_jp_html 以及 practice_sentences 內的 jp_html)，【所有漢字必須強制、逐字使用】 <ruby><rt></rt></ruby> 標籤標註平假名。請務必「一個漢字配一個 ruby 標籤」，例如「漢字」必須分開寫成 `<ruby>漢<rt>かん</rt></ruby><ruby>字<rt>じ</rt></ruby>`，嚴禁把多個漢字包在同一個標籤內！純文字欄位 (jp_plain) 則維持純漢字與假名，不加標籤。

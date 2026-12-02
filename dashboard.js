@@ -196,7 +196,9 @@ function processArticle() {
         })
         .then(data => {
             if(data.success) {
-                alert("閱讀包處理成功！");
+                let msg = `閱讀包處理成功！新增 ${data.inserted ?? 0} 句`;
+                if (data.skipped) msg += `，另有 ${data.skipped} 句因這本書已有相同句子而略過`;
+                alert(msg + "。");
                 window.location.href = 'reading.php' + (articleId !== 'new' ? '?article_id=' + articleId : '');
             } else {
                 overlay.style.display = 'none';
@@ -227,7 +229,7 @@ async function processMultipleImages(input) {
     if (!input.files || input.files.length === 0) return;
     
     // 將檔案依照檔名排序，確保章節順序正確
-    const files = Array.from(input.files).sort((a, b) => a.name.localeCompare(b.name));
+    const files = Array.from(input.files).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
     
     document.getElementById('editorArea').style.display = 'block';
     let extractedArea = document.getElementById('extractedText');

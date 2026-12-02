@@ -242,6 +242,7 @@
         </div>
 
         <?php if ($resultData): ?>
+            <?php $isCompressResult = !empty($resultData['source_vocab_list']); ?>
             <div class="card" id="resultCard">
                 <div class="result-section">
                     <div class="jp-main-text"><?= safeString($resultData['translated_jp_html']) ?></div>
@@ -281,8 +282,15 @@
                 <div style="margin-bottom: 24px; padding: 20px; background: #f4f5f7; border-radius: 4px; border: 1px dashed var(--border-color);">
                     <div class="section-title" style="border:none; margin-bottom: 8px;">參數調整與重試</div>
                     <form method="POST" id="regenerateForm" onsubmit="saveRegenHistory()">
-                        <input type="hidden" name="action" value="search">
-                        <input type="hidden" name="sentence" value="<?= htmlspecialchars(safeString($resultData['original_input']), ENT_QUOTES, 'UTF-8') ?>">
+                        <?php if ($isCompressResult): ?>
+                            <!-- 單字壓縮結果：重試時重新送出原本的單字清單，而不是把標題當句子解構 -->
+                            <input type="hidden" name="action" value="vocab_compress">
+                            <input type="hidden" name="vocab_list" value="<?= htmlspecialchars($resultData['source_vocab_list'], ENT_QUOTES, 'UTF-8') ?>">
+                            <input type="hidden" name="lesson_context" value="<?= htmlspecialchars($resultData['source_context'] ?? '', ENT_QUOTES, 'UTF-8') ?>">
+                        <?php else: ?>
+                            <input type="hidden" name="action" value="search">
+                            <input type="hidden" name="sentence" value="<?= htmlspecialchars(safeString($resultData['original_input']), ENT_QUOTES, 'UTF-8') ?>">
+                        <?php endif; ?>
                         
                         <div style="display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap;">
                             <button type="button" class="quick-btn" onclick="quickRegen('<?= $quickRegen1Text ?>')">基礎單字</button>
@@ -293,7 +301,7 @@
                         
                         <div class="flex-row">
                             <input type="text" name="custom_prompt" id="regenPromptInput" placeholder="輸入其他調整條件..." class="input-control" style="flex: 2;">
-                            <input type="number" name="generate_count" class="input-control" value="3" min="1" max="10" style="flex: 1;">
+                            <input type="number" name="generate_count" class="input-control" value="<?= $isCompressResult ? (int)($resultData['source_count'] ?? 5) : 3 ?>" min="1" max="10" style="flex: 1;">
                             <button type="submit" class="btn btn-primary" onclick="showLoading()">重新執行</button>
                         </div>
                     </form>
@@ -302,6 +310,15 @@
                 <form method="POST">
                     <input type="hidden" name="action" value="save">
                     
+                    <?php if ($isCompressResult): ?>
+                        <!-- 單字壓縮的「主句」其實是標題，不存成句子；存入時由第一句例句遞補 -->
+                        <input type="hidden" name="original_input" value="<?= htmlspecialchars(safeString($resultData['original_input']), ENT_QUOTES, 'UTF-8') ?>">
+                        <input type="hidden" name="translated_jp_html" value="">
+                        <input type="hidden" name="translated_jp_plain" value="">
+                        <input type="hidden" name="translated_tw" value="">
+                        <input type="hidden" name="pattern_formula" value="<?= htmlspecialchars(safeString($resultData['pattern_formula']), ENT_QUOTES, 'UTF-8') ?>">
+                        <input type="hidden" name="grammar_point" value="<?= htmlspecialchars(safeString($resultData['grammar_point']), ENT_QUOTES, 'UTF-8') ?>">
+                    <?php else: ?>
                     <input type="hidden" class="main-hidden-input" name="original_input" data-val="<?= htmlspecialchars(safeString($resultData['original_input']), ENT_QUOTES, 'UTF-8') ?>" value="<?= htmlspecialchars(safeString($resultData['original_input']), ENT_QUOTES, 'UTF-8') ?>">
                     <input type="hidden" class="main-hidden-input" name="translated_jp_html" data-val="<?= htmlspecialchars(safeString($resultData['translated_jp_html']), ENT_QUOTES, 'UTF-8') ?>" value="<?= htmlspecialchars(safeString($resultData['translated_jp_html']), ENT_QUOTES, 'UTF-8') ?>">
                     <input type="hidden" class="main-hidden-input" name="translated_jp_plain" data-val="<?= htmlspecialchars(safeString($resultData['translated_jp_plain']), ENT_QUOTES, 'UTF-8') ?>" value="<?= htmlspecialchars(safeString($resultData['translated_jp_plain']), ENT_QUOTES, 'UTF-8') ?>">
@@ -309,6 +326,7 @@
                     <input type="hidden" class="main-hidden-input" name="pattern_formula" data-val="<?= htmlspecialchars(safeString($resultData['pattern_formula']), ENT_QUOTES, 'UTF-8') ?>" value="<?= htmlspecialchars(safeString($resultData['pattern_formula']), ENT_QUOTES, 'UTF-8') ?>">
                     <input type="hidden" class="main-hidden-input" name="grammar_point" data-val="<?= htmlspecialchars(safeString($resultData['grammar_point']), ENT_QUOTES, 'UTF-8') ?>" value="<?= htmlspecialchars(safeString($resultData['grammar_point']), ENT_QUOTES, 'UTF-8') ?>">
                     
+                    <?php endif; ?>
                     <input type="hidden" name="used_words_json" value="<?= htmlspecialchars(json_encode($resultData['usage_analysis']['used_words'] ?? [], JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8') ?>">
                     <input type="hidden" name="missed_words_json" value="<?= htmlspecialchars(json_encode($resultData['usage_analysis']['missed_words'] ?? [], JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8') ?>">
 
@@ -316,6 +334,12 @@
                         <div class="section-title">生成資料庫明細</div>
                         <div style="display: flex; flex-direction: column; gap: 10px;">
                             
+                            <?php if ($isCompressResult): ?>
+                                <div style="padding: 12px 16px; border: 1px dashed var(--border-color); border-radius: 4px; background: #f4f5f7;">
+                                    <span style="font-size: 0.75rem; color: var(--text-muted);">本組標題（僅供參考，不會存成句子）</span>
+                                    <div style="font-size: 1rem; font-weight: 600;"><?= safeString($resultData['translated_jp_html'] ?? '') ?></div>
+                                </div>
+                            <?php else: ?>
                             <label style="display: flex; align-items: flex-start; gap: 12px; padding: 16px; border: 2px solid var(--primary-color); border-radius: 4px; cursor: pointer; background: #f0f7ff;">
                                 <div style="padding-top: 2px;">
                                     <input type="checkbox" checked style="width: 16px; height: 16px; cursor: pointer;" onchange="
@@ -331,6 +355,7 @@
                                     <div style="font-size: 0.95rem; color: var(--text-muted);"><?= htmlspecialchars(safeString($resultData['translated_tw'] ?? ''), ENT_QUOTES, 'UTF-8') ?></div>
                                 </div>
                             </label>
+                            <?php endif; ?>
 
                             <?php foreach ($resultData['practice_sentences'] ?? [] as $ps): ?>
                                 <label style="display: flex; align-items: flex-start; gap: 12px; padding: 16px; border: 1px solid var(--border-color); border-radius: 4px; cursor: pointer; background: #fafbfc;">
