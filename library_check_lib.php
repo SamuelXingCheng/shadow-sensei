@@ -145,3 +145,31 @@ function lcGroupPairs(array $pairs) {
     usort($out, fn($x, $y) => [count($y['ids']), $y['sim']] <=> [count($x['ids']), $x['sim']]);
     return $out;
 }
+
+// 把 jp_html 的振假名換成讀音，得到整句的假名版本（例：<ruby>名<rt>な</rt></ruby><ruby>前<rt>まえ</rt></ruby> → なまえ）
+function lcKanaText($html, $plain = '') {
+    $html = (string)$html;
+    if ($html === '' || stripos($html, '<rt') === false) return (string)$plain;
+    $kana = preg_replace('/<ruby[^>]*>(?:(?!<rt).)*<rt[^>]*>(.*?)<\/rt>\s*<\/ruby>/us', '$1', $html);
+    return strip_tags($kana);
+}
+
+// 用讀音比對的關鍵字（課本寫漢字、句子寫假名，或反過來）
+function lcReadingKeys(array $v) {
+    $r = trim(preg_replace('/[（\(][^）\)]*[）\)]/u', '', (string)($v['reading'] ?? '')), " 　〜~");
+    if ($r === '') return [];
+    $pos = (string)($v['part_of_speech'] ?? '');
+    if (mb_strpos($pos, '動詞') !== false) {
+        $r = mb_substr($r, -2) === 'ます' ? mb_substr($r, 0, -2) : mb_substr($r, 0, -1);
+    } elseif (mb_strpos($pos, 'い形容詞') !== false && mb_substr($r, -1) === 'い') {
+        $r = mb_substr($r, 0, -1);
+    } elseif (mb_strpos($pos, 'な形容詞') !== false) {
+        $r = preg_replace('/な$/u', '', $r);
+    }
+    return mb_strlen($r) >= 2 ? [$r] : [];
+}
+
+// 單字有沒有出現在這一句：$s 需要 text（jp_plain）與 kana（假名版本）
+function lcHasVocab(array $s, array $v) {
+    return lcContainsAny($s['text'], $v['keys']) || lcContainsAny($s['kana'] ?? '', $v['rkeys'] ?? []);
+}

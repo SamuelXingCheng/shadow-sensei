@@ -54,7 +54,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 // ===== 讀資料 =====
-$lessons = []; $books = []; $vocab = []; $grammar = []; $sentences = []; $progress = [];
+$lessons = []; $books = []; $vocab = []; $grammar = []; $sentences = []; $progress = []; $pending = [];
 try {
     $s = $pdo->prepare("SELECT id, title FROM textbooks WHERE target_lang = ? ORDER BY id");
     $s->execute([CURRENT_LANG]);
@@ -66,18 +66,32 @@ try {
 
     $s = $pdo->prepare("SELECT v.* FROM lesson_vocab v JOIN lessons l ON l.id = v.lesson_id WHERE l.target_lang = ? AND l.textbook_id IS NOT NULL ORDER BY v.lesson_id, v.sort_order, v.id");
     $s->execute([CURRENT_LANG]);
-    foreach ($s->fetchAll() as $r) { $r['keys'] = lcVocabKeys($r); $vocab[(int)$r['lesson_id']][] = $r; }
+    foreach ($s->fetchAll() as $r) { $r['keys'] = lcVocabKeys($r); $r['rkeys'] = lcReadingKeys($r); $vocab[(int)$r['lesson_id']][] = $r; }
 
     $s = $pdo->prepare("SELECT g.* FROM lesson_grammar g JOIN lessons l ON l.id = g.lesson_id WHERE l.target_lang = ? AND l.textbook_id IS NOT NULL ORDER BY g.lesson_id, g.sort_order, g.id");
     $s->execute([CURRENT_LANG]);
     foreach ($s->fetchAll() as $r) { $r['keys'] = lcGrammarKeys($r['pattern']); $grammar[(int)$r['lesson_id']][] = $r; }
 
-    $s = $pdo->prepare("SELECT id, lesson_id, jp_plain, tw_translation, is_drill FROM sentences WHERE target_lang = ? ORDER BY lesson_id, sort_order, id");
+    $s = $pdo->prepare("SELECT id, lesson_id, jp_plain, jp_html, tw_translation, is_drill FROM sentences WHERE target_lang = ? ORDER BY lesson_id, sort_order, id");
     $s->execute([CURRENT_LANG]);
     foreach ($s->fetchAll() as $r) {
         $r['text'] = trim((string)$r['jp_plain']);
+        $r['kana'] = lcKanaText($r['jp_html'], $r['text']);
+        unset($r['jp_html']);
         if ($r['text'] === '') continue;
         $sentences[(int)$r['id']] = $r;
+    }
+
+    // 待歸檔清單裡還沒打包進課程的句子（補句後要先打包，才會算進課程）
+    $s = $pdo->prepare("SELECT original_input, translated_jp_plain, translated_jp_html, practice_sentences FROM waitlist WHERE status = 0 AND target_lang = ?");
+    $s->execute([CURRENT_LANG]);
+    foreach ($s->fetchAll() as $w) {
+        if (strpos((string)$w['original_input'], '單字壓縮特訓') === false && trim((string)$w['translated_jp_plain']) !== '') {
+            $pending[] = ['text' => $w['translated_jp_plain'], 'kana' => lcKanaText($w['translated_jp_html'], $w['translated_jp_plain'])];
+        }
+        foreach ((array)json_decode((string)$w['practice_sentences'], true) as $ps) {
+            if (!empty($ps['jp_plain'])) $pending[] = ['text' => $ps['jp_plain'], 'kana' => lcKanaText($ps['jp_html'] ?? '', $ps['jp_plain'])];
+        }
     }
 
     // 兩個人的複習紀錄數，用來決定相似句要留哪一句
@@ -98,16 +112,17 @@ $lessonName = function ($lid) use ($lessons, $books) {
 };
 
 // 每一課的單字、句型分別出現在哪些句子
-function coverageOf($lid, $vocab, $grammar, $byLesson, $sentences) {
+function coverageOf($lid, $vocab, $grammar, $byLesson, $sentences, $pending = []) {
     $ids = $byLesson[$lid] ?? [];
+    $pendingCount = function ($v) use ($pending) { $n = 0; foreach ($pending as $p) if (lcHasVocab($p, $v)) $n++; return $n; };
     $words = []; $patterns = [];
     foreach ($vocab[$lid] ?? [] as $v) {
         $in = 0; $other = 0;
         foreach ($sentences as $sid => $st) {
-            if (!lcContainsAny($st['text'], $v['keys'])) continue;
+            if (!lcHasVocab($st, $v)) continue;
             if ((int)$st['lesson_id'] === $lid) $in++; else $other++;
         }
-        $words[] = ['row' => $v, 'in' => $in, 'other' => $other, 'checkable' => (bool)$v['keys']];
+        $words[] = ['row' => $v, 'in' => $in, 'other' => $other, 'checkable' => (bool)($v['keys'] || $v['rkeys']), 'pending' => $pendingCount($v)];
     }
     foreach ($grammar[$lid] ?? [] as $g) {
         $in = 0;
@@ -152,7 +167,7 @@ if ($tab === 'old') {
             $best = null; $bestScore = 0; $bestHits = [];
             foreach ($bookLessons as $blid => $bl) {
                 $score = 0; $hits = [];
-                foreach ($vocab[$blid] ?? [] as $v) if (lcContainsAny($text, $v['keys'])) { $score += 1; $hits[] = $v['word']; }
+                foreach ($vocab[$blid] ?? [] as $v) if (lcHasVocab($sentences[$sid], $v)) { $score += 1; $hits[] = $v['word']; }
                 foreach ($grammar[$blid] ?? [] as $g) if (lcContainsAll($text, $g['keys'])) { $score += 2; $hits[] = $g['pattern']; }
                 if ($score > 0 && $score >= $bestScore) { $best = $blid; $bestScore = $score; $bestHits = $hits; } // 同分選後面的課
             }
@@ -161,7 +176,7 @@ if ($tab === 'old') {
     }
 }
 
-$cov = ($tab === 'coverage' && $selLesson) ? coverageOf($selLesson, $vocab, $grammar, $byLesson, $sentences) : null;
+$cov = ($tab === 'coverage' && $selLesson) ? coverageOf($selLesson, $vocab, $grammar, $byLesson, $sentences, $pending) : null;
 $overview = [];
 if ($tab === 'overview') {
     foreach ($bookLessons as $lid => $l) {
@@ -300,6 +315,9 @@ $pct = fn($a, $b) => $b ? round($a / $b * 100) : null;
     $heavy = array_filter($cov['words'], fn($w) => $cov['count'] >= 5 && $w['in'] >= max(4, $cov['count'] * 0.3));
     usort($heavy, fn($a, $b) => $b['in'] - $a['in']);
     ?>
+    <?php if ($pending): ?>
+    <div class="alert ok" style="background: rgba(255, 171, 0, 0.12); color: #ffc400;">待歸檔清單裡還有 <?= count($pending) ?> 句還沒打包進課程。補好的句子要到 <a href="waitlist.php" style="color: inherit; font-weight: 700;">待歸檔清單</a> 按「打包歸檔」放進這一課，這裡才會算到。</div>
+    <?php endif; ?>
     <form method="post" action="dashboard.php" class="card" onsubmit="return checkPicked(this)">
         <h2>還沒有句子的（<?= count($missWords) ?> 個單字、<?= count($missPatterns) ?> 個句型）</h2>
         <?php if (!$missWords && !$missPatterns): ?>
@@ -313,7 +331,7 @@ $pct = fn($a, $b) => $b ? round($a / $b * 100) : null;
                 <div>
                     <div class="hint" style="font-weight: 600;">單字</div>
                     <?php foreach ($missWords as $w): ?>
-                        <label style="display: block; padding: 3px 0;"><input type="checkbox" name="vocab_words[]" value="<?= $h($w['row']['word']) ?>" checked> <?= $h($w['row']['word']) ?> <span class="muted"><?= $h($w['row']['reading']) ?>　<?= $h($w['row']['meaning']) ?></span><?php if ($w['other']): ?> <span class="tag">別課有 <?= $w['other'] ?> 句</span><?php endif; ?></label>
+                        <label style="display: block; padding: 3px 0;"><input type="checkbox" name="vocab_words[]" value="<?= $h($w['row']['word']) ?>" <?= $w['pending'] ? '' : 'checked' ?>> <?= $h($w['row']['word']) ?> <span class="muted"><?= $h($w['row']['reading']) ?>　<?= $h($w['row']['meaning']) ?></span><?php if ($w['pending']): ?> <span class="tag warn">待歸檔有 <?= $w['pending'] ?> 句</span><?php endif; ?><?php if ($w['other']): ?> <span class="tag">別課有 <?= $w['other'] ?> 句</span><?php endif; ?></label>
                     <?php endforeach; ?>
                     <?php if (!$missWords): ?><div class="muted">都有了</div><?php endif; ?>
                 </div>
@@ -346,7 +364,7 @@ $pct = fn($a, $b) => $b ? round($a / $b * 100) : null;
             <tr>
                 <td><?= $h($w['row']['word']) ?> <span class="muted"><?= $h($w['row']['reading']) ?></span></td>
                 <td class="hide-m muted"><?= $h($w['row']['meaning']) ?></td>
-                <td class="num"><?php if (!$w['checkable']): ?><span class="muted">無法比對</span><?php elseif ($w['in'] === 0): ?><span class="tag miss">0</span><?php else: ?><?= $w['in'] ?><?php endif; ?></td>
+                <td class="num"><?php if (!$w['checkable']): ?><span class="muted">無法比對</span><?php elseif ($w['in'] === 0): ?><span class="tag miss">0</span><?php if ($w['pending']): ?><div><span class="tag warn">待歸檔 <?= $w['pending'] ?></span></div><?php endif; ?><?php else: ?><?= $w['in'] ?><?php endif; ?></td>
                 <td class="num muted"><?= $w['checkable'] ? $w['other'] : '' ?></td>
             </tr>
             <?php endforeach; ?>
