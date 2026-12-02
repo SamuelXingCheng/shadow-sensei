@@ -220,6 +220,9 @@ if ($currentMode === 'listening') {
     $prereqSql = " AND s.is_drill = 1 ";
 }
 
+// 排除目前使用者已封存的句子 (太簡單的句子不再出現，本課進度/待複習數也不計入)
+$prereqSql .= " AND NOT EXISTS (SELECT 1 FROM sentence_archives sa WHERE sa.sentence_id = s.id AND sa.user_id = " . (int)CURRENT_USER_ID . ") ";
+
 try {
     // 1. 本課總句數
     $stmtLT = $pdo->prepare("SELECT COUNT(*) FROM sentences s WHERE s.target_lang = ? {$lessonFilterSql} {$prereqSql}");

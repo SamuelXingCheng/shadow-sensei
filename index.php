@@ -44,11 +44,12 @@ if ($currentLessonId > 0) {
         $stmt = $pdo->prepare("
             SELECT s.*, u.ease_factor 
             FROM sentences s 
-            LEFT JOIN user_progress u ON s.id = u.sentence_id AND u.review_mode = 'speaking'
-            WHERE s.lesson_id = ? AND s.target_lang = ? 
+            LEFT JOIN user_progress u ON s.id = u.sentence_id AND u.review_mode = 'speaking' AND u.user_id = ?
+            WHERE s.lesson_id = ? AND s.target_lang = ?
+            AND NOT EXISTS (SELECT 1 FROM sentence_archives sa WHERE sa.sentence_id = s.id AND sa.user_id = ?)
             ORDER BY {$orderSql}
         ");
-        $stmt->execute([$currentLessonId, CURRENT_LANG]);
+        $stmt->execute([CURRENT_USER_ID, $currentLessonId, CURRENT_LANG, CURRENT_USER_ID]);
         $sentences = $stmt->fetchAll();
     } catch (Exception $e) {
         die("資料庫讀取失敗：" . $e->getMessage());

@@ -89,6 +89,18 @@ if ($fsiFilter === 'base') {
     $fsiFilterSql = " AND s.is_drill = 1 ";
 }
 
+// 新增：封存狀態篩選 (封存是每個使用者各自的)
+$archiveFilter = $_GET['archive_filter'] ?? 'all';
+if (!in_array($archiveFilter, ['all', 'active', 'archived'], true)) {
+    $archiveFilter = 'all';
+}
+$archiveFilterSql = "";
+if ($archiveFilter === 'active') {
+    $archiveFilterSql = " AND sa.sentence_id IS NULL ";
+} elseif ($archiveFilter === 'archived') {
+    $archiveFilterSql = " AND sa.sentence_id IS NOT NULL ";
+}
+
 $sortOption = $_GET['sort'] ?? 'id_desc';
 $orderBySql = "ORDER BY s.id DESC";
 if ($sortOption === 'score_desc') {
@@ -103,16 +115,19 @@ try {
         SELECT s.*, 
         (SELECT MAX(ease_factor) FROM user_progress WHERE sentence_id = s.id AND review_mode = 'speaking') as speak_score,
         -- 新增：檢查是否有其他卡片的 base_sentence 是這句話的純文字，回傳 1 或 0
-        (SELECT COUNT(*) FROM sentences WHERE base_sentence = s.jp_plain AND target_lang = ?) as has_fsi_drills
+        (SELECT COUNT(*) FROM sentences WHERE base_sentence = s.jp_plain AND target_lang = ?) as has_fsi_drills,
+        (sa.sentence_id IS NOT NULL) as is_archived
         FROM sentences s 
+        LEFT JOIN sentence_archives sa ON sa.sentence_id = s.id AND sa.user_id = ?
         WHERE s.target_lang = ? 
         {$lessonFilterSql} 
         {$fsiFilterSql} 
+        {$archiveFilterSql} 
         {$orderBySql}
     ";
     $stmt = $pdo->prepare($sql);
     // 關鍵修正：因為 SQL 裡面多了一個問號，這裡 execute 陣列最前面要多塞一個 CURRENT_LANG
-    $stmt->execute([CURRENT_LANG, CURRENT_LANG]);
+    $stmt->execute([CURRENT_LANG, CURRENT_USER_ID, CURRENT_LANG]);
     $sentences = $stmt->fetchAll(PDO::FETCH_ASSOC);
     
     $cachedRecords = $pdo->query("SELECT text_hash FROM audio_cache")->fetchAll(PDO::FETCH_COLUMN);
@@ -228,7 +243,8 @@ foreach ($sentences as $s) {
         'segments' => $segmentsGrouped[$s['id']] ?? [],
         'is_drill' => $s['is_drill'],
         'drill_cue' => $s['drill_cue'],
-        'has_fsi_drills' => $s['has_fsi_drills']
+        'has_fsi_drills' => $s['has_fsi_drills'],
+        'is_archived' => (bool)$s['is_archived']
     ];
 }
 
@@ -294,6 +310,9 @@ $totalNeeds = $localCacheCount + count($missingTasks);
         .progress-fill { height: 100%; background: var(--success-color); width: 0%; transition: width 0.3s ease; }
         .log-box { margin-top: 16px; background: #091e42; color: #36b37e; font-family: monospace; font-size: 0.85rem; padding: 12px; border-radius: 4px; height: 120px; overflow-y: auto; }
 
+        .archived-badge { display: inline-block; padding: 4px 8px; border-radius: 4px; font-size: 0.8rem; font-weight: 700; color: var(--text-muted); background: var(--light-bg-1); border: 1px dashed var(--text-muted); margin: 0 0 8px 6px; }
+        .btn-archive-toggle { background: var(--card-bg); color: var(--text-main); border: 1px solid var(--border-color); }
+        .btn-archive-toggle[data-archived="1"] { background: var(--light-bg-1); color: var(--primary-color); border-color: var(--primary-color); }
         .score-badge { display: inline-block; padding: 4px 8px; border-radius: 4px; font-size: 0.8rem; font-weight: 700; color: white; margin-bottom: 8px; }
         .score-high { background: var(--success-color); }
         .score-mid { background: var(--btn-hard); }
@@ -434,6 +453,15 @@ $totalNeeds = $localCacheCount + count($missingTasks);
                         </select>
                     </div>
 
+                    <div style="flex: 1; min-width: 160px;">
+                        <label style="font-size: 0.85rem; font-weight: 600; color: var(--text-muted); display: block; margin-bottom: 6px;">封存狀態</label>
+                        <select name="archive_filter" class="input-control">
+                            <option value="all" <?= $archiveFilter === 'all' ? 'selected' : '' ?>>全部顯示</option>
+                            <option value="active" <?= $archiveFilter === 'active' ? 'selected' : '' ?>>僅顯示練習中</option>
+                            <option value="archived" <?= $archiveFilter === 'archived' ? 'selected' : '' ?>>僅顯示已封存</option>
+                        </select>
+                    </div>
+
                     <div style="flex: 2; min-width: 200px;">
                         <label style="font-size: 0.85rem; font-weight: 600; color: var(--text-muted); display: block; margin-bottom: 6px;">即時關鍵字搜尋 (不需送出)</label>
                         <input type="text" id="searchInput" class="input-control" placeholder="輸入日文、中文或變形提示詞..." onkeyup="filterSentences()">
@@ -526,6 +554,7 @@ $totalNeeds = $localCacheCount + count($missingTasks);
                             </td>
                             <td data-label="內容">
                                 <div class="score-badge <?= $badgeClass ?>"><?= $scoreText ?></div>
+                                <div class="archived-badge" id="archived-badge-<?= $row['id'] ?>" style="<?= $row['is_archived'] ? '' : 'display: none;' ?>">已封存 (不會出現在練習中)</div>
                                 
                                 <?php if (isset($row['is_drill']) && $row['is_drill'] == 1): ?>
                                     <div style="background: #e9f2ff; color: #0052cc; padding: 2px 6px; border-radius: 4px; font-size: 0.75rem; font-weight: 600; margin-bottom: 8px; display: inline-block;">
@@ -577,6 +606,7 @@ $totalNeeds = $localCacheCount + count($missingTasks);
 
                                     <?php endif; ?>
                                     
+                                    <button type="button" class="btn btn-sm btn-archive-toggle" data-archived="<?= $row['is_archived'] ? '1' : '0' ?>" onclick="toggleArchive(<?= $row['id'] ?>, this)"><?= $row['is_archived'] ? '取消封存' : '封存' ?></button>
                                     <button type="button" class="btn btn-danger btn-sm" onclick="deleteSentence(<?= $row['id'] ?>)">刪除</button>
                                 </div>
                             </td>
@@ -782,6 +812,28 @@ $totalNeeds = $localCacheCount + count($missingTasks);
             addFsiLog("批次排隊作業已全部安全結束。即將刷新頁面更新資料...");
 
             setTimeout(() => { window.location.reload(); }, 2000);
+        }
+
+        // 封存 / 取消封存 (不重新整理頁面，直接更新按鈕與標籤)
+        async function toggleArchive(id, btn) {
+            const isArchived = btn.dataset.archived === '1';
+            const formData = new FormData();
+            formData.append('action', isArchived ? 'unarchive' : 'archive');
+            formData.append('sentence_id', id);
+            btn.disabled = true;
+            try {
+                const res = await fetch('archive_api.php', { method: 'POST', body: formData });
+                const data = await res.json();
+                if (!data.success) throw new Error(data.error || '未知錯誤');
+                const nowArchived = !isArchived;
+                btn.dataset.archived = nowArchived ? '1' : '0';
+                btn.innerText = nowArchived ? '取消封存' : '封存';
+                document.getElementById('archived-badge-' + id).style.display = nowArchived ? '' : 'none';
+            } catch (err) {
+                alert('操作失敗：' + err.message);
+            } finally {
+                btn.disabled = false;
+            }
         }
 
         function deleteSentence(id) {
