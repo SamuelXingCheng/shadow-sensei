@@ -17,7 +17,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST' || ($_POST['action'] ?? '') !== 'log')
 }
 
 $topic = $_POST['topic'] ?? '';
-if (!in_array($topic, ['verb', 'number', 'counter', 'date', 'time'], true)) {
+if (!in_array($topic, ['verb', 'adj', 'number', 'date', 'family'], true)) {
     respond(['success' => false, 'error' => '未知的主題']);
 }
 $itemKey = mb_substr(trim((string)($_POST['item_key'] ?? '')), 0, 100);
