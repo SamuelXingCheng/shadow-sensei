@@ -123,6 +123,43 @@
             </div>
         <?php endif; ?>
 
+        <div class="card" style="border-left: 4px solid var(--success-color);">
+            <h2 class="card-header">課本一鍵生成</h2>
+            <div style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 14px;">拍一張句型頁、一張單字頁，直接生成同時練到本課句型和單字的跟讀句。只拍其中一張也可以。</div>
+            <form method="POST" id="textbookForm" onsubmit="return submitTextbookCombo()">
+                <input type="hidden" name="action" value="textbook_combo">
+                <input type="hidden" name="grammar_image" id="tbGrammarData">
+                <input type="hidden" name="vocab_image" id="tbVocabData">
+                <div class="flex-row" style="margin-bottom: 12px;">
+                    <div class="form-group" style="flex: 1;">
+                        <label class="form-label">句型頁照片</label>
+                        <input type="file" accept="image/*" id="tbGrammarFile" class="input-control" style="background: white;" onchange="loadTextbookImage(this, 'tbGrammarData', 'tbGrammarStatus')">
+                        <div id="tbGrammarStatus" style="font-size: 0.8rem; color: var(--text-muted); margin-top: 4px;"></div>
+                    </div>
+                    <div class="form-group" style="flex: 1;">
+                        <label class="form-label">單字頁照片</label>
+                        <input type="file" accept="image/*" id="tbVocabFile" class="input-control" style="background: white;" onchange="loadTextbookImage(this, 'tbVocabData', 'tbVocabStatus')">
+                        <div id="tbVocabStatus" style="font-size: 0.8rem; color: var(--text-muted); margin-top: 4px;"></div>
+                    </div>
+                </div>
+                <div class="flex-row">
+                    <div class="form-group" style="flex: 2;">
+                        <label class="form-label">課程名稱 (選填)</label>
+                        <input type="text" name="lesson_context" class="input-control" placeholder="例如：大學的日本語 第 8 課">
+                    </div>
+                    <div class="form-group" style="flex: 1;">
+                        <label class="form-label">句數</label>
+                        <input type="number" name="generate_count" class="input-control" value="10" min="1" max="20">
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">額外指示 (選填)</label>
+                    <input type="text" name="custom_prompt" class="input-control" placeholder="例如：每個動詞都出一句〜てください和一句〜ないでください">
+                </div>
+                <button type="submit" class="btn btn-success btn-block">一鍵生成</button>
+            </form>
+        </div>
+
         <div class="card" style="border-left: 4px solid var(--primary-color);">
             <h2 class="card-header">OCR 影像解析模組</h2>
             
@@ -242,7 +279,11 @@
         </div>
 
         <?php if ($resultData): ?>
-            <?php $isCompressResult = !empty($resultData['source_vocab_list']); ?>
+            <?php
+                $isTextbookResult = (($resultData['source_mode'] ?? '') === 'textbook');
+                // 單字壓縮與課本一鍵生成的「主句」都是標題，不存成句子
+                $isCompressResult = !empty($resultData['source_vocab_list']) || $isTextbookResult;
+            ?>
             <div class="card" id="resultCard">
                 <div class="result-section">
                     <div class="jp-main-text"><?= safeString($resultData['translated_jp_html']) ?></div>
@@ -282,7 +323,21 @@
                 <div style="margin-bottom: 24px; padding: 20px; background: #f4f5f7; border-radius: 4px; border: 1px dashed var(--border-color);">
                     <div class="section-title" style="border:none; margin-bottom: 8px;">參數調整與重試</div>
                     <form method="POST" id="regenerateForm" onsubmit="saveRegenHistory()">
-                        <?php if ($isCompressResult): ?>
+                        <?php if ($isTextbookResult): ?>
+                            <!-- 課本一鍵生成：重試時改送辨識出的句型與單字文字，不用再傳圖片；可在這裡修正辨識錯誤 -->
+                            <input type="hidden" name="action" value="textbook_combo">
+                            <input type="hidden" name="lesson_context" value="<?= htmlspecialchars($resultData['source_context'] ?? '', ENT_QUOTES, 'UTF-8') ?>">
+                            <div class="flex-row" style="margin-bottom: 12px;">
+                                <div style="flex: 1;">
+                                    <div style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 4px;">辨識出的句型 (可修改)</div>
+                                    <textarea name="grammar_text" class="input-control" rows="4"><?= htmlspecialchars($resultData['source_grammar_text'] ?? '', ENT_QUOTES, 'UTF-8') ?></textarea>
+                                </div>
+                                <div style="flex: 1;">
+                                    <div style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 4px;">辨識出的單字 (可修改)</div>
+                                    <textarea name="vocab_text_src" class="input-control" rows="4"><?= htmlspecialchars($resultData['source_vocab_text'] ?? '', ENT_QUOTES, 'UTF-8') ?></textarea>
+                                </div>
+                            </div>
+                        <?php elseif ($isCompressResult): ?>
                             <!-- 單字壓縮結果：重試時重新送出原本的單字清單，而不是把標題當句子解構 -->
                             <input type="hidden" name="action" value="vocab_compress">
                             <input type="hidden" name="vocab_list" value="<?= htmlspecialchars($resultData['source_vocab_list'], ENT_QUOTES, 'UTF-8') ?>">
@@ -301,7 +356,7 @@
                         
                         <div class="flex-row">
                             <input type="text" name="custom_prompt" id="regenPromptInput" placeholder="輸入其他調整條件..." class="input-control" style="flex: 2;">
-                            <input type="number" name="generate_count" class="input-control" value="<?= $isCompressResult ? (int)($resultData['source_count'] ?? 5) : 3 ?>" min="1" max="10" style="flex: 1;">
+                            <input type="number" name="generate_count" class="input-control" value="<?= $isCompressResult ? (int)($resultData['source_count'] ?? 5) : 3 ?>" min="1" max="<?= $isTextbookResult ? 20 : 10 ?>" style="flex: 1;">
                             <button type="submit" class="btn btn-primary" onclick="showLoading()">重新執行</button>
                         </div>
                     </form>
@@ -363,6 +418,9 @@
                                         <input type="checkbox" name="selected_practice[]" value="<?= htmlspecialchars(json_encode($ps, JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8') ?>" checked style="width: 16px; height: 16px; cursor: pointer;">
                                     </div>
                                     <div style="flex-grow: 1;">
+                                        <?php if (!empty($ps['pattern'])): ?>
+                                            <span style="font-size: 0.75rem; background: #e3fcef; color: #006644; padding: 2px 6px; border-radius: 4px; margin-bottom: 6px; display: inline-block;"><?= htmlspecialchars(safeString($ps['pattern']), ENT_QUOTES, 'UTF-8') ?></span>
+                                        <?php endif; ?>
                                         <div style="font-size: 1.15rem; font-weight: 600; margin-bottom: 4px;"><?= safeString($ps['jp_html'] ?? '') ?></div>
                                         <div style="font-size: 0.95rem; color: var(--text-muted);"><?= htmlspecialchars(safeString($ps['tw'] ?? ''), ENT_QUOTES, 'UTF-8') ?></div>
                                     </div>

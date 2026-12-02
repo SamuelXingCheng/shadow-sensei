@@ -205,6 +205,42 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     }
 }
 
+// 處理「課本一鍵生成」的請求 (句型頁 + 單字頁)
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'textbook_combo') {
+    // 把前端傳來的 data URL 拆成 Gemini 需要的 mime + base64
+    $parseImage = function ($dataUrl) {
+        $dataUrl = trim($dataUrl ?? '');
+        if ($dataUrl === '') return null;
+        if (!preg_match('/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/s', $dataUrl, $m)) {
+            throw new Exception("圖片格式無法辨識，請重新選擇圖片。");
+        }
+        return ['mime' => $m[1], 'data' => $m[2]];
+    };
+    $context = trim($_POST['lesson_context'] ?? '');
+    $customPrompt = trim($_POST['custom_prompt'] ?? '');
+    $generateCount = max(1, min(20, intval($_POST['generate_count'] ?? 10)));
+    $grammarText = trim($_POST['grammar_text'] ?? '');
+    $vocabText = trim($_POST['vocab_text_src'] ?? '');
+    try {
+        $grammarImage = $parseImage($_POST['grammar_image'] ?? '');
+        $vocabImage = $parseImage($_POST['vocab_image'] ?? '');
+        $resultData = $aiService->generateFromTextbookPages($grammarImage, $vocabImage, $grammarText, $vocabText, $context, $generateCount, $customPrompt);
+
+        // 記住辨識出的句型與單字 (純文字)，讓「重新執行」不用再傳一次圖片，也可以手動修正
+        $patterns = $resultData['extracted_patterns'] ?? [];
+        $vocab = $resultData['extracted_vocab'] ?? [];
+        $resultData['source_mode'] = 'textbook';
+        $resultData['source_grammar_text'] = is_array($patterns) ? implode("\n", array_map('safeString', $patterns)) : safeString($patterns);
+        $resultData['source_vocab_text'] = is_array($vocab) ? implode("、", array_map('safeString', $vocab)) : safeString($vocab);
+        if ($resultData['source_grammar_text'] === '') $resultData['source_grammar_text'] = $grammarText;
+        if ($resultData['source_vocab_text'] === '') $resultData['source_vocab_text'] = $vocabText;
+        $resultData['source_context'] = $context;
+        $resultData['source_count'] = $generateCount;
+    } catch (Exception $e) {
+        $errorMessage = "課本一鍵生成失敗：" . $e->getMessage();
+    }
+}
+
 // 處理「靈感推薦」的請求
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'recommend') {
     $customPrompt = trim($_POST['custom_prompt'] ?? ''); 
