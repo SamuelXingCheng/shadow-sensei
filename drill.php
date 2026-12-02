@@ -93,7 +93,7 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
         .hint { font-size: 0.85rem; color: var(--text-muted); }
         .alert { padding: 14px; border-radius: 4px; margin-bottom: 18px; background: rgba(255, 86, 48, 0.15); color: var(--danger-color); }
 
-        .topics { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 18px; }
+        .topics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 18px; }
         .topic { border: 1px solid var(--border-color); background: var(--card-bg); border-radius: 6px; padding: 10px 6px; text-align: center; font-size: 0.9rem; font-weight: 600; cursor: pointer; color: var(--text-main); font-family: inherit; }
         .topic.on { border-color: var(--primary-color); color: var(--primary-color); background: var(--badge-bg); }
         .topic.soon { color: #a5adba; }
@@ -137,7 +137,9 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
             .navbar-brand { text-align: center; }
             .navbar-nav { grid-template-columns: repeat(3, 1fr); text-align: center; gap: 10px 5px; }
             .nav-link { font-size: 0.85rem; }
-            .topics { grid-template-columns: repeat(3, 1fr); }
+            .topics { grid-template-columns: repeat(4, 1fr); gap: 6px; }
+            .topic { font-size: 0.8rem; padding: 8px 2px; }
+            .topic small { font-size: 0.62rem; }
             .card { padding: 16px; }
         }
     </style>
@@ -151,11 +153,14 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
 
         <div id="setupScreen">
             <div class="topics" id="topicTabs">
-                <button type="button" class="topic on" data-topic="verb" onclick="selectTopic('verb')">動詞變化<small>て形・ない形…</small></button>
-                <button type="button" class="topic" data-topic="adj" onclick="selectTopic('adj')">形容詞變化<small>い・な形容詞</small></button>
-                <button type="button" class="topic" data-topic="number" onclick="selectTopic('number')">數字與量詞<small>價錢・〜本・〜人</small></button>
-                <button type="button" class="topic" data-topic="date" onclick="selectTopic('date')">日期與時間<small>月日・星期・時刻</small></button>
+                <button type="button" class="topic on" data-topic="verb" onclick="selectTopic('verb')">動詞變化<small>て形・ない形</small></button>
+                <button type="button" class="topic" data-topic="adj" onclick="selectTopic('adj')">形容詞變化<small>い・な</small></button>
+                <button type="button" class="topic" data-topic="number" onclick="selectTopic('number')">數字與量詞<small>價錢・量詞</small></button>
+                <button type="button" class="topic" data-topic="date" onclick="selectTopic('date')">日期與時間<small>月日・時刻</small></button>
                 <button type="button" class="topic" data-topic="family" onclick="selectTopic('family')">家族稱謂<small>自己家・對方家</small></button>
+                <button type="button" class="topic" data-topic="reltime" onclick="selectTopic('reltime')">時間詞<small>昨日・来週</small></button>
+                <button type="button" class="topic" data-topic="period" onclick="selectTopic('period')">期間與頻率<small>〜時間・〜回</small></button>
+                <button type="button" class="topic" data-topic="kosoado" onclick="selectTopic('kosoado')">こそあど<small>これ・ここ・上下</small></button>
             </div>
 
             <div class="card">
@@ -206,6 +211,29 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
                     <div class="hint">跟別人提到自己家人用謙稱 (はは、あに)，提到對方家人用尊稱 (お母さん、お兄さん)。</div>
                     <div class="section-label">要練哪一邊</div>
                     <div class="chips" data-chips="familySides"></div>
+                </div>
+
+                <div class="topic-panel" data-topic="reltime" style="display: none;">
+                    <h2 class="card-header">時間詞特訓</h2>
+                    <div class="hint">前天、上週、下個月、去年這類相對時間。特別注意年是例外（きょねん、ことし），月是 げつ 不是 がつ。可以選「聽音選答案」練聽力。</div>
+                    <div class="section-label">要練哪些</div>
+                    <div class="chips" data-chips="relTime"></div>
+                </div>
+
+                <div class="topic-panel" data-topic="period" style="display: none;">
+                    <h2 class="card-header">期間與頻率特訓</h2>
+                    <div class="hint">〜時間、〜日間、〜週間、〜か月、〜年間 的念法，還有「一週兩次」這種頻率說法。小心 3時（三點）和 3時間（三個小時）、一月和一か月。</div>
+                    <div class="section-label">要練哪些</div>
+                    <div class="chips" data-chips="periodKinds"></div>
+                </div>
+
+                <div class="topic-panel" data-topic="kosoado" style="display: none;">
+                    <h2 class="card-header">こそあど與位置詞特訓</h2>
+                    <div class="hint">こ＝靠近我、そ＝靠近對方、あ＝離兩人都遠、ど＝疑問。位置詞練 上・下・前・後ろ・隣・横・間 這些。</div>
+                    <div class="section-label">こそあど</div>
+                    <div class="chips" data-chips="kosoado"></div>
+                    <div class="section-label">位置詞</div>
+                    <div class="chips" data-chips="positionDirs"></div>
                 </div>
 
                 <div class="section-label">題數與作答方式 <span id="statNote" style="font-weight: 400;"></span></div>
@@ -265,6 +293,7 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
 
 <script src="drill_verb.js"></script>
 <script src="drill_topics.js"></script>
+<script src="drill_topics_more.js"></script>
 <script src="drill.js"></script>
 <script>
 const WORDS = <?= json_encode($verbs, JSON_UNESCAPED_UNICODE) ?>;

@@ -30,6 +30,13 @@ const CHIP_SETS = {
         { value: 'mine', label: '自己家 (謙稱)', on: true, match: key => key.startsWith('family:') && key.endsWith(':mine') },
         { value: 'yours', label: '對方家 (尊稱)', on: true, match: key => key.startsWith('family:') && key.endsWith(':yours') },
     ],
+    relTime: Object.entries(DrillMore.REL_TIME).map(([k, c]) => ({ value: k, label: c.label, on: ['day', 'week', 'month', 'year'].includes(k), match: key => key.startsWith(`rel:${k}:`) })),
+    periodKinds: Object.entries(DrillMore.PERIOD_KINDS).map(([k, c]) => ({ value: k, label: c.label, on: k !== 'year', match: key => k === 'freq' ? key.startsWith('freq:') : key.startsWith(`dur:${k}:`) })),
+    kosoado: Object.entries(DrillMore.KOSOADO).map(([k, c]) => ({ value: k, label: c.label, on: ['thing', 'noun', 'place', 'dir'].includes(k), match: key => key.startsWith(`ko:${k}:`) })),
+    positionDirs: [
+        { value: 'say', label: '看中文說日文', on: true, match: key => key.startsWith('pos:say:') },
+        { value: 'read', label: '看漢字選讀音', on: false, match: key => key.startsWith('pos:read:') },
+    ],
 };
 
 function accuracyFor(match) {
@@ -63,7 +70,7 @@ function selectTopic(topic) {
     document.querySelectorAll('.topic').forEach(t => t.classList.toggle('on', t.dataset.topic === topic));
     document.querySelectorAll('.topic-panel').forEach(p => p.style.display = p.dataset.topic === topic ? '' : 'none');
     // 聽音選答案只適合數字、日期這類「聽到要知道是哪一個」的主題
-    const listenOk = topic === 'number' || topic === 'date';
+    const listenOk = ['number', 'date', 'reltime', 'period'].includes(topic);
     document.getElementById('listenModeChip').style.display = listenOk ? '' : 'none';
     const listenRadio = document.querySelector('input[name="answerMode"][value="listen"]');
     if (!listenOk && listenRadio.checked) document.querySelector('input[name="answerMode"][value="choice"]').checked = true;
@@ -129,6 +136,22 @@ function buildItems(count) {
         const sides = checkedValues('[data-chips="familySides"]');
         if (!sides.length) return { error: '請至少勾選一邊。' };
         return { items: DrillTopics.familyItems(sides) };
+    }
+    if (t === 'reltime') {
+        const groups = checkedValues('[data-chips="relTime"]');
+        if (!groups.length) return { error: '請至少勾選一項。' };
+        return { items: DrillMore.relTimeItems(groups) };
+    }
+    if (t === 'period') {
+        const kinds = checkedValues('[data-chips="periodKinds"]');
+        if (!kinds.length) return { error: '請至少勾選一項。' };
+        return { items: DrillMore.periodItems(kinds) };
+    }
+    if (t === 'kosoado') {
+        const groups = checkedValues('[data-chips="kosoado"]');
+        const dirs = checkedValues('[data-chips="positionDirs"]');
+        if (!groups.length && !dirs.length) return { error: '請至少勾選一項。' };
+        return { items: [...DrillMore.kosoadoItems(groups), ...DrillMore.positionItems(dirs)] };
     }
     return { error: '未知的主題' };
 }
@@ -238,6 +261,9 @@ function topicOfKey(key) {
     const p = key.split(':')[0];
     if (p === 'verb' || p === 'adj' || p === 'family') return p;
     if (['small', 'big', 'price', 'counter'].includes(p)) return 'number';
+    if (p === 'rel') return 'reltime';
+    if (p === 'dur' || p === 'freq') return 'period';
+    if (p === 'ko' || p === 'pos') return 'kosoado';
     return 'date';
 }
 
