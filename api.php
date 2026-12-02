@@ -100,8 +100,17 @@ if (!is_dir($audioDir)) {
     mkdir($audioDir, 0777, true);
 }
 
+// 5.5 日文：照句子上標好的假名念 (避免 TTS 自己猜錯讀音)
+//      找得到有 ruby 的句子就改送 SSML；快取 Hash 也跟著換，舊的念錯音檔會重新生成
+require_once __DIR__ . '/tts_ruby.php';
+$ttsText = $text;
+if ($lang === 'ja-JP' && strpos($text, '<speak>') !== 0) {
+    $ssml = buildRubySsml($pdo, $text);
+    if ($ssml !== null) $ttsText = $ssml;
+}
+
 // 6. 建立快取機制 (用文字和語言產生獨一無二的 Hash)
-$hash = md5($text . $lang);
+$hash = md5($ttsText . $lang);
 $filepath = $audioDir . $hash . ".mp3";
 
 try {
@@ -130,8 +139,8 @@ try {
     $url = "https://texttospeech.googleapis.com/v1/text:synthesize?key=" . $apiKey;
     
     // 判斷是否為 SSML 標記語言 (用於多重語音對話)
-    $isSsml = (strpos(trim($text), '<speak>') === 0);
-    $inputData = $isSsml ? ['ssml' => $text] : ['text' => $text];
+    $isSsml = (strpos(trim($ttsText), '<speak>') === 0);
+    $inputData = $isSsml ? ['ssml' => $ttsText] : ['text' => $ttsText];
 
     $data = [
         'input' => $inputData,
