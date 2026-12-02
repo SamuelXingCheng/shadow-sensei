@@ -376,6 +376,10 @@ $pct = fn($a, $b) => $b ? round($a / $b * 100) : null;
     <?php
     $missWords = array_filter($cov['words'], fn($w) => $w['checkable'] && $w['in'] === 0);
     $missPatterns = array_filter($cov['patterns'], fn($p) => $p['checkable'] && $p['in'] === 0);
+    // 一次送太多 AI 會卡住：預設只勾 15 個（句型優先，剩下的給單字）
+    $PRESELECT = 15;
+    $prePatterns = array_slice(array_map(fn($p) => $p['row']['id'], array_values($missPatterns)), 0, $PRESELECT);
+    $preLeft = $PRESELECT - count($prePatterns);
     $heavy = array_filter($cov['words'], fn($w) => $cov['count'] >= 5 && $w['in'] >= max(4, $cov['count'] * 0.3));
     usort($heavy, fn($a, $b) => $b['in'] - $a['in']);
     ?>
@@ -387,28 +391,28 @@ $pct = fn($a, $b) => $b ? round($a / $b * 100) : null;
         <?php if (!$missWords && !$missPatterns): ?>
             <div class="hint">這一課的單字和句型都至少有一句了。</div>
         <?php else: ?>
-            <div class="hint">勾選後按「送去補句」，會用內容解析台產生新句子。在結果頁勾選要的句子按「確認存入資料庫」，句子會先進「待歸檔清單」；到待歸檔清單按「打包歸檔」時，課程會預先選好這一課。</div>
+            <div class="hint">預設先勾 15 個（一次送太多 AI 會卡住，送完再回來補下一批）。勾選後按「送去補句」，會用內容解析台產生新句子。在結果頁勾選要的句子按「確認存入資料庫」，句子會先進「待歸檔清單」；到待歸檔清單按「打包歸檔」時，課程會預先選好這一課。</div>
             <input type="hidden" name="action" value="textbook_combo">
             <input type="hidden" name="lesson_context" value="<?= $h($lessonName($selLesson)) ?>">
-            <input type="hidden" name="generate_count" value="<?= max(3, min(30, (int)ceil(count($missWords) / 2))) ?>">
+            <input type="hidden" name="generate_count" id="genCount" value="5">
             <div class="two-col" style="margin-top: 10px;">
                 <div>
                     <div class="hint" style="font-weight: 600;">單字</div>
                     <?php foreach ($missWords as $w): ?>
-                        <label style="display: block; padding: 3px 0;"><input type="checkbox" name="vocab_words[]" value="<?= $h($w['row']['word']) ?>" <?= $w['pending'] ? '' : 'checked' ?>> <?= $h($w['row']['word']) ?> <span class="muted"><?= $h($w['row']['reading']) ?>　<?= $h($w['row']['meaning']) ?></span><?php if ($w['pending']): ?> <span class="tag warn">待歸檔有 <?= $w['pending'] ?> 句</span><?php endif; ?><?php if ($w['other']): ?> <span class="tag">別課有 <?= $w['other'] ?> 句</span><?php endif; ?></label>
+                        <label style="display: block; padding: 3px 0;"><input type="checkbox" name="vocab_words[]" value="<?= $h($w['row']['word']) ?>" <?= (!$w['pending'] && $preLeft-- > 0) ? 'checked' : '' ?>> <?= $h($w['row']['word']) ?> <span class="muted"><?= $h($w['row']['reading']) ?>　<?= $h($w['row']['meaning']) ?></span><?php if ($w['pending']): ?> <span class="tag warn">待歸檔有 <?= $w['pending'] ?> 句</span><?php endif; ?><?php if ($w['other']): ?> <span class="tag">別課有 <?= $w['other'] ?> 句</span><?php endif; ?></label>
                     <?php endforeach; ?>
                     <?php if (!$missWords): ?><div class="muted">都有了</div><?php endif; ?>
                 </div>
                 <div>
                     <div class="hint" style="font-weight: 600;">句型（每個產生 2 句）</div>
                     <?php foreach ($missPatterns as $p): ?>
-                        <label style="display: block; padding: 3px 0;"><input type="checkbox" class="pat" data-pattern="<?= $h($p['row']['pattern']) ?>" checked> <?= $h($p['row']['pattern']) ?> <span class="muted"><?= $h($p['row']['meaning']) ?></span></label>
+                        <label style="display: block; padding: 3px 0;"><input type="checkbox" class="pat" data-pattern="<?= $h($p['row']['pattern']) ?>" <?= in_array($p['row']['id'], $prePatterns) ? 'checked' : '' ?>> <?= $h($p['row']['pattern']) ?> <span class="muted"><?= $h($p['row']['meaning']) ?></span></label>
                     <?php endforeach; ?>
                     <?php if (!$missPatterns): ?><div class="muted">都有了</div><?php endif; ?>
                 </div>
             </div>
             <div id="planFields"></div>
-            <div class="row-actions"><button class="btn btn-primary">送去補句</button></div>
+            <div class="row-actions"><button class="btn btn-primary">送去補句</button><span class="hint" id="pickCount"></span></div>
         <?php endif; ?>
     </form>
 
@@ -550,10 +554,21 @@ function checkPicked(form) {
         const k = document.createElement('input'); k.type = 'hidden'; k.name = 'plan_count[]'; k.value = 2; box.appendChild(k);
     });
     const words = form.querySelectorAll('input[name="vocab_words[]"]:checked').length;
+    document.getElementById('genCount').value = Math.max(3, Math.min(30, Math.ceil(words / 2)));
     if (!n && !words) { alert('請至少勾選一個單字或句型。'); return false; }
     if (n * 2 > 30) { alert('句型最多勾 15 個（總句數上限 30 句）。'); return false; }
     return true;
 }
+// 顯示勾了幾個，超過 15 個提醒可能會卡住
+function updatePickCount() {
+    const el = document.getElementById('pickCount');
+    if (!el) return;
+    const n = document.querySelectorAll('input[name="vocab_words[]"]:checked, .pat:checked').length;
+    el.innerText = `已勾選 ${n} 個` + (n > 15 ? '（超過 15 個，AI 可能會卡住，建議分批送）' : '（一次 15 個以內比較順）');
+    el.style.color = n > 15 ? 'var(--warn-color)' : '';
+}
+document.querySelectorAll('input[name="vocab_words[]"], .pat').forEach(c => c.addEventListener('change', updatePickCount));
+updatePickCount();
 </script>
 </body>
 </html>
