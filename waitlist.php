@@ -83,9 +83,17 @@ $waitlistItems = $stmtWl->fetchAll();
 $waitlistCount = count($waitlistItems);
 
 // 3. 撈取目標課程 (只抓取當前語言的課程)
-$stmtL = $pdo->prepare("SELECT * FROM lessons WHERE status = 1 AND target_lang = ? ORDER BY id ASC");
-$stmtL->execute([CURRENT_LANG]);
+// 有課本的課程依課本分組顯示，沒指定課本的放最後
+try {
+    $stmtL = $pdo->prepare("SELECT l.*, t.title AS book_title FROM lessons l LEFT JOIN textbooks t ON t.id = l.textbook_id WHERE l.status = 1 AND l.target_lang = ? ORDER BY l.textbook_id IS NULL, l.textbook_id, l.id");
+    $stmtL->execute([CURRENT_LANG]);
+} catch (PDOException $e) { // 還沒建課本資料表
+    $stmtL = $pdo->prepare("SELECT *, NULL AS book_title FROM lessons WHERE status = 1 AND target_lang = ? ORDER BY id ASC");
+    $stmtL->execute([CURRENT_LANG]);
+}
 $lessons = $stmtL->fetchAll();
+$lessonGroups = [];
+foreach ($lessons as $lesson) $lessonGroups[$lesson['book_title'] ?? '未指定課本'][] = $lesson;
 ?>
 <!DOCTYPE html>
 <html lang="zh-TW">
@@ -191,8 +199,12 @@ $lessons = $stmtL->fetchAll();
                     <div class="bulk-controls">
                         <select name="lesson_id" id="lessonSelect" required onchange="toggleNewLessonInput()">
                             <option value="">-- 選擇目標課程 --</option>
-                            <?php foreach ($lessons as $lesson): ?>
-                                <option value="<?= $lesson['id'] ?>"><?= htmlspecialchars($lesson['title']) ?></option>
+                            <?php foreach ($lessonGroups as $bookTitle => $group): ?>
+                                <optgroup label="<?= htmlspecialchars($bookTitle) ?>">
+                                <?php foreach ($group as $lesson): ?>
+                                    <option value="<?= $lesson['id'] ?>"><?= htmlspecialchars($lesson['title']) ?></option>
+                                <?php endforeach; ?>
+                                </optgroup>
                             <?php endforeach; ?>
                             <option value="new">+ 建立新課程</option>
                         </select>
@@ -249,6 +261,17 @@ $lessons = $stmtL->fetchAll();
                 });
             });
         }
+
+        // 從句庫健檢「送去補句」來的，預先選好那一課
+        (function () {
+            let target = null;
+            try { target = localStorage.getItem('waitlistTargetLesson'); } catch (e) {}
+            const select = document.getElementById('lessonSelect');
+            if (select && target && select.querySelector(`option[value="${target}"]`)) select.value = target;
+        })();
+        document.getElementById('lessonSelect')?.closest('form')?.addEventListener('submit', () => {
+            try { localStorage.removeItem('waitlistTargetLesson'); } catch (e) {}
+        });
 
         function toggleNewLessonInput() {
             const select = document.getElementById('lessonSelect');

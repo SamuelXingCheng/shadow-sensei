@@ -305,7 +305,7 @@ $pct = fn($a, $b) => $b ? round($a / $b * 100) : null;
         <?php if (!$missWords && !$missPatterns): ?>
             <div class="hint">這一課的單字和句型都至少有一句了。</div>
         <?php else: ?>
-            <div class="hint">勾選後按「送去補句」，會用內容解析台的課本生成，產生只包含這些單字、句型的新句子，確認後再存進這一課。</div>
+            <div class="hint">勾選後按「送去補句」，會用內容解析台產生新句子。在結果頁勾選要的句子按「確認存入資料庫」，句子會先進「待歸檔清單」；到待歸檔清單按「打包歸檔」時，課程會預先選好這一課。</div>
             <input type="hidden" name="action" value="textbook_combo">
             <input type="hidden" name="lesson_context" value="<?= $h($lessonName($selLesson)) ?>">
             <input type="hidden" name="generate_count" value="<?= max(3, min(30, (int)ceil(count($missWords) / 2))) ?>">
@@ -457,6 +457,8 @@ $pct = fn($a, $b) => $b ? round($a / $b * 100) : null;
 <script>
 // 送去補句：勾選的句型轉成 plan_pattern[] / plan_count[]（每個 2 句）
 function checkPicked(form) {
+    // 記住要補哪一課，存進待歸檔清單後歸檔時會預先選好
+    try { localStorage.setItem('waitlistTargetLesson', '<?= (int)$selLesson ?>'); } catch (e) {}
     const box = document.getElementById('planFields');
     box.innerHTML = '';
     let n = 0;
