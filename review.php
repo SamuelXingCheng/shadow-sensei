@@ -91,6 +91,19 @@
         .skip-panel { margin-top: 12px; display: flex; justify-content: center; flex-wrap: wrap; gap: 4px; }
         .archive-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #172b4d; color: #fff; padding: 10px 16px; border-radius: 6px; font-size: 0.9rem; display: none; align-items: center; gap: 12px; z-index: 9000; box-shadow: 0 4px 12px rgba(0,0,0,0.3); max-width: calc(100% - 32px); }
         .archive-toast button { background: transparent; border: 1px solid #fff; color: #fff; border-radius: 4px; padding: 4px 10px; font-weight: 600; cursor: pointer; flex-shrink: 0; }
+        .reason-backdrop { display: none; position: fixed; inset: 0; background: rgba(9, 30, 66, 0.45); z-index: 9500; align-items: flex-end; justify-content: center; }
+        .reason-sheet { background: var(--card-bg); width: 100%; max-width: 560px; border-radius: 12px 12px 0 0; padding: 18px 16px 22px; box-sizing: border-box; box-shadow: 0 -4px 16px rgba(0,0,0,0.2); max-height: 85vh; overflow-y: auto; }
+        .reason-title { font-weight: 700; color: var(--text-main); margin-bottom: 4px; }
+        .reason-sub { font-size: 0.8rem; color: var(--text-muted); margin-bottom: 12px; }
+        .reason-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+        .reason-chip { border: 1px solid var(--border-color); background: var(--card-bg); color: var(--text-main); border-radius: 18px; padding: 8px 14px; font-size: 0.95rem; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+        .reason-chip.on { background: var(--primary-color); border-color: var(--primary-color); color: #fff; font-weight: 600; }
+        .reason-words { margin-top: 14px; border-top: 1px dashed var(--border-color); padding-top: 12px; display: none; }
+        .reason-words input { width: 100%; box-sizing: border-box; margin-top: 10px; padding: 9px 10px; border: 1px solid var(--border-color); border-radius: 4px; font-size: 0.95rem; background: var(--card-bg); color: var(--text-main); }
+        .reason-actions { display: flex; gap: 10px; margin-top: 16px; }
+        .reason-actions button { flex: 1; padding: 12px 0; border-radius: 4px; font-weight: 600; font-size: 0.95rem; cursor: pointer; border: 1px solid var(--border-color); background: var(--card-bg); color: var(--text-muted); }
+        .reason-actions button.primary { background: var(--primary-color); border-color: var(--primary-color); color: #fff; }
+        .new-card-notice { font-size: 0.75rem; color: var(--btn-hard); margin-top: 6px; line-height: 1.4; }
         .btn-skip { background: transparent; border: none; color: #a5adba; font-size: 0.85rem; font-weight: 600; cursor: pointer; padding: 6px 16px; border-radius: 4px; transition: transform 0.1s, color 0.2s; -webkit-tap-highlight-color: transparent; }
         .end-screen { display: none; flex-direction: column; align-items: center; justify-content: center; height: 100%; text-align: center; }
         .btn-primary { background: var(--primary-color); color: white; padding: 12px 24px; border: none; border-radius: 4px; font-weight: 600; font-size: 1rem; cursor: pointer; text-decoration: none; margin-top: 20px; transition: transform 0.1s, filter 0.1s; -webkit-tap-highlight-color: transparent;}
@@ -270,6 +283,9 @@
                     <span>待複習 <strong id="lesson-due-left" style="color: var(--btn-hard);"><?= $dueReviewCount ?? 0 ?></strong> 句</span>
                     <span>已學 <?= round((!empty($lessonTotalCount) && $lessonTotalCount > 0 ? $lessonReviewedCount/$lessonTotalCount : 0)*100, 1) ?>%</span>
                 </div>
+                <?php if (!empty($newCardNotice)): ?>
+                    <div class="new-card-notice"><?= htmlspecialchars($newCardNotice) ?></div>
+                <?php endif; ?>
             </div>
 
             <div class="mission-box" style="border-left: 4px solid var(--btn-hard);">
@@ -416,6 +432,28 @@
     <div class="archive-toast" id="archive-toast">
         <span id="archive-toast-text">已封存，之後不會再出現</span>
         <button type="button" id="archive-undo-btn" onclick="undoArchive()">復原</button>
+    </div>
+    <div class="reason-backdrop" id="reason-backdrop" onclick="confirmReasons(false)">
+        <div class="reason-sheet" onclick="event.stopPropagation()">
+            <div class="reason-title">卡在哪？</div>
+            <div class="reason-sub">可以複選；不想選就直接按「跳過」。這會用在之後的弱點分析。</div>
+            <div class="reason-chips" id="reason-chips">
+                <button type="button" class="reason-chip" data-r="vocab" onclick="toggleReason(this)">單字不熟</button>
+                <button type="button" class="reason-chip" data-r="listening" onclick="toggleReason(this)">聽不懂</button>
+                <button type="button" class="reason-chip" data-r="shadowing" onclick="toggleReason(this)">跟讀卡卡</button>
+                <button type="button" class="reason-chip" data-r="recall" onclick="toggleReason(this)">想不出來</button>
+                <button type="button" class="reason-chip" data-r="grammar" onclick="toggleReason(this)">文法／變化不會</button>
+            </div>
+            <div class="reason-words" id="reason-words">
+                <div class="reason-sub" style="margin-bottom: 8px;">點選不熟的單字：</div>
+                <div class="reason-chips" id="reason-word-chips"></div>
+                <input type="text" id="reason-word-input" placeholder="其他不熟的單字 (可輸入多個，用空白分隔)">
+            </div>
+            <div class="reason-actions">
+                <button type="button" onclick="confirmReasons(false)">跳過</button>
+                <button type="button" class="primary" onclick="confirmReasons(true)">送出</button>
+            </div>
+        </div>
     </div>
     <div id="grammarModal" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.7); z-index:9999; align-items:center; justify-content:center; backdrop-filter: blur(3px);" onclick="closeGrammarModal()">
         <div style="background:var(--card-bg); width:90%; max-width:650px; max-height:85vh; border-radius:8px; padding:24px; overflow-y:auto; border: 1px solid var(--border-color); box-shadow:0 10px 25px rgba(0,0,0,0.5);" onclick="event.stopPropagation()">

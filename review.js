@@ -442,6 +442,7 @@ function updateUIState() {
             historyText = `記憶: ${diffStatus} (${ease}) | ${timeText}練過`;
         }
     }
+    if (s._relearnCount) historyText = `剛才答錯，再考一次 | ${historyText}`;
     historyBadge.innerText = historyText;
 
     uiPlain.style.display = 'none'; uiHtml.style.display = 'none'; uiTw.style.display = 'none'; 
@@ -628,7 +629,72 @@ function resetRecordState() {
     btn.innerText = "開始錄音"; btn.classList.remove('recording');
 }
 
+// 評分「困難」「勉強」時，先問卡在哪 (單字、聽力、跟讀、想不出來、文法)，再送出
+let pendingScore = null;
+const MAX_RELEARN = 2; // 同一輪最多重考幾次
+
 function submitRating(score) {
+    if (!isTracking) startTimer();
+    if (score <= 2) {
+        openReasonSheet(score);
+        return;
+    }
+    finalizeRating(score, [], []);
+}
+
+function openReasonSheet(score) {
+    pendingScore = score;
+    globalAudioPlayer.pause();
+    const dictBox = document.getElementById('dictation-box');
+    if (dictBox) dictBox.blur();
+
+    document.querySelectorAll('#reason-chips .reason-chip').forEach(c => c.classList.remove('on'));
+    const s = AppConfig.sentences[currentIndex];
+    const wordBox = document.getElementById('reason-word-chips');
+    wordBox.innerHTML = '';
+    (s.candidate_words || []).forEach(w => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'reason-chip';
+        b.dataset.word = w;
+        b.innerText = w;
+        b.onclick = () => b.classList.toggle('on');
+        wordBox.appendChild(b);
+    });
+    document.getElementById('reason-word-input').value = '';
+    document.getElementById('reason-words').style.display = 'none';
+    document.getElementById('reason-backdrop').style.display = 'flex';
+}
+
+function toggleReason(btn) {
+    btn.classList.toggle('on');
+    if (btn.dataset.r === 'vocab') {
+        document.getElementById('reason-words').style.display = btn.classList.contains('on') ? 'block' : 'none';
+    }
+}
+
+function confirmReasons(withReasons) {
+    if (pendingScore === null) return;
+    const score = pendingScore;
+    pendingScore = null;
+    document.getElementById('reason-backdrop').style.display = 'none';
+
+    let reasons = [];
+    let words = [];
+    if (withReasons) {
+        reasons = Array.from(document.querySelectorAll('#reason-chips .reason-chip.on')).map(c => c.dataset.r);
+        if (reasons.includes('vocab')) {
+            words = Array.from(document.querySelectorAll('#reason-word-chips .reason-chip.on')).map(c => c.dataset.word);
+            document.getElementById('reason-word-input').value.split(/[\s　、,，]+/).forEach(w => {
+                w = w.trim();
+                if (w && !words.includes(w)) words.push(w);
+            });
+        }
+    }
+    finalizeRating(score, reasons, words);
+}
+
+function finalizeRating(score, reasons, weakWords) {
     if(!isTracking) startTimer();
     hasAnswered = true; 
     
@@ -716,8 +782,16 @@ function submitRating(score) {
     formData.append('score', score);
     formData.append('mode', AppConfig.currentMode);
     formData.append('dictation_passed', AppConfig.currentMode === 'listening' ? currentDictationPassed : 1);
+    formData.append('reasons', reasons.join(','));
+    formData.append('weak_words', weakWords.join('、'));
+    formData.append('is_relearn', s._relearnCount ? 1 : 0);
 
     fetch('srs_api.php', { method: 'POST', body: formData }).catch(e => console.error(e));
+
+    // 按「困難」的句子排到這一輪最後再考一次 (最多 MAX_RELEARN 次)，當場鞏固
+    if (score === 1 && (s._relearnCount || 0) < MAX_RELEARN) {
+        AppConfig.sentences.push(Object.assign({}, s, { _relearnCount: (s._relearnCount || 0) + 1 }));
+    }
 
     currentIndex++;
     if (currentIndex < AppConfig.sentences.length) {
