@@ -9,6 +9,8 @@
 -- 使用方式（建立空的新資料庫後）：
 --   mysql -u <user> -p <資料庫名稱> < schema.sql
 --
+-- 2026-12-02 之後另套用 migrations/2026-12-02_add_user_id_to_keys.sql（已反映在下方）。
+--
 -- 之後若在主機上改了資料表結構，請重新匯出覆蓋這份檔案，保持一致。
 -- =====================================================================
 
@@ -338,7 +340,7 @@ ALTER TABLE `custom_pronunciations`
 -- 資料表索引 `daily_stats`
 --
 ALTER TABLE `daily_stats`
-  ADD PRIMARY KEY (`stat_date`,`target_lang`,`study_mode`);
+  ADD PRIMARY KEY (`stat_date`,`user_id`,`target_lang`,`study_mode`);  -- 2026-12-02 加入 user_id，見 migrations/
 
 --
 -- 資料表索引 `lessons`
@@ -406,7 +408,7 @@ ALTER TABLE `users`
 --
 ALTER TABLE `user_progress`
   ADD PRIMARY KEY (`id`),
-  ADD UNIQUE KEY `unique_sentence_mode` (`sentence_id`,`review_mode`);
+  ADD UNIQUE KEY `unique_sentence_mode_user` (`sentence_id`,`review_mode`,`user_id`);  -- 2026-12-02 加入 user_id，見 migrations/
 
 --
 -- 資料表索引 `vocabulary`
