@@ -23,6 +23,15 @@ function lcVerbKanaKeys($masuStem) {
     return $keys;
 }
 
+// 課本單字欄常有的標記：(間)、[〜から近い]、-時間 的接尾符號、+neg. 這類說明，比對前先拿掉
+function lcCleanWord($w) {
+    $w = preg_replace('/[（\(][^）\)]*[）\)]/u', '', (string)$w);
+    $w = preg_replace('/[\[［【][^\]］】]*[\]］】]/u', '', $w);
+    $w = preg_replace('/\+?[A-Za-z][A-Za-z.]*\.?/u', '', $w);
+    $w = preg_replace('/^[\-－‐ー…‥・+＋]+|[\-－‐…‥・+＋]+$/u', '', lcTrim($w));
+    return lcTrim($w);
+}
+
 function lcHasKanji($s) {
     return preg_match('/\p{Han}/u', $s) === 1;
 }
@@ -30,10 +39,10 @@ function lcHasKanji($s) {
 // 單字在句子裡可能出現的寫法（動詞、形容詞會變化，所以取語幹）
 function lcVocabKeys(array $v) {
     $keys = [];
-    $raw = preg_replace('/[（\(][^）\)]*[）\)]/u', '', (string)$v['word']); // 去掉 (な)、(人) 這類括號
+    $raw = lcCleanWord($v['word']); // 去掉 (な)、[例句]、-時間 的連字號這類標記
     $pos = (string)($v['part_of_speech'] ?? '');
     foreach (preg_split('/[・／\/、,\s]+/u', $raw) as $w) {
-        $w = lcTrim($w);
+        $w = lcCleanWord($w);
         if ($w === '') continue;
         $ok = fn($k) => $k !== '' && (lcHasKanji($k) ? mb_strlen($k) >= 1 : mb_strlen($k) >= 2);
         if (mb_strpos($pos, '動詞') !== false) {
@@ -63,10 +72,14 @@ function lcVocabKeys(array $v) {
         }
     }
     // 有漢字的名詞也可能寫成假名（私 → わたし）
-    $reading = lcTrim($v['reading'] ?? '');
-    if ($reading !== '' && lcHasKanji($raw) && mb_strpos($pos, '動詞') === false && mb_strpos($pos, '形容詞') === false && mb_strlen($reading) >= 3) {
-        $keys[] = $reading;
+    foreach (preg_split('/[\/／・、,]+/u', lcCleanWord($v['reading'] ?? '')) as $reading) {
+        $reading = lcCleanWord($reading);
+        if ($reading !== '' && lcHasKanji($raw) && mb_strpos($pos, '動詞') === false && mb_strpos($pos, '形容詞') === false && mb_strlen($reading) >= 3) {
+            $keys[] = $reading;
+        }
     }
+    // か月 也常寫成 ヶ月、カ月、ヵ月
+    foreach ($keys as $k) if (mb_strpos($k, 'か月') !== false) array_push($keys, str_replace('か月', 'ヶ月', $k), str_replace('か月', 'カ月', $k), str_replace('か月', 'ヵ月', $k), str_replace('か月', 'ケ月', $k));
     return array_values(array_unique($keys));
 }
 
@@ -174,7 +187,13 @@ function lcKanaText($html, $plain = '') {
 
 // 用讀音比對的關鍵字（課本寫漢字、句子寫假名，或反過來）
 function lcReadingKeys(array $v) {
-    $r = lcTrim(preg_replace('/[（\(][^）\)]*[）\)]/u', '', (string)($v['reading'] ?? '')));
+    $all = preg_split('/[\/／・、,]+/u', lcCleanWord($v['reading'] ?? ''));
+    if (count($all) > 1) {
+        $keys = [];
+        foreach ($all as $one) $keys = array_merge($keys, lcReadingKeys(array_merge($v, ['reading' => $one])));
+        return array_values(array_unique($keys));
+    }
+    $r = lcCleanWord($v['reading'] ?? '');
     if ($r === '') return [];
     $pos = (string)($v['part_of_speech'] ?? '');
     if (mb_strpos($pos, '動詞') !== false) {
