@@ -9,9 +9,24 @@ $stmtWl = $pdo->prepare("SELECT COUNT(*) FROM waitlist WHERE status = 0 AND targ
 $stmtWl->execute([CURRENT_LANG]);
 $waitlistCount = $stmtWl->fetchColumn();
 
-$stmtL = $pdo->prepare("SELECT id, title FROM lessons WHERE target_lang = ? ORDER BY id ASC");
-$stmtL->execute([CURRENT_LANG]);
-$lessons = $stmtL->fetchAll();
+$migrationHint = '讀取課本資料庫失敗。如果是第一次使用，請先在主機執行 migrations/2026-12-02_add_textbook_library.sql。';
+$dbError = '';
+
+// 課本清單與課程 (課程的 textbook_id 是 migration 才加的欄位，沒執行 migration 時退回舊查詢)
+$textbooks = [];
+try {
+    $stmtT = $pdo->prepare("SELECT id, title FROM textbooks WHERE target_lang = ? ORDER BY id ASC");
+    $stmtT->execute([CURRENT_LANG]);
+    $textbooks = $stmtT->fetchAll();
+    $stmtL = $pdo->prepare("SELECT id, title, textbook_id FROM lessons WHERE target_lang = ? ORDER BY id ASC");
+    $stmtL->execute([CURRENT_LANG]);
+    $lessons = $stmtL->fetchAll();
+} catch (PDOException $e) {
+    $dbError = $migrationHint;
+    $stmtL = $pdo->prepare("SELECT id, title, NULL AS textbook_id FROM lessons WHERE target_lang = ? ORDER BY id ASC");
+    $stmtL->execute([CURRENT_LANG]);
+    $lessons = $stmtL->fetchAll();
+}
 
 $lessonId = isset($_GET['lesson_id']) ? (int)$_GET['lesson_id'] : 0;
 $currentLesson = null;
@@ -19,9 +34,22 @@ foreach ($lessons as $l) {
     if ((int)$l['id'] === $lessonId) $currentLesson = $l;
 }
 
-$vocab = $grammar = $pages = [];
-$dbError = '';
+// 目前選的課本：選了課程就跟著課程；否則看網址 ?book=，預設第一本課本 (沒有課本就是「未指定課本」)
 if ($currentLesson) {
+    $bookId = (int)($currentLesson['textbook_id'] ?? 0);
+} elseif (isset($_GET['book'])) {
+    $bookId = (int)$_GET['book'];
+} else {
+    $bookId = $textbooks ? (int)$textbooks[0]['id'] : 0;
+}
+$bookLessons = array_values(array_filter($lessons, fn($l) => (int)($l['textbook_id'] ?? 0) === $bookId));
+$bookTitle = '未指定課本';
+foreach ($textbooks as $t) {
+    if ((int)$t['id'] === $bookId) $bookTitle = $t['title'];
+}
+
+$vocab = $grammar = $pages = [];
+if ($currentLesson && !$dbError) {
     try {
         $s = $pdo->prepare("SELECT * FROM lesson_vocab WHERE lesson_id = ? ORDER BY sort_order, id");
         $s->execute([$lessonId]);
@@ -33,7 +61,7 @@ if ($currentLesson) {
         $s->execute([$lessonId]);
         $pages = $s->fetchAll();
     } catch (PDOException $e) {
-        $dbError = '讀取課本資料庫失敗。如果是第一次使用，請先在主機執行 migrations/2026-12-02_add_textbook_library.sql。';
+        $dbError = $migrationHint;
     }
 }
 
@@ -48,7 +76,7 @@ try {
     ")->fetchAll();
     foreach ($rows as $r) $lessonCounts[(int)$r['id']] = $r;
 } catch (PDOException $e) {
-    if ($dbError === '') $dbError = '讀取課本資料庫失敗。如果是第一次使用，請先在主機執行 migrations/2026-12-02_add_textbook_library.sql。';
+    if ($dbError === '') $dbError = $migrationHint;
 }
 
 function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'); }
@@ -159,19 +187,39 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
         <?php if ($dbError): ?><div class="alert alert-error"><?= h($dbError) ?></div><?php endif; ?>
 
         <div class="card">
-            <h2 class="card-header">選擇課程</h2>
+            <h2 class="card-header">選擇課本與課程</h2>
+            <div class="flex-row" style="margin-bottom: 10px;">
+                <select class="input-control" style="flex: 1; min-width: 200px;" onchange="location.href = 'textbook.php?book=' + this.value">
+                    <?php foreach ($textbooks as $t): ?>
+                        <option value="<?= (int)$t['id'] ?>" <?= (int)$t['id'] === $bookId ? 'selected' : '' ?>><?= h($t['title']) ?></option>
+                    <?php endforeach; ?>
+                    <option value="0" <?= $bookId === 0 ? 'selected' : '' ?>>未指定課本（以前建立的課程）</option>
+                </select>
+                <button type="button" class="btn btn-secondary" onclick="createTextbook()">＋ 新增課本</button>
+            </div>
             <div class="flex-row">
                 <select class="input-control" style="flex: 1; min-width: 200px;" onchange="if (this.value) location.href = 'textbook.php?lesson_id=' + this.value">
-                    <option value="">-- 請選擇課程 --</option>
-                    <?php foreach ($lessons as $l):
+                    <option value=""><?= $bookLessons ? '-- 請選擇課程 --' : '-- 這本課本還沒有課程 --' ?></option>
+                    <?php foreach ($bookLessons as $l):
                         $c = $lessonCounts[(int)$l['id']] ?? null;
                         $countText = ($c && ($c['vc'] || $c['gc'])) ? "（單字 {$c['vc']}、句型 {$c['gc']}）" : '';
                     ?>
                         <option value="<?= (int)$l['id'] ?>" <?= $currentLesson && (int)$l['id'] === $lessonId ? 'selected' : '' ?>><?= h($l['title']) . $countText ?></option>
                     <?php endforeach; ?>
                 </select>
-                <button type="button" class="btn btn-secondary" onclick="createLesson()">＋ 新增課程</button>
+                <button type="button" class="btn btn-secondary" onclick="createLesson()">＋ 在這本新增課程</button>
             </div>
+            <?php if ($currentLesson && !$dbError): ?>
+            <div class="flex-row hint" style="margin: 12px 0 0;">
+                <span>這一課屬於：</span>
+                <select class="input-control" style="width: auto;" onchange="moveLesson(this.value)">
+                    <?php foreach ($textbooks as $t): ?>
+                        <option value="<?= (int)$t['id'] ?>" <?= (int)$t['id'] === $bookId ? 'selected' : '' ?>><?= h($t['title']) ?></option>
+                    <?php endforeach; ?>
+                    <option value="0" <?= $bookId === 0 ? 'selected' : '' ?>>未指定課本</option>
+                </select>
+            </div>
+            <?php endif; ?>
         </div>
 
         <?php if ($currentLesson && !$dbError): ?>
@@ -280,6 +328,8 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
 
 <script>
 const LESSON_ID = <?= $currentLesson ? (int)$lessonId : 0 ?>;
+const BOOK_ID = <?= (int)$bookId ?>;
+const BOOK_TITLE = <?= json_encode($bookTitle, JSON_UNESCAPED_UNICODE) ?>;
 const POS_LIST = ['名詞', '動詞', 'い形容詞', 'な形容詞', '副詞', '其他'];
 let pageImages = [];
 let previewType = '';
@@ -303,10 +353,26 @@ function post(data) {
         .catch(() => ({ success: false, error: '通訊失敗，請檢查網路連線。' }));
 }
 
-function createLesson() {
-    const title = prompt('新課程名稱，例如：第5課_動詞て形');
+function createTextbook() {
+    const title = prompt('課本名稱，例如：大學的日本語 初級');
     if (!title || !title.trim()) return;
-    post({ action: 'create_lesson', title: title.trim() }).then(d => {
+    post({ action: 'create_textbook', title: title.trim() }).then(d => {
+        if (!d.success) return alert(d.error);
+        location.href = 'textbook.php?book=' + d.textbook_id;
+    });
+}
+
+function moveLesson(bookId) {
+    post({ action: 'move_lesson', lesson_id: LESSON_ID, textbook_id: bookId }).then(d => {
+        if (!d.success) return alert(d.error);
+        location.reload();
+    });
+}
+
+function createLesson() {
+    const title = prompt(`在「${BOOK_TITLE}」新增課程，例如：第5課`);
+    if (!title || !title.trim()) return;
+    post({ action: 'create_lesson', title: title.trim(), textbook_id: BOOK_ID }).then(d => {
         if (!d.success) return alert(d.error);
         location.href = 'textbook.php?lesson_id=' + d.lesson_id;
     });

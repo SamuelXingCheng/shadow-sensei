@@ -5,11 +5,28 @@
 --       AI 整理、使用者確認後存入），之後生成句子、句庫健檢、
 --       單字卡、弱點分析都從這裡取資料。原始照片也留存。
 --
+-- 另外新增「課本」這一層（textbooks），課程可以歸屬到某一本課本；
+-- 既有課程的 textbook_id 是 NULL，顯示為「未指定課本」，照常可以練習。
+--
 -- 課本資料是兩位使用者共用的（跟 lessons、sentences 一樣）。
--- 只新增三張表，不改動任何既有資料表或資料，可放心執行。
+-- 新增四張表，並在 lessons 加一個可為空的 textbook_id 欄位，
+-- 不改動任何既有資料，可放心執行（請只執行一次）。
 -- 課程被刪除時，該課的單字、句型、照片紀錄會跟著自動刪除。
 -- （照片檔案本身存在主機的 textbook_pages/ 資料夾）
 -- =====================================================================
+
+CREATE TABLE IF NOT EXISTS `textbooks` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `target_lang` varchar(10) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'ja',
+  `title` varchar(100) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '課本名稱，例如：大學的日本語 初級',
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+ALTER TABLE `lessons`
+  ADD COLUMN `textbook_id` int DEFAULT NULL COMMENT '屬於哪本課本，NULL = 未指定課本' AFTER `target_lang`,
+  ADD KEY `textbook_id` (`textbook_id`),
+  ADD CONSTRAINT `lessons_textbook_fk` FOREIGN KEY (`textbook_id`) REFERENCES `textbooks` (`id`) ON DELETE SET NULL;
 
 CREATE TABLE IF NOT EXISTS `lesson_vocab` (
   `id` int NOT NULL AUTO_INCREMENT,

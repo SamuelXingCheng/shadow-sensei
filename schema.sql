@@ -11,7 +11,7 @@
 --
 -- 2026-12-02 之後另套用 migrations/2026-12-02_add_user_id_to_keys.sql（已反映在下方）。
 -- 2026-12-02 另套用 migrations/2026-12-02_add_sentence_archives.sql（已反映在下方）。
--- 2026-12-02 另套用 migrations/2026-12-02_add_textbook_library.sql（課本資料庫三張表，附在檔案最後）。
+-- 2026-12-02 另套用 migrations/2026-12-02_add_textbook_library.sql（課本資料庫：textbooks 等四張表附在檔案最後，lessons 多了 textbook_id）。
 --
 -- 之後若在主機上改了資料表結構，請重新匯出覆蓋這份檔案，保持一致。
 -- =====================================================================
@@ -108,6 +108,7 @@ CREATE TABLE `daily_stats` (
 CREATE TABLE `lessons` (
   `id` int NOT NULL,
   `target_lang` varchar(10) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'ja',
+  `textbook_id` int DEFAULT NULL COMMENT '屬於哪本課本，NULL = 未指定課本 (2026-12-02 新增，見 migrations/)',
   `title` varchar(100) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '課程名稱，例如：第三課_場所',
   `description` text COLLATE utf8mb4_unicode_ci COMMENT '課程說明或學習目標',
   `status` tinyint(1) DEFAULT '1' COMMENT '1:啟用, 0:停用',
@@ -593,6 +594,18 @@ ALTER TABLE `user_progress`
 --
 -- 課本資料庫（2026-12-02 新增，見 migrations/2026-12-02_add_textbook_library.sql）
 --
+
+CREATE TABLE IF NOT EXISTS `textbooks` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `target_lang` varchar(10) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'ja',
+  `title` varchar(100) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '課本名稱，例如：大學的日本語 初級',
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+ALTER TABLE `lessons`
+  ADD KEY `textbook_id` (`textbook_id`),
+  ADD CONSTRAINT `lessons_textbook_fk` FOREIGN KEY (`textbook_id`) REFERENCES `textbooks` (`id`) ON DELETE SET NULL;
 
 CREATE TABLE IF NOT EXISTS `lesson_vocab` (
   `id` int NOT NULL AUTO_INCREMENT,

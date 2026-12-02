@@ -7,7 +7,9 @@
 //   update        page_type, id, 各欄位 → 修改一筆
 //   delete        page_type, id → 刪除一筆
 //   delete_page   id → 刪除一張照片
-//   create_lesson title → 新增課程
+//   create_textbook title → 新增課本
+//   create_lesson title, textbook_id → 在某本課本下新增課程 (textbook_id 0 = 未指定課本)
+//   move_lesson   lesson_id, textbook_id → 把課程歸到某本課本 (0 = 未指定課本)
 ob_start();
 require_once 'db.php';
 require_once 'AiService.php';
@@ -74,6 +76,15 @@ function requireLesson($pdo, $lessonId) {
     if (!$stmt->fetch()) respond(['success' => false, 'error' => '找不到這一課，請重新選擇課程。']);
 }
 
+// 0 代表「未指定課本」，回傳 NULL；其他值必須是同語言的課本
+function requireTextbook($pdo, $textbookId) {
+    if ($textbookId <= 0) return null;
+    $stmt = $pdo->prepare("SELECT id FROM textbooks WHERE id = ? AND target_lang = ?");
+    $stmt->execute([$textbookId, CURRENT_LANG]);
+    if (!$stmt->fetch()) respond(['success' => false, 'error' => '找不到這本課本，請重新選擇。']);
+    return $textbookId;
+}
+
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     respond(['success' => false, 'error' => '無效的請求方法']);
 }
@@ -83,12 +94,27 @@ $pageType = $_POST['page_type'] ?? '';
 $validType = in_array($pageType, ['vocab', 'grammar'], true);
 
 try {
-    if ($action === 'create_lesson') {
+    if ($action === 'create_textbook') {
         $title = cleanText($_POST['title'] ?? '', 100);
-        if ($title === '') respond(['success' => false, 'error' => '請輸入課程名稱。']);
-        $stmt = $pdo->prepare("INSERT INTO lessons (target_lang, title, description) VALUES (?, ?, '從課本資料庫建立')");
+        if ($title === '') respond(['success' => false, 'error' => '請輸入課本名稱。']);
+        $stmt = $pdo->prepare("INSERT INTO textbooks (target_lang, title) VALUES (?, ?)");
         $stmt->execute([CURRENT_LANG, $title]);
-        respond(['success' => true, 'lesson_id' => (int)$pdo->lastInsertId()]);
+        respond(['success' => true, 'textbook_id' => (int)$pdo->lastInsertId()]);
+    }
+
+    if ($action === 'create_lesson' || $action === 'move_lesson') {
+        $textbookId = requireTextbook($pdo, (int)($_POST['textbook_id'] ?? 0));
+        if ($action === 'create_lesson') {
+            $title = cleanText($_POST['title'] ?? '', 100);
+            if ($title === '') respond(['success' => false, 'error' => '請輸入課程名稱。']);
+            $stmt = $pdo->prepare("INSERT INTO lessons (target_lang, textbook_id, title, description) VALUES (?, ?, ?, '從課本資料庫建立')");
+            $stmt->execute([CURRENT_LANG, $textbookId, $title]);
+            respond(['success' => true, 'lesson_id' => (int)$pdo->lastInsertId()]);
+        }
+        $lessonId = (int)($_POST['lesson_id'] ?? 0);
+        requireLesson($pdo, $lessonId);
+        $pdo->prepare("UPDATE lessons SET textbook_id = ? WHERE id = ?")->execute([$textbookId, $lessonId]);
+        respond(['success' => true]);
     }
 
     if ($action === 'extract') {
