@@ -321,16 +321,108 @@ async function loadTextbookImage(input, targetId, statusId) {
     status.innerText = `已準備好 ${results.length} 張：` + files.map(f => f.name).join('、');
 }
 
-function submitTextbookCombo() {
+function escapeHtml(t) {
+    return String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// 步驟一：送照片給伺服器，只讀出句型與單字
+function scanTextbookPages() {
+    const busy = ['tbGrammarStatus', 'tbVocabStatus'].some(id => document.getElementById(id).innerText === '處理圖片中...');
+    if (busy) return alert('照片還在處理中，請稍等一下再按。');
     const g = document.getElementById('tbGrammarData').value;
     const v = document.getElementById('tbVocabData').value;
-    const busy = ['tbGrammarStatus', 'tbVocabStatus'].some(id => document.getElementById(id).innerText === '處理圖片中...');
-    if (busy) {
-        alert('照片還在處理中，請稍等一下再按。');
+    if (!g && !v) return alert('請至少選擇一張句型頁或單字頁的照片。');
+
+    showLoading();
+    const fd = new FormData();
+    fd.append('action', 'textbook_scan');
+    fd.append('grammar_image', g);
+    fd.append('vocab_image', v);
+    fetch('dashboard.php', { method: 'POST', body: fd })
+        .then(r => r.json())
+        .then(data => {
+            document.getElementById('loadingOverlay').style.display = 'none';
+            if (!data.success) return alert('掃描失敗：' + (data.error || '未知錯誤'));
+            renderTextbookScan(data.patterns || [], data.vocab || []);
+        })
+        .catch(() => {
+            document.getElementById('loadingOverlay').style.display = 'none';
+            alert('通訊失敗，請檢查網路連線。');
+        });
+}
+
+function renderTextbookScan(patterns, vocab) {
+    document.getElementById('tbSummary').innerText = `掃描完成：讀到 ${patterns.length} 個句型、${vocab.length} 個單字。`;
+    document.getElementById('tbPatternRows').innerHTML = '';
+    patterns.forEach(p => addPatternRow(p.formula, p.meaning, document.getElementById('tbDefaultCount').value || 3));
+
+    const list = document.getElementById('tbVocabList');
+    list.innerHTML = '';
+    vocab.forEach(w => {
+        const label = document.createElement('label');
+        label.style.cssText = 'display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; border: 1px solid var(--border-color); border-radius: 4px; font-size: 0.85rem; cursor: pointer; background: #fafbfc;';
+        const extra = [w.reading, w.meaning].filter(Boolean).join(' / ');
+        label.innerHTML = `<input type="checkbox" name="vocab_words[]" value="${escapeHtml(w.word)}" checked onchange="updateTextbookTotal()"> ${escapeHtml(w.word)}` +
+            (extra ? ` <span style="color: var(--text-muted);">(${escapeHtml(extra)})</span>` : '');
+        list.appendChild(label);
+    });
+
+    document.getElementById('textbookForm').style.display = 'block';
+    updateTextbookTotal();
+    document.getElementById('textbookForm').scrollIntoView({ behavior: 'smooth' });
+}
+
+function addPatternRow(formula, meaning, count) {
+    const row = document.createElement('div');
+    row.className = 'flex-row tb-pattern-row';
+    row.style.cssText = 'margin-bottom: 6px; align-items: center;';
+    row.innerHTML = `
+        <input type="text" name="plan_pattern[]" class="input-control" style="flex: 3;" value="${escapeHtml(formula)}" placeholder="句型，例如：V て ください" oninput="updateTextbookTotal()">
+        <span style="flex: 2; font-size: 0.8rem; color: var(--text-muted);">${escapeHtml(meaning)}</span>
+        <input type="number" name="plan_count[]" class="input-control tb-count" style="width: 80px;" min="0" max="10" value="${parseInt(count) || 0}" oninput="updateTextbookTotal()">
+        <span style="font-size: 0.85rem;">句</span>`;
+    document.getElementById('tbPatternRows').appendChild(row);
+    updateTextbookTotal();
+}
+
+function applyDefaultPatternCount() {
+    const n = document.getElementById('tbDefaultCount').value || 0;
+    document.querySelectorAll('#tbPatternRows .tb-count').forEach(el => el.value = n);
+    updateTextbookTotal();
+}
+
+function toggleAllVocab(on) {
+    document.querySelectorAll('#tbVocabList input[type=checkbox]').forEach(el => el.checked = on);
+    updateTextbookTotal();
+}
+
+function updateTextbookTotal() {
+    let patterns = 0, total = 0;
+    document.querySelectorAll('#tbPatternRows .tb-pattern-row').forEach(row => {
+        const text = row.querySelector('input[type=text]').value.trim();
+        const n = parseInt(row.querySelector('.tb-count').value) || 0;
+        if (text && n > 0) { patterns++; total += n; }
+    });
+    const words = document.querySelectorAll('#tbVocabList input[type=checkbox]:checked').length;
+    document.getElementById('tbCountGroup').style.display = patterns > 0 ? 'none' : 'block';
+    const el = document.getElementById('tbTotal');
+    el.innerText = patterns > 0
+        ? `這次會練 ${patterns} 個句型、共 ${total} 句，用到 ${words} 個單字。`
+        : `沒有設定句型，會依上方句數生成，用到 ${words} 個單字。`;
+    el.style.color = total > 30 ? 'var(--danger-color)' : 'var(--text-main)';
+    if (total > 30) el.innerText += '（總句數最多 30 句，請減少一些）';
+}
+
+function submitTextbookCombo() {
+    const rows = Array.from(document.querySelectorAll('#tbPatternRows .tb-pattern-row'));
+    const total = rows.reduce((sum, r) => sum + (r.querySelector('input[type=text]').value.trim() ? (parseInt(r.querySelector('.tb-count').value) || 0) : 0), 0);
+    const words = document.querySelectorAll('#tbVocabList input[type=checkbox]:checked').length;
+    if (total === 0 && words === 0) {
+        alert('請至少保留一個句型或一個單字。');
         return false;
     }
-    if (!g && !v) {
-        alert('請至少選擇一張句型頁或單字頁的照片。');
+    if (total > 30) {
+        alert('總句數最多 30 句，請減少一些句型的句數。');
         return false;
     }
     showLoading();

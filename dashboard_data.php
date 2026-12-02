@@ -28,6 +28,66 @@ function safeParseJsonArray($jsonStr) {
 
 $aiService = new AiService($config);
 
+// 把前端傳來的 data URL 拆成 Gemini 需要的 mime + base64
+function parseImageDataUrl($dataUrl) {
+    $dataUrl = trim($dataUrl ?? '');
+    if ($dataUrl === '') return null;
+    if (!preg_match('/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/s', $dataUrl, $m)) {
+        throw new Exception("圖片格式無法辨識，請重新選擇圖片。");
+    }
+    return ['mime' => $m[1], 'data' => $m[2]];
+}
+
+// 前端送來的是 data URL 的 JSON 陣列 (可多張)；也相容單一 data URL
+function parseImageList($raw) {
+    $raw = trim($raw ?? '');
+    if ($raw === '') return [];
+    $list = json_decode($raw, true);
+    if (!is_array($list)) $list = [$raw];
+    $images = [];
+    foreach ($list as $item) {
+        $img = parseImageDataUrl(is_string($item) ? $item : '');
+        if ($img) $images[] = $img;
+    }
+    if (count($images) > 6) throw new Exception("每一種照片最多 6 張，請分批處理。");
+    return $images;
+}
+
+// 把表單的句型與句數整理成 [['pattern'=>..,'count'=>..]]；句數 0 代表這次不練
+function buildPatternPlan($patterns, $counts) {
+    $plan = [];
+    foreach ((array)$patterns as $i => $p) {
+        $p = trim((string)$p);
+        $c = max(0, min(10, intval(((array)$counts)[$i] ?? 0)));
+        if ($p === '' || $c === 0) continue;
+        $plan[] = ['pattern' => $p, 'count' => $c];
+    }
+    if (array_sum(array_column($plan, 'count')) > 30) throw new Exception("總句數最多 30 句，請減少一些句型的句數。");
+    return $plan;
+}
+
+// 課本一鍵生成第一步：掃描照片，回傳讀到的句型與單字 (AJAX)
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'textbook_scan') {
+    header('Content-Type: application/json');
+    try {
+        $scan = $aiService->scanTextbookPages(parseImageList($_POST['grammar_image'] ?? ''), parseImageList($_POST['vocab_image'] ?? ''));
+        $patterns = [];
+        foreach ((array)($scan['patterns'] ?? []) as $p) {
+            $f = trim(safeString(is_array($p) ? ($p['formula'] ?? '') : $p));
+            if ($f !== '') $patterns[] = ['formula' => $f, 'meaning' => trim(safeString(is_array($p) ? ($p['meaning'] ?? '') : ''))];
+        }
+        $vocab = [];
+        foreach ((array)($scan['vocab'] ?? []) as $v) {
+            $w = trim(safeString(is_array($v) ? ($v['word'] ?? '') : $v));
+            if ($w !== '') $vocab[] = ['word' => $w, 'reading' => trim(safeString(is_array($v) ? ($v['reading'] ?? '') : '')), 'meaning' => trim(safeString(is_array($v) ? ($v['meaning'] ?? '') : ''))];
+        }
+        echo json_encode(['success' => true, 'patterns' => $patterns, 'vocab' => $vocab], JSON_UNESCAPED_UNICODE);
+    } catch (Exception $e) {
+        echo json_encode(['error' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
+    }
+    exit;
+}
+
 // 處理背景 AJAX 影像解析請求 (OCR)
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'ocr') {
     header('Content-Type: application/json');
@@ -205,51 +265,40 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     }
 }
 
-// 處理「課本一鍵生成」的請求 (句型頁 + 單字頁)
+// 處理「課本一鍵生成」第二步：依使用者確認過的句型句數與單字生成句子
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'textbook_combo') {
-    // 把前端傳來的 data URL 拆成 Gemini 需要的 mime + base64
-    $parseImage = function ($dataUrl) {
-        $dataUrl = trim($dataUrl ?? '');
-        if ($dataUrl === '') return null;
-        if (!preg_match('/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/s', $dataUrl, $m)) {
-            throw new Exception("圖片格式無法辨識，請重新選擇圖片。");
-        }
-        return ['mime' => $m[1], 'data' => $m[2]];
-    };
     $context = trim($_POST['lesson_context'] ?? '');
     $customPrompt = trim($_POST['custom_prompt'] ?? '');
-    $generateCount = max(1, min(20, intval($_POST['generate_count'] ?? 10)));
-    $grammarText = trim($_POST['grammar_text'] ?? '');
-    $vocabText = trim($_POST['vocab_text_src'] ?? '');
     try {
-        // 前端送來的是 data URL 的 JSON 陣列 (可多張)；也相容單一 data URL
-        $parseImageList = function ($raw) use ($parseImage) {
-            $raw = trim($raw ?? '');
-            if ($raw === '') return [];
-            $list = json_decode($raw, true);
-            if (!is_array($list)) $list = [$raw];
-            $images = [];
-            foreach ($list as $item) {
-                $img = $parseImage(is_string($item) ? $item : '');
-                if ($img) $images[] = $img;
-            }
-            if (count($images) > 6) throw new Exception("每一種照片最多 6 張，請分批處理。");
-            return $images;
-        };
-        $grammarImage = $parseImageList($_POST['grammar_image'] ?? '');
-        $vocabImage = $parseImageList($_POST['vocab_image'] ?? '');
-        $resultData = $aiService->generateFromTextbookPages($grammarImage, $vocabImage, $grammarText, $vocabText, $context, $generateCount, $customPrompt);
+        $plan = buildPatternPlan($_POST['plan_pattern'] ?? [], $_POST['plan_count'] ?? []);
 
-        // 記住辨識出的句型與單字 (純文字)，讓「重新執行」不用再傳一次圖片，也可以手動修正
-        $patterns = $resultData['extracted_patterns'] ?? [];
-        $vocab = $resultData['extracted_vocab'] ?? [];
+        // 單字：掃描畫面送的是勾選的 vocab_words[]；重新執行畫面送的是文字框 vocab_text_src
+        $vocabWords = array_values(array_filter(array_map('trim', (array)($_POST['vocab_words'] ?? [])), 'strlen'));
+        if (empty($vocabWords) && trim($_POST['vocab_text_src'] ?? '') !== '') {
+            $vocabWords = array_values(array_filter(array_map('trim', preg_split('/[、,，\n]+/u', $_POST['vocab_text_src'])), 'strlen'));
+        }
+        if (empty($plan) && empty($vocabWords)) throw new Exception("請至少保留一個句型或一個單字。");
+
+        $vocabText = implode("、", $vocabWords);
+        $generateCount = empty($plan) ? max(1, min(30, intval($_POST['generate_count'] ?? 10))) : 0;
+        $resultData = $aiService->generateFromTextbookPages(null, null, '', $vocabText, $context, $generateCount, $customPrompt, $plan);
+
+        // 句型涵蓋檢查：依每句標的句型，算出實際句數和原本設定的句數
+        $norm = function ($t) { return preg_replace('/[\s　]+/u', '', (string)$t); };
+        $coverage = [];
+        foreach ($plan as $row) $coverage[$norm($row['pattern'])] = ['pattern' => $row['pattern'], 'planned' => $row['count'], 'actual' => 0];
+        foreach ($resultData['practice_sentences'] ?? [] as $ps) {
+            $key = $norm($ps['pattern'] ?? '');
+            if (isset($coverage[$key])) $coverage[$key]['actual']++;
+        }
+        $resultData['pattern_coverage'] = array_values($coverage);
+
+        // 記住這次的設定，讓「重新執行」可以直接微調
         $resultData['source_mode'] = 'textbook';
-        $resultData['source_grammar_text'] = is_array($patterns) ? implode("\n", array_map('safeString', $patterns)) : safeString($patterns);
-        $resultData['source_vocab_text'] = is_array($vocab) ? implode("、", array_map('safeString', $vocab)) : safeString($vocab);
-        if ($resultData['source_grammar_text'] === '') $resultData['source_grammar_text'] = $grammarText;
-        if ($resultData['source_vocab_text'] === '') $resultData['source_vocab_text'] = $vocabText;
+        $resultData['source_plan'] = $plan;
+        $resultData['source_vocab_text'] = $vocabText;
         $resultData['source_context'] = $context;
-        $resultData['source_count'] = $generateCount;
+        $resultData['source_count'] = empty($plan) ? $generateCount : array_sum(array_column($plan, 'count'));
     } catch (Exception $e) {
         $errorMessage = "課本一鍵生成失敗：" . $e->getMessage();
     }

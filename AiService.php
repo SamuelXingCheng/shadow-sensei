@@ -191,15 +191,77 @@ PROMPT;
     }
 
     /**
-     * 課本一鍵生成：句型頁 + 單字頁 → 同時涵蓋句型與單字的跟讀句
-     * 可傳入圖片 (第一次生成)，或傳入先前辨識出的文字 (重新執行時不用再傳圖片)
+     * 課本掃描：只讀出句型頁的句型與單字頁的單字，讓使用者先確認、調整，再生成句子
+     * $grammarImages / $vocabImages 為 [['mime'=>..,'data'=>..], ...]
      */
-    public function generateFromTextbookPages($grammarImage = null, $vocabImage = null, $grammarText = '', $vocabText = '', $lessonContext = '', $generateCount = 10, $customPrompt = '') {
+    public function scanTextbookPages($grammarImages = [], $vocabImages = []) {
         if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        if (empty($grammarImages) && empty($vocabImages)) throw new Exception("請至少選擇一張句型頁或單字頁的照片。");
 
         $langCode = defined('CURRENT_LANG') ? CURRENT_LANG : 'ja';
         $langName = ($langCode === 'en') ? '英文' : '日文';
-        $generateCount = max(1, min(20, intval($generateCount)));
+
+        $parts = [];
+        $desc = [];
+        $no = 0;
+        $rangeText = function ($start, $count) {
+            return $count === 1 ? "第 {$start} 張圖片" : "第 {$start} 到第 " . ($start + $count - 1) . " 張圖片";
+        };
+        if (!empty($grammarImages)) {
+            $desc[] = $rangeText($no + 1, count($grammarImages)) . "是【句型/文法頁】。";
+            foreach ($grammarImages as $img) { $parts[] = ["inlineData" => ["mimeType" => $img['mime'], "data" => $img['data']]]; $no++; }
+        }
+        if (!empty($vocabImages)) {
+            $desc[] = $rangeText($no + 1, count($vocabImages)) . "是【單字頁】。";
+            foreach ($vocabImages as $img) { $parts[] = ["inlineData" => ["mimeType" => $img['mime'], "data" => $img['data']]]; $no++; }
+        }
+        $descText = implode("\n", $desc);
+
+        $prompt = <<<PROMPT
+你是一位{$langName}教材整理助手。請閱讀以下課本照片，只做「整理」，不要造句。
+{$descText}
+
+【規則】
+1. 句型：從句型/文法頁找出本課要學的每一個句型，寫成簡短公式，例如「V て ください」「V ないで ください」「N を ください」。同一個句型不要重複列出。沒有句型頁就回傳空陣列。
+2. 單字：從單字頁列出所有{$langName}單字 (忽略頁碼、插圖、標題)。reading 填假名讀音 (英文則留空)，meaning 填繁體中文意思。沒有單字頁就回傳空陣列。
+3. 所有欄位都是純文字，不要 HTML、不要表情符號。
+4. 嚴格回傳 JSON 物件。
+
+【JSON 結構】
+{
+  "patterns": [{"formula": "句型公式", "meaning": "繁體中文簡短說明"}],
+  "vocab": [{"word": "單字", "reading": "讀音", "meaning": "中文意思"}]
+}
+PROMPT;
+
+        return $this->callGeminiApi($prompt, $parts);
+    }
+
+    /**
+     * 課本一鍵生成：句型頁 + 單字頁 → 同時涵蓋句型與單字的跟讀句
+     * 可傳入圖片 (第一次生成)，或傳入先前辨識出的文字 (重新執行時不用再傳圖片)
+     */
+    public function generateFromTextbookPages($grammarImage = null, $vocabImage = null, $grammarText = '', $vocabText = '', $lessonContext = '', $generateCount = 10, $customPrompt = '', $patternPlan = []) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+
+        // 使用者在掃描後指定「每個句型幾句」時，句型改用這份清單，總句數 = 各句型句數加總
+        $planRule = '';
+        if (!empty($patternPlan)) {
+            $lines = [];
+            $total = 0;
+            foreach ($patternPlan as $row) {
+                $lines[] = "- {$row['pattern']}：剛好 {$row['count']} 句";
+                $total += $row['count'];
+            }
+            $grammarImage = null;
+            $grammarText = implode("\n", array_column($patternPlan, 'pattern'));
+            $generateCount = $total;
+            $planRule = "\n【句數分配 (CRITICAL，必須完全照做)】\n" . implode("\n", $lines) . "\n每一句的 pattern 欄位必須「一字不差」地填上上面清單中的句型寫法。";
+        }
+
+        $langCode = defined('CURRENT_LANG') ? CURRENT_LANG : 'ja';
+        $langName = ($langCode === 'en') ? '英文' : '日文';
+        $generateCount = max(1, min(30, intval($generateCount)));
 
         // 圖片參數可傳單張 ['mime'=>..,'data'=>..] 或多張陣列
         $normalize = function ($imgs) {
@@ -249,6 +311,7 @@ PROMPT;
 
 【教材來源】
 {$sourceBlock}
+{$planRule}
 
 【任務】
 1. 先整理出本課的句型清單 (extracted_patterns) 與單字清單 (extracted_vocab)。句型請寫成簡短公式，例如「V て ください」「V ないで ください」。
@@ -256,7 +319,7 @@ PROMPT;
    - 使用本課句型清單中的「其中一個」句型 (若沒有句型資料，就用最適合這些單字的初級句型)；
    - 自然地放入 1~3 個本課單字 (若沒有單字資料，就用初級常見單字)；
    - 除了本課單字以外，其他用字盡量選初級常見字，讓學生專心在本課內容。
-3. 平均分配：每個句型都要有句子練到，句數盡量平均；單字盡量全部用到，用不到的寧可列入 missed_words，也不要硬塞成不自然的句子。
+3. 分配：若上方有【句數分配】就完全照它；否則每個句型都要有句子練到，句數盡量平均。單字盡量全部用到，用不到的寧可列入 missed_words，也不要硬塞成不自然的句子。
 4. 動詞、形容詞要依句型正確變化 (例如て形、ない形)，並符合母語人士的自然說法。
 5. 每一筆練習句只能是一個獨立的句子，簡短好跟讀。
 6. 每一筆練習句的 pattern 欄位，填上它使用的句型公式 (要和 extracted_patterns 的寫法一致)。
