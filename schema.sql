@@ -10,6 +10,7 @@
 --   mysql -u <user> -p <資料庫名稱> < schema.sql
 --
 -- 2026-12-02 之後另套用 migrations/2026-12-02_add_user_id_to_keys.sql（已反映在下方）。
+-- 2026-12-02 另套用 migrations/2026-12-02_add_sentence_archives.sql（已反映在下方）。
 --
 -- 之後若在主機上改了資料表結構，請重新匯出覆蓋這份檔案，保持一致。
 -- =====================================================================
@@ -210,6 +211,19 @@ CREATE TABLE `sentences` (
 -- --------------------------------------------------------
 
 --
+-- 資料表結構 `sentence_archives`（2026-12-02 新增，見 migrations/）
+--
+
+CREATE TABLE `sentence_archives` (
+  `user_id` int NOT NULL COMMENT '封存者 ID (1=老公, 2=老婆)',
+  `sentence_id` int NOT NULL COMMENT '關聯至 sentences 表',
+  `review_mode` enum('listening','speaking','output','fsi') COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '在哪個模式封存',
+  `archived_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP COMMENT '封存時間'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
 -- 資料表結構 `sentence_segments`
 --
 
@@ -404,6 +418,13 @@ ALTER TABLE `users`
   ADD UNIQUE KEY `token` (`token`);
 
 --
+-- 資料表索引 `sentence_archives`
+--
+ALTER TABLE `sentence_archives`
+  ADD PRIMARY KEY (`user_id`,`sentence_id`,`review_mode`),
+  ADD KEY `sentence_id` (`sentence_id`);
+
+--
 -- 資料表索引 `user_progress`
 --
 ALTER TABLE `user_progress`
@@ -550,6 +571,12 @@ ALTER TABLE `mock_user_progress`
 --
 ALTER TABLE `sentences`
   ADD CONSTRAINT `sentences_ibfk_1` FOREIGN KEY (`lesson_id`) REFERENCES `lessons` (`id`) ON DELETE CASCADE;
+
+--
+-- 資料表的限制式 `sentence_archives`
+--
+ALTER TABLE `sentence_archives`
+  ADD CONSTRAINT `sentence_archives_ibfk_1` FOREIGN KEY (`sentence_id`) REFERENCES `sentences` (`id`) ON DELETE CASCADE;
 
 --
 -- 資料表的限制式 `sentence_segments`

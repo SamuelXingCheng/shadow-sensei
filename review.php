@@ -88,7 +88,9 @@
         .btn-hard { background-color: var(--btn-hard); }
         .btn-good { background-color: var(--btn-good); }
         .btn-easy { background-color: var(--btn-easy); }
-        .skip-panel { margin-top: 12px; display: flex; justify-content: center; }
+        .skip-panel { margin-top: 12px; display: flex; justify-content: center; flex-wrap: wrap; gap: 4px; }
+        .archive-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #172b4d; color: #fff; padding: 10px 16px; border-radius: 6px; font-size: 0.9rem; display: none; align-items: center; gap: 12px; z-index: 9000; box-shadow: 0 4px 12px rgba(0,0,0,0.3); max-width: calc(100% - 32px); }
+        .archive-toast button { background: transparent; border: 1px solid #fff; color: #fff; border-radius: 4px; padding: 4px 10px; font-weight: 600; cursor: pointer; flex-shrink: 0; }
         .btn-skip { background: transparent; border: none; color: #a5adba; font-size: 0.85rem; font-weight: 600; cursor: pointer; padding: 6px 16px; border-radius: 4px; transition: transform 0.1s, color 0.2s; -webkit-tap-highlight-color: transparent; }
         .end-screen { display: none; flex-direction: column; align-items: center; justify-content: center; height: 100%; text-align: center; }
         .btn-primary { background: var(--primary-color); color: white; padding: 12px 24px; border: none; border-radius: 4px; font-weight: 600; font-size: 1rem; cursor: pointer; text-decoration: none; margin-top: 20px; transition: transform 0.1s, filter 0.1s; -webkit-tap-highlight-color: transparent;}
@@ -407,7 +409,12 @@
 
         <div class="skip-panel" id="skip-panel">
             <button class="btn-skip" onclick="skipCard(event)">跳過此題 (不計入紀錄)</button>
+            <button class="btn-skip btn-archive" onclick="archiveCard(event)" title="只封存目前這個模式，其他模式照常出現。可到「句子管理」取消封存">太簡單，在<?= $modeNameTw ?>模式封存這句</button>
         </div>
+    </div>
+    <div class="archive-toast" id="archive-toast">
+        <span id="archive-toast-text">已封存，之後不會再出現</span>
+        <button type="button" id="archive-undo-btn" onclick="undoArchive()">復原</button>
     </div>
     <div id="grammarModal" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.7); z-index:9999; align-items:center; justify-content:center; backdrop-filter: blur(3px);" onclick="closeGrammarModal()">
         <div style="background:var(--card-bg); width:90%; max-width:650px; max-height:85vh; border-radius:8px; padding:24px; overflow-y:auto; border: 1px solid var(--border-color); box-shadow:0 10px 25px rgba(0,0,0,0.5);" onclick="event.stopPropagation()">

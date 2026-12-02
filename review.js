@@ -151,6 +151,78 @@ function skipCard(e) {
 }
 
 
+// 🗄️ 封存句子：太簡單的句子封存後不再出現在練習中 (可到「句子管理」取消封存)
+let lastArchivedId = null;
+const ARCHIVE_MODE_NAMES = { listening: '聽力', speaking: '口說', output: '輸出', fsi: 'FSI' };
+let archiveToastTimer = null;
+
+function showArchiveToast(text, showUndo) {
+    const toast = document.getElementById('archive-toast');
+    if (!toast) return;
+    document.getElementById('archive-toast-text').innerText = text;
+    document.getElementById('archive-undo-btn').style.display = showUndo ? '' : 'none';
+    toast.style.display = 'flex';
+    clearTimeout(archiveToastTimer);
+    archiveToastTimer = setTimeout(() => { toast.style.display = 'none'; }, showUndo ? 6000 : 3000);
+}
+
+function postArchive(action, sentenceId) {
+    const formData = new FormData();
+    formData.append('action', action);
+    formData.append('sentence_id', sentenceId);
+    formData.append('mode', AppConfig.currentMode);
+    return fetch('archive_api.php', { method: 'POST', body: formData }).then(r => r.json());
+}
+
+function archiveCard(e) {
+    if (e) e.stopPropagation();
+    const s = AppConfig.sentences[currentIndex];
+    if (!s) return;
+
+    postArchive('archive', s.id).then(res => {
+        if (res.success) {
+            lastArchivedId = s.id;
+            showArchiveToast(`已在${ARCHIVE_MODE_NAMES[AppConfig.currentMode] || ''}模式封存，之後不會再出現`, true);
+        } else {
+            showArchiveToast('封存失敗：' + (res.error || '未知錯誤'), false);
+        }
+    }).catch(err => {
+        console.error(err);
+        showArchiveToast('封存失敗，請檢查網路連線', false);
+    });
+
+    // 還沒評分過的卡片，從本課進度的分母與剩餘數中扣掉
+    if (!practicedThisSessionTotal.includes(s.id)) {
+        AppConfig.lessonTotal = Math.max(0, AppConfig.lessonTotal - 1);
+        if (s.ease_factor === null) {
+            AppConfig.lessonNewLeft = Math.max(0, AppConfig.lessonNewLeft - 1);
+            const newEl = document.getElementById('lesson-new-left');
+            if (newEl) newEl.innerText = AppConfig.lessonNewLeft;
+        } else {
+            AppConfig.lessonDueLeft = Math.max(0, AppConfig.lessonDueLeft - 1);
+            const dueEl = document.getElementById('lesson-due-left');
+            if (dueEl) dueEl.innerText = AppConfig.lessonDueLeft;
+        }
+        const progText = document.getElementById('lesson-progress-text');
+        if (progText) progText.innerText = `${AppConfig.lessonReviewed} / ${AppConfig.lessonTotal}`;
+        const progBar = document.getElementById('lesson-progress-bar');
+        if (progBar) progBar.style.width = `${AppConfig.lessonTotal > 0 ? (AppConfig.lessonReviewed / AppConfig.lessonTotal * 100).toFixed(1) : 0}%`;
+    }
+
+    // 直接換下一題 (與「跳過」相同，不計入練習紀錄)
+    skipCard(null);
+}
+
+function undoArchive() {
+    if (!lastArchivedId) return;
+    const id = lastArchivedId;
+    lastArchivedId = null;
+    postArchive('unarchive', id).then(res => {
+        showArchiveToast(res.success ? '已取消封存，下一組練習會再出現' : '復原失敗：' + (res.error || '未知錯誤'), false);
+    }).catch(() => showArchiveToast('復原失敗，請檢查網路連線', false));
+}
+
+
 function clearDictation(e) {
     e.stopPropagation();
     if(!isTracking) startTimer();
