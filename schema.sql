@@ -1,282 +1,567 @@
 -- =====================================================================
--- shadow-sensei 資料庫結構 (MySQL 5.7+ / MariaDB 10.3+, InnoDB, utf8mb4)
+-- shadow-sensei 資料庫結構
 -- =====================================================================
--- 這份檔案是「從 PHP 程式碼的查詢反推」出來的，不是從正式資料庫匯出。
+-- 來源：正式主機 phpMyAdmin「只有結構」匯出（2026-12-02，MySQL 8.0.46）
+-- 只含資料表結構，不含任何資料。
 --
--- 標記說明：
---   無標記        ：程式碼明確讀寫這個欄位，名稱確定（型別仍是依用途推定）
---   [推測]        ：程式碼沒有直接用到，或只能從用法間接推論，請依實際資料庫確認
+-- 需求：MySQL 8.0 以上（用到 json 型別與 utf8mb4_0900_ai_ci 定序）
 --
--- 建議：之後若能登入正式主機，執行
---   mysqldump --no-data <資料庫名稱> > schema.sql
--- 用真正的結構覆蓋這份檔案。
---
--- 使用方式：
+-- 使用方式（建立空的新資料庫後）：
 --   mysql -u <user> -p <資料庫名稱> < schema.sql
 --
--- 共通慣例：
---   target_lang ：'ja' 或 'en'（見 db.php）
---   user_id     ：1 或 2，沒有 users 資料表（見 db.php 的 ?u= 切換）
+-- 之後若在主機上改了資料表結構，請重新匯出覆蓋這份檔案，保持一致。
 -- =====================================================================
 
-SET NAMES utf8mb4;
+SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
+START TRANSACTION;
+SET time_zone = "+00:00";
 
--- ---------------------------------------------------------------------
--- 課程（句子的分組）
--- 用到：index.php, audio_manager.php, review_data.php, waitlist.php, mock_test.php
--- ---------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS `lessons` (
-  `id`          INT UNSIGNED NOT NULL AUTO_INCREMENT,
-  `target_lang` VARCHAR(5)   NOT NULL DEFAULT 'ja',
-  `title`       VARCHAR(255) NOT NULL,
-  `description` TEXT         NULL,
-  -- waitlist.php 新增課程時沒有給 status，但下拉選單只列 status = 1，
-  -- 所以預設值應該是 1 [推測：預設值]
-  `status`      TINYINT(1)   NOT NULL DEFAULT 1,
-  `created_at`  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,  -- [推測] 程式碼未使用
-  PRIMARY KEY (`id`),
-  KEY `idx_lessons_lang_title` (`target_lang`, `title`)
+
+/*!40101 SET @OLD_CHARACTER_SET_CLIENT=@@CHARACTER_SET_CLIENT */;
+/*!40101 SET @OLD_CHARACTER_SET_RESULTS=@@CHARACTER_SET_RESULTS */;
+/*!40101 SET @OLD_COLLATION_CONNECTION=@@COLLATION_CONNECTION */;
+/*!40101 SET NAMES utf8mb4 */;
+
+--
+
+-- --------------------------------------------------------
+
+--
+-- 資料表結構 `articles`
+--
+
+CREATE TABLE `articles` (
+  `id` int NOT NULL,
+  `target_lang` varchar(10) NOT NULL,
+  `title` varchar(255) NOT NULL,
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
+  `is_archived` tinyint(1) DEFAULT '0'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- --------------------------------------------------------
+
+--
+-- 資料表結構 `article_sentences`
+--
+
+CREATE TABLE `article_sentences` (
+  `id` int NOT NULL,
+  `article_id` int NOT NULL,
+  `jp_html` text NOT NULL,
+  `jp_plain` text NOT NULL,
+  `tw_translation` text NOT NULL,
+  `ai_explanation` json DEFAULT NULL,
+  `sort_order` int NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- --------------------------------------------------------
+
+--
+-- 資料表結構 `audio_cache`
+--
+
+CREATE TABLE `audio_cache` (
+  `text_hash` varchar(32) NOT NULL,
+  `plain_text` text NOT NULL,
+  `file_path` varchar(255) NOT NULL,
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- --------------------------------------------------------
+
+--
+-- 資料表結構 `custom_pronunciations`
+--
+
+CREATE TABLE `custom_pronunciations` (
+  `id` int NOT NULL,
+  `target_lang` varchar(10) NOT NULL DEFAULT 'ja',
+  `kanji` varchar(255) NOT NULL,
+  `correct_reading` varchar(255) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- --------------------------------------------------------
+
+--
+-- 資料表結構 `daily_stats`
+--
+
+CREATE TABLE `daily_stats` (
+  `stat_date` date NOT NULL,
+  `target_lang` varchar(10) NOT NULL,
+  `study_mode` enum('listening','speaking','output','fsi') NOT NULL DEFAULT 'listening',
+  `practiced_count` int DEFAULT '0',
+  `is_achieved` tinyint(1) DEFAULT '0',
+  `user_id` int NOT NULL DEFAULT '1'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- --------------------------------------------------------
+
+--
+-- 資料表結構 `lessons`
+--
+
+CREATE TABLE `lessons` (
+  `id` int NOT NULL,
+  `target_lang` varchar(10) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'ja',
+  `title` varchar(100) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '課程名稱，例如：第三課_場所',
+  `description` text COLLATE utf8mb4_unicode_ci COMMENT '課程說明或學習目標',
+  `status` tinyint(1) DEFAULT '1' COMMENT '1:啟用, 0:停用',
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- ---------------------------------------------------------------------
--- 句子卡片（跟讀 / 聽寫 / FSI 練習的主體）
--- 用到：幾乎所有頁面
--- ---------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS `sentences` (
-  `id`                  INT UNSIGNED NOT NULL AUTO_INCREMENT,
-  `lesson_id`           INT UNSIGNED NULL,
-  `target_lang`         VARCHAR(5)   NOT NULL DEFAULT 'ja',
-  `jp_html`             TEXT         NULL,   -- 含 ruby 標音的 HTML
-  `jp_plain`            TEXT         NULL,   -- 純文字（拿來算音檔 hash）
-  `tw_translation`      TEXT         NULL,
-  `ai_explanation`      TEXT         NULL,   -- 「【公式】…」文法說明
-  `ai_grammar_analysis` MEDIUMTEXT   NULL,   -- api.php 的深度文法解析快取 (HTML)
-  `sort_order`          INT          NOT NULL DEFAULT 0,
-  `is_drill`            TINYINT(1)   NOT NULL DEFAULT 0,  -- 1 = FSI 衍生練習句
-  `base_sentence`       TEXT         NULL,   -- FSI：原句的 jp_plain
-  `drill_cue`           VARCHAR(255) NULL,   -- FSI：替換提示詞
-  `created_at`          DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,  -- [推測] 程式碼未使用
-  PRIMARY KEY (`id`),
-  KEY `idx_sentences_lang_lesson` (`target_lang`, `lesson_id`),
-  KEY `idx_sentences_lesson_sort` (`lesson_id`, `sort_order`),
-  KEY `idx_sentences_base` (`base_sentence`(191))  -- audio_manager.php 用 base_sentence = jp_plain 找 FSI 子句
+-- --------------------------------------------------------
+
+--
+-- 資料表結構 `mock_exams`
+--
+
+CREATE TABLE `mock_exams` (
+  `id` int NOT NULL,
+  `title` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '考卷名稱，例如：J.test F-G級 週末模擬考 01',
+  `level` varchar(50) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '級別，例如：F-G',
+  `description` text COLLATE utf8mb4_unicode_ci COMMENT '考卷說明',
+  `status` tinyint(1) DEFAULT '0' COMMENT '狀態：0=草稿(編輯中), 1=已發布(可測驗)',
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- ---------------------------------------------------------------------
--- 句子 SRS 進度（每個使用者 × 句子 × 模式 一筆）
--- review_mode：'listening' | 'speaking' | 'output' | 'fsi'
--- 用到：srs_api.php, review_data.php, index.php, audio_manager.php, vocab_manager.php
--- ---------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS `user_progress` (
-  `id`               INT UNSIGNED  NOT NULL AUTO_INCREMENT,
-  `user_id`          INT UNSIGNED  NOT NULL DEFAULT 1,
-  `sentence_id`      INT UNSIGNED  NOT NULL,
-  `review_mode`      VARCHAR(20)   NOT NULL DEFAULT 'speaking',
-  `ease_factor`      DECIMAL(4,2)  NOT NULL DEFAULT 2.50,  -- SM-2 難易係數；review_data.php 用 >= 2.3 判斷
-  `interval_days`    INT           NOT NULL DEFAULT 0,
-  `repetitions`      INT           NOT NULL DEFAULT 0,
-  `next_review_time` DATETIME      NULL,
-  `last_reviewed_at` DATETIME      NULL,
-  `dictation_passed` TINYINT(1)    NULL DEFAULT 1,  -- srs_api.php 會自動 ALTER 補上這欄
-  -- INSERT 沒有給 created_at，但 review_data.php 用它區分「今天新學 / 複習」，所以必須有預設值
-  `created_at`       DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`),
-  -- 程式碼是「先 SELECT 再決定 INSERT/UPDATE」，邏輯上一組只該有一筆 [推測：是否為 UNIQUE]
-  UNIQUE KEY `uq_progress_user_sentence_mode` (`user_id`, `sentence_id`, `review_mode`),
-  KEY `idx_progress_sentence` (`sentence_id`, `review_mode`),
-  KEY `idx_progress_due` (`user_id`, `review_mode`, `next_review_time`)
+-- --------------------------------------------------------
+
+--
+-- 資料表結構 `mock_questions`
+--
+
+CREATE TABLE `mock_questions` (
+  `id` int NOT NULL,
+  `exam_id` int NOT NULL COMMENT '關聯的考卷 ID',
+  `section` varchar(50) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '題型：grammar(文法), reading(閱讀), listening(聽力)',
+  `context_text` text COLLATE utf8mb4_unicode_ci COMMENT '共用文本(閱讀文章或聽力腳本)',
+  `question_text` text COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '題目本身',
+  `options_json` json NOT NULL COMMENT '四個選項，格式如 ["A. 食べる", "B. 食べた", "C. 食べて", "D. 食べない"]',
+  `correct_option` varchar(10) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '正確答案的索引或代號，例如 0, 1, 2, 3 或 A, B, C, D',
+  `ai_explanation` text COLLATE utf8mb4_unicode_ci COMMENT 'AI 生成的詳細解析',
+  `audio_path` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '如果是聽力題，這裡存放產生的 mp3 路徑',
+  `sort_order` int DEFAULT '0' COMMENT '題目排序用',
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- ---------------------------------------------------------------------
--- 讀秒紀錄（每次練習結束寫一筆）
--- study_mode：'listening' | 'speaking' | 'output' | 'fsi'
--- 用到：review_data.php
--- ---------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS `study_logs` (
-  `id`           INT UNSIGNED NOT NULL AUTO_INCREMENT,
-  `user_id`      INT UNSIGNED NOT NULL DEFAULT 1,
-  `target_lang`  VARCHAR(5)   NOT NULL DEFAULT 'ja',
-  `study_mode`   VARCHAR(20)  NOT NULL,
-  `duration_sec` INT          NOT NULL DEFAULT 0,
-  `created_at`   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,  -- 用於「今日學習時間」
-  PRIMARY KEY (`id`),
-  KEY `idx_logs_user_lang_mode` (`user_id`, `target_lang`, `study_mode`),
-  KEY `idx_logs_created` (`created_at`)
+-- --------------------------------------------------------
+
+--
+-- 資料表結構 `mock_results`
+--
+
+CREATE TABLE `mock_results` (
+  `id` int NOT NULL,
+  `user_id` int NOT NULL COMMENT '作答者 ID (1=老公, 2=老婆)',
+  `exam_id` int NOT NULL COMMENT '作答的考卷 ID',
+  `total_score` int DEFAULT '0' COMMENT '總得分',
+  `user_answers_json` json DEFAULT NULL COMMENT '使用者的作答紀錄，用來考後檢討',
+  `completed_at` datetime DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- ---------------------------------------------------------------------
--- 每日達標統計（連續打卡天數）
--- review_data.php 用 ON DUPLICATE KEY UPDATE，所以這四欄一定要是唯一鍵
--- ---------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS `daily_stats` (
-  `stat_date`       DATE         NOT NULL,
-  `user_id`         INT UNSIGNED NOT NULL DEFAULT 1,
-  `target_lang`     VARCHAR(5)   NOT NULL DEFAULT 'ja',
-  `study_mode`      VARCHAR(20)  NOT NULL,
-  `practiced_count` INT          NOT NULL DEFAULT 0,
-  `is_achieved`     TINYINT(1)   NOT NULL DEFAULT 0,
-  -- [推測] 也可能原本有自增 id，再另外建 UNIQUE；對程式行為沒有差別
-  PRIMARY KEY (`stat_date`, `user_id`, `target_lang`, `study_mode`)
+-- --------------------------------------------------------
+
+--
+-- 資料表結構 `mock_user_progress`
+--
+
+CREATE TABLE `mock_user_progress` (
+  `id` int NOT NULL,
+  `user_id` int NOT NULL COMMENT '作答者 ID (1=老公, 2=老婆)',
+  `question_id` int NOT NULL COMMENT '關聯的題目 ID',
+  `ease_factor` float DEFAULT '2.5' COMMENT '記憶難度參數',
+  `interval_days` int DEFAULT '0' COMMENT '下次複習間隔天數',
+  `repetitions` int DEFAULT '0' COMMENT '連續答對次數',
+  `next_review_time` datetime DEFAULT NULL COMMENT '下次應複習時間',
+  `last_reviewed_at` datetime DEFAULT NULL COMMENT '最後複習時間',
+  `is_mastered` tinyint(1) DEFAULT '0' COMMENT '是否標記為太簡單 (1=不再出現)'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- ---------------------------------------------------------------------
--- 單字庫
--- dashboard_data.php / vocab_manager.php 用 INSERT IGNORE 與 ON DUPLICATE KEY，
--- 所以 (target_lang, word) 一定要是唯一鍵
--- ---------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS `vocabulary` (
-  `id`             INT UNSIGNED NOT NULL AUTO_INCREMENT,
-  `target_lang`    VARCHAR(5)   NOT NULL DEFAULT 'ja',
-  `word`           VARCHAR(191) NOT NULL,
-  `reading`        VARCHAR(255) NOT NULL DEFAULT '',
-  `meaning`        VARCHAR(255) NOT NULL DEFAULT '',
-  `sentence_count` INT          NOT NULL DEFAULT 0,
-  `last_used_at`   DATETIME     NULL,
-  `created_at`     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,  -- [推測] 程式碼未使用
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `uq_vocab_lang_word` (`target_lang`, `word`)
+-- --------------------------------------------------------
+
+--
+-- 資料表結構 `sentences`
+--
+
+CREATE TABLE `sentences` (
+  `id` int NOT NULL COMMENT '系統流水號',
+  `target_lang` varchar(10) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'ja',
+  `lesson_id` int NOT NULL COMMENT '關聯至 lessons 表',
+  `jp_plain` text COLLATE utf8mb4_unicode_ci,
+  `jp_html` text COLLATE utf8mb4_unicode_ci,
+  `tw_translation` text COLLATE utf8mb4_unicode_ci,
+  `audio_jp_file` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '日文音檔名，例如：jp_001.mp3',
+  `audio_tw_file` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '中文音檔名，例如：tw_001.mp3',
+  `vocab_swaps` json DEFAULT NULL COMMENT '供「抽換單字」使用的 JSON 陣列',
+  `ai_explanation` text COLLATE utf8mb4_unicode_ci,
+  `difficulty_level` tinyint(1) DEFAULT '1' COMMENT '難易度評級 1-5',
+  `sort_order` int DEFAULT '0' COMMENT '排序權重，控制播放順序',
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  `is_drill` tinyint(1) NOT NULL DEFAULT '0' COMMENT '是否為FSI替換題',
+  `base_sentence` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT 'FSI基底句 (純文字)',
+  `drill_cue` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT 'FSI變形提示 (例如: 過去式 / 請...)',
+  `ai_grammar_analysis` text COLLATE utf8mb4_unicode_ci COMMENT 'AI 深度文法解析快取'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- ---------------------------------------------------------------------
--- 候補清單（AI 造句結果，確認後才轉成 sentences）
--- status：0 = 待處理，1 = 已匯入
--- 用到：dashboard_data.php, waitlist.php, 以及各頁的待處理數量
--- ---------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS `waitlist` (
-  `id`                  INT UNSIGNED NOT NULL AUTO_INCREMENT,
-  `target_lang`         VARCHAR(5)   NOT NULL DEFAULT 'ja',
-  `original_input`      TEXT         NULL,
-  `translated_jp_html`  TEXT         NULL,
-  `translated_jp_plain` TEXT         NULL,
-  `translated_tw`       TEXT         NULL,
-  `pattern_formula`     TEXT         NULL,
-  `grammar_point`       TEXT         NULL,
-  `practice_sentences`  MEDIUMTEXT   NULL,   -- JSON 陣列：[{jp_html, jp_plain, tw}, ...]
-  `status`              TINYINT(1)   NOT NULL DEFAULT 0,
-  `created_at`          DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,  -- waitlist.php 依此排序
-  PRIMARY KEY (`id`),
-  KEY `idx_waitlist_status_lang` (`status`, `target_lang`)
+-- --------------------------------------------------------
+
+--
+-- 資料表結構 `sentence_segments`
+--
+
+CREATE TABLE `sentence_segments` (
+  `id` int NOT NULL,
+  `sentence_id` int NOT NULL,
+  `segment_order` int NOT NULL DEFAULT '0' COMMENT '段落順序',
+  `jp_text` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '段落日文',
+  `audio_path` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '實體音檔路徑',
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- ---------------------------------------------------------------------
--- TTS 音檔快取紀錄（實體檔案在 audio/<md5>.mp3）
--- text_hash = md5(文字 . 語言代碼)；api.php 用 INSERT IGNORE，所以必須唯一
--- ---------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS `audio_cache` (
-  `text_hash`  CHAR(32)     NOT NULL,
-  `plain_text` TEXT         NULL,
-  `file_path`  VARCHAR(255) NOT NULL,
-  `created_at` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,  -- [推測] 程式碼未使用
-  -- [推測] 原本也可能有自增 id，text_hash 另設 UNIQUE；對程式行為沒有差別
-  PRIMARY KEY (`text_hash`)
+-- --------------------------------------------------------
+
+--
+-- 資料表結構 `study_logs`
+--
+
+CREATE TABLE `study_logs` (
+  `id` int NOT NULL,
+  `user_id` int NOT NULL DEFAULT '1',
+  `target_lang` varchar(10) NOT NULL,
+  `study_mode` enum('listening','speaking','output','fsi') NOT NULL DEFAULT 'listening',
+  `duration_sec` int NOT NULL DEFAULT '0',
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- --------------------------------------------------------
+
+--
+-- 資料表結構 `users`
+--
+
+CREATE TABLE `users` (
+  `id` int NOT NULL,
+  `token` varchar(50) NOT NULL,
+  `username` varchar(50) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- --------------------------------------------------------
+
+--
+-- 資料表結構 `user_progress`
+--
+
+CREATE TABLE `user_progress` (
+  `id` int NOT NULL,
+  `user_id` int NOT NULL DEFAULT '1',
+  `sentence_id` int NOT NULL COMMENT '關聯至 sentences 表',
+  `ease_factor` float DEFAULT '2.5' COMMENT '平滑係數：預設 2.5，代表正常難度',
+  `interval_days` int DEFAULT '0' COMMENT '下次出現的間隔天數',
+  `repetitions` int DEFAULT '0' COMMENT '連續答對的次數',
+  `next_review_time` datetime DEFAULT CURRENT_TIMESTAMP COMMENT '下次該複習的精確時間',
+  `last_reviewed_at` datetime DEFAULT NULL COMMENT '最後一次複習時間',
+  `review_mode` enum('listening','speaking','output','fsi') COLLATE utf8mb4_unicode_ci NOT NULL,
+  `dictation_passed` tinyint(1) DEFAULT '1' COMMENT '聽寫是否過關(1:過關, 0:失敗)',
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP COMMENT '首次學習時間'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- ---------------------------------------------------------------------
--- 自訂讀音字典（閱讀模式標音修正）
--- api_article.php 用 ON DUPLICATE KEY UPDATE，所以 (target_lang, kanji) 必須唯一
--- ---------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS `custom_pronunciations` (
-  `id`              INT UNSIGNED NOT NULL AUTO_INCREMENT,  -- [推測] 程式碼未使用
-  `target_lang`     VARCHAR(5)   NOT NULL DEFAULT 'ja',
-  `kanji`           VARCHAR(100) NOT NULL,
-  `correct_reading` VARCHAR(255) NOT NULL,
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `uq_pron_lang_kanji` (`target_lang`, `kanji`)
+-- --------------------------------------------------------
+
+--
+-- 資料表結構 `vocabulary`
+--
+
+CREATE TABLE `vocabulary` (
+  `id` int NOT NULL,
+  `target_lang` varchar(10) NOT NULL,
+  `word` varchar(100) NOT NULL,
+  `reading` varchar(100) DEFAULT NULL,
+  `meaning` text,
+  `sentence_count` int DEFAULT '0',
+  `mastery_score` int DEFAULT '0',
+  `last_used_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- --------------------------------------------------------
+
+--
+-- 資料表結構 `waitlist`
+--
+
+CREATE TABLE `waitlist` (
+  `id` int NOT NULL,
+  `target_lang` varchar(10) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'ja',
+  `original_input` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '您原本查詢的句子',
+  `translated_jp_html` text COLLATE utf8mb4_unicode_ci,
+  `translated_jp_plain` text COLLATE utf8mb4_unicode_ci,
+  `translated_tw` text COLLATE utf8mb4_unicode_ci,
+  `pattern_formula` text COLLATE utf8mb4_unicode_ci,
+  `grammar_point` text COLLATE utf8mb4_unicode_ci,
+  `practice_sentences` json NOT NULL COMMENT '3句衍生句的JSON陣列',
+  `status` tinyint(1) DEFAULT '0' COMMENT '0: 候補中, 1: 已打包成正式課程',
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- ---------------------------------------------------------------------
--- 書籍 / 文章閱讀
--- 用到：api_article.php, reading.php, dashboard.php
--- ---------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS `articles` (
-  `id`          INT UNSIGNED NOT NULL AUTO_INCREMENT,
-  `target_lang` VARCHAR(5)   NOT NULL DEFAULT 'ja',
-  `title`       VARCHAR(255) NOT NULL,
-  `is_archived` TINYINT(1)   NOT NULL DEFAULT 0,
-  `created_at`  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,  -- [推測] 程式碼未使用
-  PRIMARY KEY (`id`),
-  KEY `idx_articles_lang_archived` (`target_lang`, `is_archived`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+--
+-- 已傾印資料表的索引
+--
 
-CREATE TABLE IF NOT EXISTS `article_sentences` (
-  `id`             INT UNSIGNED NOT NULL AUTO_INCREMENT,
-  `article_id`     INT UNSIGNED NOT NULL,
-  `jp_html`        TEXT         NULL,
-  `jp_plain`       TEXT         NULL,
-  `tw_translation` TEXT         NULL,
-  `ai_explanation` MEDIUMTEXT   NULL,   -- AI 文法解析的 JSON 快取（含 annotated_jp_html）
-  `sort_order`     INT          NOT NULL DEFAULT 0,
-  PRIMARY KEY (`id`),
-  KEY `idx_artsent_article_sort` (`article_id`, `sort_order`),
-  KEY `idx_artsent_plain` (`jp_plain`(191))  -- api_article.php 用 jp_plain 檢查重複
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+--
+-- 資料表索引 `articles`
+--
+ALTER TABLE `articles`
+  ADD PRIMARY KEY (`id`);
 
--- ---------------------------------------------------------------------
--- 句子的分段音檔
--- [推測] 整張表：程式碼只有 audio_manager.php 用 SELECT * 讀取，沒有任何寫入。
--- 欄位名稱取自讀取時用到的 key：sentence_id, segment_order, jp_text, audio_path
--- ---------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS `sentence_segments` (
-  `id`            INT UNSIGNED NOT NULL AUTO_INCREMENT,  -- [推測]
-  `sentence_id`   INT UNSIGNED NOT NULL,
-  `segment_order` INT          NOT NULL DEFAULT 0,
-  `jp_text`       TEXT         NULL,
-  `audio_path`    VARCHAR(255) NULL,
-  PRIMARY KEY (`id`),
-  KEY `idx_seg_sentence_order` (`sentence_id`, `segment_order`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+--
+-- 資料表索引 `article_sentences`
+--
+ALTER TABLE `article_sentences`
+  ADD PRIMARY KEY (`id`),
+  ADD KEY `article_id` (`article_id`);
 
--- ---------------------------------------------------------------------
--- JLPT 模擬考
--- 用到：mock_editor.php, mock_test.php
--- ---------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS `mock_exams` (
-  `id`         INT UNSIGNED NOT NULL AUTO_INCREMENT,
-  `title`      VARCHAR(255) NOT NULL,
-  `level`      VARCHAR(20)  NOT NULL DEFAULT 'F-G',  -- mock_editor.php 的預設級別
-  `status`     TINYINT(1)   NOT NULL DEFAULT 0,      -- 建立時寫 0，程式碼沒有讀取 [推測：用途]
-  `created_at` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,  -- [推測] 程式碼未使用
-  PRIMARY KEY (`id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+--
+-- 資料表索引 `audio_cache`
+--
+ALTER TABLE `audio_cache`
+  ADD PRIMARY KEY (`text_hash`);
 
-CREATE TABLE IF NOT EXISTS `mock_questions` (
-  `id`             INT UNSIGNED NOT NULL AUTO_INCREMENT,
-  `exam_id`        INT UNSIGNED NOT NULL,
-  `section`        VARCHAR(30)  NOT NULL DEFAULT 'grammar',
-  `context_text`   MEDIUMTEXT   NULL,     -- 閱讀文章 / 聽力腳本
-  `question_text`  TEXT         NOT NULL,
-  `options_json`   TEXT         NOT NULL, -- JSON 陣列
-  `correct_option` VARCHAR(10)  NOT NULL, -- 正解的 index（以字串存）
-  `ai_explanation` TEXT         NULL,
-  -- INSERT 沒有給 sort_order，但 mock_test.php 依此排序，所以必須有預設值
-  `sort_order`     INT          NOT NULL DEFAULT 0,
-  PRIMARY KEY (`id`),
-  KEY `idx_mockq_exam_sort` (`exam_id`, `sort_order`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+--
+-- 資料表索引 `custom_pronunciations`
+--
+ALTER TABLE `custom_pronunciations`
+  ADD PRIMARY KEY (`id`),
+  ADD UNIQUE KEY `unique_kanji` (`kanji`,`target_lang`);
 
-CREATE TABLE IF NOT EXISTS `mock_user_progress` (
-  `id`               INT UNSIGNED NOT NULL AUTO_INCREMENT,
-  `user_id`          INT UNSIGNED NOT NULL DEFAULT 1,
-  `question_id`      INT UNSIGNED NOT NULL,
-  `ease_factor`      DECIMAL(4,2) NOT NULL DEFAULT 2.50,
-  `interval_days`    INT          NOT NULL DEFAULT 0,
-  `repetitions`      INT          NOT NULL DEFAULT 0,
-  `next_review_time` DATETIME     NULL,
-  `last_reviewed_at` DATETIME     NULL,
-  `is_mastered`      TINYINT(1)   NOT NULL DEFAULT 0,
-  PRIMARY KEY (`id`),
-  -- 同 user_progress：先 SELECT 再 INSERT/UPDATE [推測：是否為 UNIQUE]
-  UNIQUE KEY `uq_mockprog_user_question` (`user_id`, `question_id`),
-  KEY `idx_mockprog_question` (`question_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+--
+-- 資料表索引 `daily_stats`
+--
+ALTER TABLE `daily_stats`
+  ADD PRIMARY KEY (`stat_date`,`target_lang`,`study_mode`);
 
-CREATE TABLE IF NOT EXISTS `mock_results` (
-  `id`                INT UNSIGNED NOT NULL AUTO_INCREMENT,
-  `user_id`           INT UNSIGNED NOT NULL DEFAULT 1,
-  `exam_id`           INT UNSIGNED NOT NULL,
-  `total_score`       INT          NOT NULL DEFAULT 0,  -- 0–100
-  `user_answers_json` MEDIUMTEXT   NULL,
-  `created_at`        DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,  -- [推測] 程式碼未使用
-  PRIMARY KEY (`id`),
-  KEY `idx_mockres_user_exam` (`user_id`, `exam_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+--
+-- 資料表索引 `lessons`
+--
+ALTER TABLE `lessons`
+  ADD PRIMARY KEY (`id`);
+
+--
+-- 資料表索引 `mock_exams`
+--
+ALTER TABLE `mock_exams`
+  ADD PRIMARY KEY (`id`);
+
+--
+-- 資料表索引 `mock_questions`
+--
+ALTER TABLE `mock_questions`
+  ADD PRIMARY KEY (`id`),
+  ADD KEY `exam_id` (`exam_id`);
+
+--
+-- 資料表索引 `mock_results`
+--
+ALTER TABLE `mock_results`
+  ADD PRIMARY KEY (`id`),
+  ADD KEY `exam_id` (`exam_id`);
+
+--
+-- 資料表索引 `mock_user_progress`
+--
+ALTER TABLE `mock_user_progress`
+  ADD PRIMARY KEY (`id`),
+  ADD UNIQUE KEY `uniq_user_question` (`user_id`,`question_id`),
+  ADD KEY `question_id` (`question_id`);
+
+--
+-- 資料表索引 `sentences`
+--
+ALTER TABLE `sentences`
+  ADD PRIMARY KEY (`id`),
+  ADD KEY `lesson_id` (`lesson_id`);
+
+--
+-- 資料表索引 `sentence_segments`
+--
+ALTER TABLE `sentence_segments`
+  ADD PRIMARY KEY (`id`),
+  ADD KEY `sentence_id` (`sentence_id`);
+
+--
+-- 資料表索引 `study_logs`
+--
+ALTER TABLE `study_logs`
+  ADD PRIMARY KEY (`id`);
+
+--
+-- 資料表索引 `users`
+--
+ALTER TABLE `users`
+  ADD PRIMARY KEY (`id`),
+  ADD UNIQUE KEY `token` (`token`);
+
+--
+-- 資料表索引 `user_progress`
+--
+ALTER TABLE `user_progress`
+  ADD PRIMARY KEY (`id`),
+  ADD UNIQUE KEY `unique_sentence_mode` (`sentence_id`,`review_mode`);
+
+--
+-- 資料表索引 `vocabulary`
+--
+ALTER TABLE `vocabulary`
+  ADD PRIMARY KEY (`id`),
+  ADD UNIQUE KEY `lang_word` (`target_lang`,`word`);
+
+--
+-- 資料表索引 `waitlist`
+--
+ALTER TABLE `waitlist`
+  ADD PRIMARY KEY (`id`);
+
+--
+-- 在傾印的資料表使用自動遞增(AUTO_INCREMENT)
+--
+
+--
+-- 使用資料表自動遞增(AUTO_INCREMENT) `articles`
+--
+ALTER TABLE `articles`
+  MODIFY `id` int NOT NULL AUTO_INCREMENT;
+
+--
+-- 使用資料表自動遞增(AUTO_INCREMENT) `article_sentences`
+--
+ALTER TABLE `article_sentences`
+  MODIFY `id` int NOT NULL AUTO_INCREMENT;
+
+--
+-- 使用資料表自動遞增(AUTO_INCREMENT) `custom_pronunciations`
+--
+ALTER TABLE `custom_pronunciations`
+  MODIFY `id` int NOT NULL AUTO_INCREMENT;
+
+--
+-- 使用資料表自動遞增(AUTO_INCREMENT) `lessons`
+--
+ALTER TABLE `lessons`
+  MODIFY `id` int NOT NULL AUTO_INCREMENT;
+
+--
+-- 使用資料表自動遞增(AUTO_INCREMENT) `mock_exams`
+--
+ALTER TABLE `mock_exams`
+  MODIFY `id` int NOT NULL AUTO_INCREMENT;
+
+--
+-- 使用資料表自動遞增(AUTO_INCREMENT) `mock_questions`
+--
+ALTER TABLE `mock_questions`
+  MODIFY `id` int NOT NULL AUTO_INCREMENT;
+
+--
+-- 使用資料表自動遞增(AUTO_INCREMENT) `mock_results`
+--
+ALTER TABLE `mock_results`
+  MODIFY `id` int NOT NULL AUTO_INCREMENT;
+
+--
+-- 使用資料表自動遞增(AUTO_INCREMENT) `mock_user_progress`
+--
+ALTER TABLE `mock_user_progress`
+  MODIFY `id` int NOT NULL AUTO_INCREMENT;
+
+--
+-- 使用資料表自動遞增(AUTO_INCREMENT) `sentences`
+--
+ALTER TABLE `sentences`
+  MODIFY `id` int NOT NULL AUTO_INCREMENT COMMENT '系統流水號';
+
+--
+-- 使用資料表自動遞增(AUTO_INCREMENT) `sentence_segments`
+--
+ALTER TABLE `sentence_segments`
+  MODIFY `id` int NOT NULL AUTO_INCREMENT;
+
+--
+-- 使用資料表自動遞增(AUTO_INCREMENT) `study_logs`
+--
+ALTER TABLE `study_logs`
+  MODIFY `id` int NOT NULL AUTO_INCREMENT;
+
+--
+-- 使用資料表自動遞增(AUTO_INCREMENT) `users`
+--
+ALTER TABLE `users`
+  MODIFY `id` int NOT NULL AUTO_INCREMENT;
+
+--
+-- 使用資料表自動遞增(AUTO_INCREMENT) `user_progress`
+--
+ALTER TABLE `user_progress`
+  MODIFY `id` int NOT NULL AUTO_INCREMENT;
+
+--
+-- 使用資料表自動遞增(AUTO_INCREMENT) `vocabulary`
+--
+ALTER TABLE `vocabulary`
+  MODIFY `id` int NOT NULL AUTO_INCREMENT;
+
+--
+-- 使用資料表自動遞增(AUTO_INCREMENT) `waitlist`
+--
+ALTER TABLE `waitlist`
+  MODIFY `id` int NOT NULL AUTO_INCREMENT;
+
+--
+-- 已傾印資料表的限制式
+--
+
+--
+-- 資料表的限制式 `article_sentences`
+--
+ALTER TABLE `article_sentences`
+  ADD CONSTRAINT `article_sentences_ibfk_1` FOREIGN KEY (`article_id`) REFERENCES `articles` (`id`) ON DELETE CASCADE;
+
+--
+-- 資料表的限制式 `mock_questions`
+--
+ALTER TABLE `mock_questions`
+  ADD CONSTRAINT `mock_questions_ibfk_1` FOREIGN KEY (`exam_id`) REFERENCES `mock_exams` (`id`) ON DELETE CASCADE;
+
+--
+-- 資料表的限制式 `mock_results`
+--
+ALTER TABLE `mock_results`
+  ADD CONSTRAINT `mock_results_ibfk_1` FOREIGN KEY (`exam_id`) REFERENCES `mock_exams` (`id`) ON DELETE CASCADE;
+
+--
+-- 資料表的限制式 `mock_user_progress`
+--
+ALTER TABLE `mock_user_progress`
+  ADD CONSTRAINT `mock_user_progress_ibfk_1` FOREIGN KEY (`question_id`) REFERENCES `mock_questions` (`id`) ON DELETE CASCADE;
+
+--
+-- 資料表的限制式 `sentences`
+--
+ALTER TABLE `sentences`
+  ADD CONSTRAINT `sentences_ibfk_1` FOREIGN KEY (`lesson_id`) REFERENCES `lessons` (`id`) ON DELETE CASCADE;
+
+--
+-- 資料表的限制式 `sentence_segments`
+--
+ALTER TABLE `sentence_segments`
+  ADD CONSTRAINT `sentence_segments_ibfk_1` FOREIGN KEY (`sentence_id`) REFERENCES `sentences` (`id`) ON DELETE CASCADE;
+
+--
+-- 資料表的限制式 `user_progress`
+--
+ALTER TABLE `user_progress`
+  ADD CONSTRAINT `user_progress_ibfk_1` FOREIGN KEY (`sentence_id`) REFERENCES `sentences` (`id`) ON DELETE CASCADE;
+COMMIT;
+
+/*!40101 SET CHARACTER_SET_CLIENT=@OLD_CHARACTER_SET_CLIENT */;
+/*!40101 SET CHARACTER_SET_RESULTS=@OLD_CHARACTER_SET_RESULTS */;
+/*!40101 SET COLLATION_CONNECTION=@OLD_COLLATION_CONNECTION */;
