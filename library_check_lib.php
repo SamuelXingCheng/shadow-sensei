@@ -8,6 +8,21 @@ function lcNormalize($text) {
     return preg_replace('/[\s　。、，,\.！!？\?「」『』（）\(\)・…〜~ー\-—"\'：:；;]+/u', '', $text);
 }
 
+// trim() 的字元清單是一個位元組一個位元組比，全形空白、〜 會把假名開頭的字切壞，所以用正規表示式
+function lcTrim($s) {
+    return preg_replace('/^[\s　〜~～]+|[\s　〜~～]+$/u', '', (string)$s);
+}
+
+// 動詞的假名語幹：わかります → わかり、わか、わかる…；あります → あり、ある、あっ
+function lcVerbKanaKeys($masuStem) {
+    $keys = [];
+    if (mb_strlen($masuStem) >= 2) $keys[] = $masuStem;
+    $base = mb_substr($masuStem, 0, -1);
+    if (mb_strlen($base) >= 2) $keys[] = $base;
+    elseif ($base !== '') foreach (['る', 'っ', 'ら'] as $end) $keys[] = $base . $end;
+    return $keys;
+}
+
 function lcHasKanji($s) {
     return preg_match('/\p{Han}/u', $s) === 1;
 }
@@ -18,22 +33,25 @@ function lcVocabKeys(array $v) {
     $raw = preg_replace('/[（\(][^）\)]*[）\)]/u', '', (string)$v['word']); // 去掉 (な)、(人) 這類括號
     $pos = (string)($v['part_of_speech'] ?? '');
     foreach (preg_split('/[・／\/、,\s]+/u', $raw) as $w) {
-        $w = trim($w, " 　〜~");
+        $w = lcTrim($w);
         if ($w === '') continue;
         $ok = fn($k) => $k !== '' && (lcHasKanji($k) ? mb_strlen($k) >= 1 : mb_strlen($k) >= 2);
         if (mb_strpos($pos, '動詞') !== false) {
-            if (mb_substr($w, -2) === 'ます') {
-                $stem = mb_substr($w, 0, -2);
-                if (lcHasKanji($stem) || mb_strlen($stem) >= 3) $keys[] = $stem;
+            $stem = mb_substr($w, -2) === 'ます' ? mb_substr($w, 0, -2) : mb_substr($w, 0, -1);
+            if (lcHasKanji($stem)) {
+                $keys[] = $stem;
+                // 漢字開頭的動詞用前面的漢字比對，て形、た形（書いて、飲んだ）也找得到
+                if (preg_match('/^\p{Han}+/u', $w, $m)) $keys[] = $m[0];
             } else {
-                $stem = mb_substr($w, 0, -1);
-                if (lcHasKanji($stem) || mb_strlen($stem) >= 3) $keys[] = $stem;
+                $keys = array_merge($keys, lcVerbKanaKeys($stem));
             }
             $dict = trim((string)($v['dict_form'] ?? ''));
             if ($dict !== '') {
                 $dstem = mb_substr($dict, 0, -1);
                 if (lcHasKanji($dstem) || mb_strlen($dstem) >= 3) $keys[] = $dstem;
             }
+        } elseif ($w === 'いい' || $w === '良い') {
+            $keys = array_merge($keys, ['いい', 'よく', 'よかっ', '良く', '良かっ']);
         } elseif (mb_strpos($pos, 'い形容詞') !== false && mb_substr($w, -1) === 'い') {
             $stem = mb_substr($w, 0, -1);
             if (lcHasKanji($stem) || mb_strlen($stem) >= 2) $keys[] = $stem;
@@ -45,7 +63,7 @@ function lcVocabKeys(array $v) {
         }
     }
     // 有漢字的名詞也可能寫成假名（私 → わたし）
-    $reading = trim((string)($v['reading'] ?? ''));
+    $reading = lcTrim($v['reading'] ?? '');
     if ($reading !== '' && lcHasKanji($raw) && mb_strpos($pos, '動詞') === false && mb_strpos($pos, '形容詞') === false && mb_strlen($reading) >= 3) {
         $keys[] = $reading;
     }
@@ -156,11 +174,16 @@ function lcKanaText($html, $plain = '') {
 
 // 用讀音比對的關鍵字（課本寫漢字、句子寫假名，或反過來）
 function lcReadingKeys(array $v) {
-    $r = trim(preg_replace('/[（\(][^）\)]*[）\)]/u', '', (string)($v['reading'] ?? '')), " 　〜~");
+    $r = lcTrim(preg_replace('/[（\(][^）\)]*[）\)]/u', '', (string)($v['reading'] ?? '')));
     if ($r === '') return [];
     $pos = (string)($v['part_of_speech'] ?? '');
     if (mb_strpos($pos, '動詞') !== false) {
-        $r = mb_substr($r, -2) === 'ます' ? mb_substr($r, 0, -2) : mb_substr($r, 0, -1);
+        $stem = mb_substr($r, -2) === 'ます' ? mb_substr($r, 0, -2) : mb_substr($r, 0, -1);
+        // 漢字動詞的讀音語幹太短容易誤判（行く → いき），只用三個字以上的
+        if (lcHasKanji((string)$v['word'])) return mb_strlen($stem) >= 3 ? [$stem] : [];
+        return lcVerbKanaKeys($stem);
+    } elseif ($r === 'いい') {
+        return ['いい', 'よく', 'よかっ'];
     } elseif (mb_strpos($pos, 'い形容詞') !== false && mb_substr($r, -1) === 'い') {
         $r = mb_substr($r, 0, -1);
     } elseif (mb_strpos($pos, 'な形容詞') !== false) {
