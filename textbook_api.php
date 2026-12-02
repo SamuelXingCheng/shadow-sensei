@@ -9,6 +9,7 @@
 //   delete_page   id → 刪除一張照片
 //   create_textbook title → 新增課本
 //   create_lesson title, textbook_id → 在某本課本下新增課程 (textbook_id 0 = 未指定課本)
+//   rename_textbook textbook_id, title / rename_lesson lesson_id, title → 改名
 //   move_lesson   lesson_id, textbook_id → 把課程歸到某本課本 (0 = 未指定課本)
 ob_start();
 require_once 'db.php';
@@ -100,6 +101,21 @@ try {
         $stmt = $pdo->prepare("INSERT INTO textbooks (target_lang, title) VALUES (?, ?)");
         $stmt->execute([CURRENT_LANG, $title]);
         respond(['success' => true, 'textbook_id' => (int)$pdo->lastInsertId()]);
+    }
+
+    if ($action === 'rename_textbook' || $action === 'rename_lesson') {
+        $title = cleanText($_POST['title'] ?? '', 100);
+        if ($title === '') respond(['success' => false, 'error' => '名稱不能空白。']);
+        if ($action === 'rename_textbook') {
+            $textbookId = requireTextbook($pdo, (int)($_POST['textbook_id'] ?? 0));
+            if ($textbookId === null) respond(['success' => false, 'error' => '「未指定課本」不能改名。']);
+            $pdo->prepare("UPDATE textbooks SET title = ? WHERE id = ?")->execute([$title, $textbookId]);
+        } else {
+            $lessonId = (int)($_POST['lesson_id'] ?? 0);
+            requireLesson($pdo, $lessonId);
+            $pdo->prepare("UPDATE lessons SET title = ? WHERE id = ?")->execute([$title, $lessonId]);
+        }
+        respond(['success' => true]);
     }
 
     if ($action === 'create_lesson' || $action === 'move_lesson') {

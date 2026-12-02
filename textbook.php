@@ -195,6 +195,7 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
                     <?php endforeach; ?>
                     <option value="0" <?= $bookId === 0 ? 'selected' : '' ?>>未指定課本（以前建立的課程）</option>
                 </select>
+                <?php if ($bookId > 0): ?><button type="button" class="btn btn-secondary" onclick="renameTextbook()">改名</button><?php endif; ?>
                 <button type="button" class="btn btn-secondary" onclick="createTextbook()">＋ 新增課本</button>
             </div>
             <div class="flex-row">
@@ -207,6 +208,7 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
                         <option value="<?= (int)$l['id'] ?>" <?= $currentLesson && (int)$l['id'] === $lessonId ? 'selected' : '' ?>><?= h($l['title']) . $countText ?></option>
                     <?php endforeach; ?>
                 </select>
+                <?php if ($currentLesson): ?><button type="button" class="btn btn-secondary" onclick="renameLesson()">改名</button><?php endif; ?>
                 <button type="button" class="btn btn-secondary" onclick="createLesson()">＋ 在這本新增課程</button>
             </div>
             <?php if ($currentLesson && !$dbError): ?>
@@ -330,6 +332,7 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
 const LESSON_ID = <?= $currentLesson ? (int)$lessonId : 0 ?>;
 const BOOK_ID = <?= (int)$bookId ?>;
 const BOOK_TITLE = <?= json_encode($bookTitle, JSON_UNESCAPED_UNICODE) ?>;
+const LESSON_TITLE = <?= json_encode($currentLesson['title'] ?? '', JSON_UNESCAPED_UNICODE) ?>;
 const POS_LIST = ['名詞', '動詞', 'い形容詞', 'な形容詞', '副詞', '其他'];
 let pageImages = [];
 let previewType = '';
@@ -359,6 +362,24 @@ function createTextbook() {
     post({ action: 'create_textbook', title: title.trim() }).then(d => {
         if (!d.success) return alert(d.error);
         location.href = 'textbook.php?book=' + d.textbook_id;
+    });
+}
+
+function renameTextbook() {
+    const title = prompt('新的課本名稱', BOOK_TITLE);
+    if (!title || !title.trim() || title.trim() === BOOK_TITLE) return;
+    post({ action: 'rename_textbook', textbook_id: BOOK_ID, title: title.trim() }).then(d => {
+        if (!d.success) return alert(d.error);
+        location.reload();
+    });
+}
+
+function renameLesson() {
+    const title = prompt('新的課程名稱', LESSON_TITLE);
+    if (!title || !title.trim() || title.trim() === LESSON_TITLE) return;
+    post({ action: 'rename_lesson', lesson_id: LESSON_ID, title: title.trim() }).then(d => {
+        if (!d.success) return alert(d.error);
+        location.reload();
     });
 }
 
