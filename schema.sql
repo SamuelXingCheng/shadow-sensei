@@ -11,6 +11,7 @@
 --
 -- 2026-12-02 之後另套用 migrations/2026-12-02_add_user_id_to_keys.sql（已反映在下方）。
 -- 2026-12-02 另套用 migrations/2026-12-02_add_sentence_archives.sql（已反映在下方）。
+-- 2026-12-02 另套用 migrations/2026-12-02_add_textbook_library.sql（課本資料庫：textbooks 等四張表附在檔案最後，lessons 多了 textbook_id）。
 --
 -- 之後若在主機上改了資料表結構，請重新匯出覆蓋這份檔案，保持一致。
 -- =====================================================================
@@ -107,6 +108,7 @@ CREATE TABLE `daily_stats` (
 CREATE TABLE `lessons` (
   `id` int NOT NULL,
   `target_lang` varchar(10) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'ja',
+  `textbook_id` int DEFAULT NULL COMMENT '屬於哪本課本，NULL = 未指定課本 (2026-12-02 新增，見 migrations/)',
   `title` varchar(100) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '課程名稱，例如：第三課_場所',
   `description` text COLLATE utf8mb4_unicode_ci COMMENT '課程說明或學習目標',
   `status` tinyint(1) DEFAULT '1' COMMENT '1:啟用, 0:停用',
@@ -589,6 +591,65 @@ ALTER TABLE `sentence_segments`
 --
 ALTER TABLE `user_progress`
   ADD CONSTRAINT `user_progress_ibfk_1` FOREIGN KEY (`sentence_id`) REFERENCES `sentences` (`id`) ON DELETE CASCADE;
+--
+-- 課本資料庫（2026-12-02 新增，見 migrations/2026-12-02_add_textbook_library.sql）
+--
+
+CREATE TABLE IF NOT EXISTS `textbooks` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `target_lang` varchar(10) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'ja',
+  `title` varchar(100) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '課本名稱，例如：大學的日本語 初級',
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+ALTER TABLE `lessons`
+  ADD KEY `textbook_id` (`textbook_id`),
+  ADD CONSTRAINT `lessons_textbook_fk` FOREIGN KEY (`textbook_id`) REFERENCES `textbooks` (`id`) ON DELETE SET NULL;
+
+CREATE TABLE IF NOT EXISTS `lesson_vocab` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `lesson_id` int NOT NULL COMMENT '關聯至 lessons 表',
+  `word` varchar(100) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '課本上的寫法',
+  `reading` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '假名讀音',
+  `meaning` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '繁體中文意思',
+  `part_of_speech` varchar(30) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '詞性：名詞/動詞/い形容詞/な形容詞/副詞/其他',
+  `verb_group` tinyint DEFAULT NULL COMMENT '動詞分類：1/2/3 類，非動詞為 NULL',
+  `dict_form` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '動詞辭書形',
+  `sort_order` int NOT NULL DEFAULT '0',
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uniq_lesson_word` (`lesson_id`, `word`),
+  CONSTRAINT `lesson_vocab_ibfk_1` FOREIGN KEY (`lesson_id`) REFERENCES `lessons` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `lesson_grammar` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `lesson_id` int NOT NULL COMMENT '關聯至 lessons 表',
+  `pattern` varchar(150) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '句型公式，例如：V て ください',
+  `meaning` text COLLATE utf8mb4_unicode_ci COMMENT '用法說明（繁體中文）',
+  `connection` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '接續方式',
+  `example_jp` text COLLATE utf8mb4_unicode_ci COMMENT '課本例句',
+  `example_tw` text COLLATE utf8mb4_unicode_ci COMMENT '例句翻譯',
+  `note` text COLLATE utf8mb4_unicode_ci COMMENT '自己的筆記',
+  `sort_order` int NOT NULL DEFAULT '0',
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uniq_lesson_pattern` (`lesson_id`, `pattern`),
+  CONSTRAINT `lesson_grammar_ibfk_1` FOREIGN KEY (`lesson_id`) REFERENCES `lessons` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `lesson_pages` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `lesson_id` int NOT NULL COMMENT '關聯至 lessons 表',
+  `page_type` enum('vocab','grammar') COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '單字頁 / 文法頁',
+  `file_path` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '照片路徑，例如 textbook_pages/12/xxx.jpg',
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `lesson_id` (`lesson_id`),
+  CONSTRAINT `lesson_pages_ibfk_1` FOREIGN KEY (`lesson_id`) REFERENCES `lessons` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 COMMIT;
 
 /*!40101 SET CHARACTER_SET_CLIENT=@OLD_CHARACTER_SET_CLIENT */;

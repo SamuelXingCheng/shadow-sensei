@@ -201,6 +201,7 @@
             <a href="review.php" class="nav-link active">智能複習</a>
             <a href="reading.php" class="nav-link">書籍閱讀</a>
             <a href="audio_manager.php" class="nav-link">句子管理</a>
+            <a href="textbook.php" class="nav-link">課本資料庫</a>
         </div>
     </nav>
 
