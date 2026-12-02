@@ -46,24 +46,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $currentMaxSort = (int)$stmtSort->fetchColumn();
             }
             
-            $stmtCheck = $pdo->prepare("SELECT id FROM article_sentences WHERE jp_plain = ?");
+            // 只在「同一本書」裡去重，避免別本書（或另一種語言）有相同句子時被誤判略過
+            $stmtCheck = $pdo->prepare("SELECT id FROM article_sentences WHERE article_id = ? AND jp_plain = ? LIMIT 1");
+            $skippedCount = 0;
+            $insertedCount = 0;
 
             $stmtSent = $pdo->prepare("INSERT INTO article_sentences (article_id, jp_html, jp_plain, tw_translation, sort_order) VALUES (?, ?, ?, ?, ?)");
             
             foreach ($sentences as $s) {
                 // 執行去重檢查
-                $stmtCheck->execute([trim($s['jp_plain'])]);
+                $stmtCheck->execute([$articleId, trim($s['jp_plain'] ?? '')]);
                 if ($stmtCheck->fetchColumn()) {
                     // 如果這本書已經有這段經文/句子，直接跳過不寫入資料庫
+                    $skippedCount++;
                     continue; 
                 }
                 
                 $currentMaxSort++;
                 $stmtSent->execute([$articleId, $s['jp_html'], $s['jp_plain'], $s['tw'], $currentMaxSort]);
+                $insertedCount++;
             }
             
             $pdo->commit();
-            echo json_encode(['success' => true]);
+            echo json_encode(['success' => true, 'inserted' => $insertedCount, 'skipped' => $skippedCount]);
         } catch (Exception $e) {
             if ($pdo->inTransaction()) $pdo->rollBack();
             echo json_encode(['error' => $e->getMessage()]);
