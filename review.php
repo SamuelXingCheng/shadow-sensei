@@ -193,31 +193,11 @@
         #analysisContent li { margin-bottom: 8px; }
         #analysisContent code { background: #2c2c2c; color: var(--danger-color); padding: 2px 6px; border-radius: 4px; font-family: inherit; font-size: 0.9em; }
     </style>
+    <link rel="stylesheet" href="theme.css">
 </head>
 <body ontouchstart=""> 
 
-    <nav class="navbar">
-        <div class="navbar-brand">
-            語言加強中心
-            <div style="display: inline-flex; background: var(--light-bg-1); border-radius: 4px; margin-left: 16px; font-size: 0.8rem; overflow: hidden; vertical-align: middle;">
-                <a href="?<?= http_build_query(array_merge($queryParams ?? [], ['set_lang' => 'ja'])) ?>" style="padding: 4px 10px; text-decoration: none; color: <?= CURRENT_LANG === 'ja' ? 'white' : 'var(--text-muted)' ?>; background: <?= CURRENT_LANG === 'ja' ? 'var(--primary-color)' : 'transparent' ?>; font-weight: <?= CURRENT_LANG === 'ja' ? '600' : '500' ?>;">日文</a>
-                <a href="?<?= http_build_query(array_merge($queryParams ?? [], ['set_lang' => 'en'])) ?>" style="padding: 4px 10px; text-decoration: none; color: <?= CURRENT_LANG === 'en' ? 'white' : 'var(--text-muted)' ?>; background: <?= CURRENT_LANG === 'en' ? 'var(--primary-color)' : 'transparent' ?>; font-weight: <?= CURRENT_LANG === 'en' ? '600' : '500' ?>;">英文</a>
-            </div>
-            <div style="display: inline-flex; background: <?= CURRENT_USER_ID === 1 ? '#e3fcef' : '#ffebe6' ?>; color: <?= CURRENT_USER_ID === 1 ? '#006644' : '#de350b' ?>; border-radius: 4px; margin-left: 12px; font-size: 0.8rem; padding: 4px 10px; font-weight: 700; vertical-align: middle; border: 1px solid <?= CURRENT_USER_ID === 1 ? '#00875a' : '#de350b' ?>;">
-                目前身分：<?= CURRENT_USER_ID === 1 ? '信呈' : '倚恩' ?>
-            </div>
-        </div>
-        <div class="navbar-nav">
-            <a href="dashboard.php" class="nav-link">內容解析台</a>
-            <a href="waitlist.php" class="nav-link">待歸檔清單<span class="badge"><?= $waitlistCount ?></span></a>
-            <a href="index.php" class="nav-link">逐句特訓</a>
-            <a href="review.php" class="nav-link active">智能複習</a>
-            <a href="reading.php" class="nav-link">書籍閱讀</a>
-            <a href="audio_manager.php" class="nav-link">句子管理</a>
-            <a href="textbook.php" class="nav-link">課本資料庫</a>
-            <a href="drill.php" class="nav-link">主題特訓</a>
-        </div>
-    </nav>
+    <?php include 'nav.php'; ?>
 
     <div class="container">
         
@@ -246,7 +226,7 @@
                         <?= min(5, $todayNewCount) ?> / 5 <?= $todayNewCount >= 5 ? ' [已達標]' : '' ?>
                     </span>
                 </div>
-                <div class="goal-progress-track" style="background: #f4f5f7;">
+                <div class="goal-progress-track" style="background: var(--light-bg-1);">
                     <div id="goal-new-bar" class="goal-progress-fill" style="width: <?= min(100, ($todayNewCount/5)*100) ?>%; background: <?= $todayNewCount >= 5 ? 'var(--success-color)' : 'var(--primary-color)' ?>;"></div>
                 </div>
             </div>
@@ -257,7 +237,7 @@
                         <?= min(15, $todayRevCount) ?> / 15 <?= $todayRevCount >= 15 ? ' [已達標]' : '' ?>
                     </span>
                 </div>
-                <div class="goal-progress-track" style="background: #f4f5f7;">
+                <div class="goal-progress-track" style="background: var(--light-bg-1);">
                     <div id="goal-rev-bar" class="goal-progress-fill" style="width: <?= min(100, ($todayRevCount/15)*100) ?>%; background: <?= $todayRevCount >= 15 ? 'var(--success-color)' : 'var(--primary-color)' ?>;"></div>
                 </div>
             </div>

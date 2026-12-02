@@ -91,7 +91,7 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
         :root {
             --primary-color: #0052cc; --primary-hover: #0047b3; --success-color: #00875a; --success-hover: #006644;
             --danger-color: #de350b; --bg-color: #f4f5f7; --card-bg: #ffffff; --text-main: #172b4d;
-            --text-muted: #5e6c84; --border-color: #dfe1e6;
+            --text-muted: #5e6c84; --border-color: var(--border-color);
         }
         body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: var(--bg-color); color: var(--text-main); margin: 0; padding: 0; line-height: 1.5; }
 
@@ -100,14 +100,14 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
         .navbar-nav { display: grid; grid-template-columns: repeat(3, auto); gap: 10px 24px; align-items: center; }
         .nav-link { color: var(--text-muted); text-decoration: none; font-weight: 500; font-size: 0.95rem; transition: color 0.2s; padding: 4px 0; }
         .nav-link:hover, .nav-link.active { color: var(--primary-color); font-weight: 600; }
-        .badge { background-color: #e9f2ff; color: var(--primary-color); padding: 2px 8px; border-radius: 12px; font-size: 0.8rem; font-weight: 600; margin-left: 6px; }
+        .badge { background-color: var(--badge-bg); color: var(--primary-color); padding: 2px 8px; border-radius: 12px; font-size: 0.8rem; font-weight: 600; margin-left: 6px; }
 
         .container { max-width: 900px; margin: 32px auto; padding: 0 16px; }
         .card { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 4px; padding: 24px; margin-bottom: 20px; box-shadow: 0 1px 3px rgba(9, 30, 66, 0.04); }
         .card-header { margin: 0 0 14px; font-size: 1.05rem; font-weight: 600; border-bottom: 1px solid var(--border-color); padding-bottom: 10px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
         .hint { font-size: 0.85rem; color: var(--text-muted); margin-bottom: 12px; }
 
-        .input-control { width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 4px; font-size: 0.95rem; box-sizing: border-box; outline: none; background: #fff; font-family: inherit; }
+        .input-control { width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 4px; font-size: 0.95rem; box-sizing: border-box; outline: none; background: var(--card-bg); font-family: inherit; }
         .input-control:focus { border-color: var(--primary-color); }
         textarea.input-control { resize: vertical; min-height: 60px; }
         .flex-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
@@ -117,12 +117,12 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
         .btn-primary:hover { background: var(--primary-hover); }
         .btn-success { background: var(--success-color); }
         .btn-success:hover { background: var(--success-hover); }
-        .btn-secondary { background: white; color: var(--text-main); border: 1px solid var(--border-color); }
+        .btn-secondary { background: var(--card-bg); color: var(--text-main); border: 1px solid var(--border-color); }
         .btn-small { padding: 4px 10px; font-size: 0.8rem; font-weight: 500; }
         .btn-danger-text { background: none; color: var(--danger-color); border: none; cursor: pointer; font-size: 0.8rem; padding: 4px 6px; }
 
         .alert { padding: 14px; border-radius: 4px; margin-bottom: 20px; font-size: 0.95rem; border-left: 4px solid transparent; }
-        .alert-error { background: #ffebe6; color: #de350b; border-left-color: var(--danger-color); }
+        .alert-error { background: rgba(255, 86, 48, 0.15); color: #ff8f73; border-left-color: var(--danger-color); }
 
         .type-toggle { display: inline-flex; border: 1px solid var(--border-color); border-radius: 4px; overflow: hidden; }
         .type-toggle label { padding: 7px 16px; cursor: pointer; font-size: 0.9rem; }
@@ -134,24 +134,24 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
         th { text-align: left; color: var(--text-muted); font-weight: 600; font-size: 0.8rem; padding: 6px; border-bottom: 1px solid var(--border-color); white-space: nowrap; }
         td { padding: 6px; border-bottom: 1px solid #f0f1f3; vertical-align: top; }
         td .input-control { padding: 5px 6px; font-size: 0.88rem; min-width: 70px; }
-        tr.exists td { background: #fffae6; }
+        tr.exists td { background: rgba(255, 171, 0, 0.15); }
         .word-cell { font-weight: 600; font-size: 1rem; }
         .muted { color: var(--text-muted); }
-        .tag { display: inline-block; font-size: 0.75rem; padding: 1px 6px; border-radius: 3px; background: #ebecf0; color: var(--text-muted); white-space: nowrap; }
-        .tag-verb { background: #e3fcef; color: #006644; }
+        .tag { display: inline-block; font-size: 0.75rem; padding: 1px 6px; border-radius: 3px; background: var(--light-bg-1); color: var(--text-muted); white-space: nowrap; }
+        .tag-verb { background: rgba(54, 179, 126, 0.15); color: #57d9a3; }
 
         .grammar-item { border: 1px solid var(--border-color); border-radius: 4px; padding: 12px 14px; margin-bottom: 10px; }
         .grammar-pattern { font-weight: 700; font-size: 1.05rem; color: var(--primary-color); }
         .grammar-line { font-size: 0.9rem; margin-top: 4px; }
-        .grammar-note { background: #fffae6; padding: 6px 8px; border-radius: 3px; font-size: 0.88rem; margin-top: 6px; white-space: pre-wrap; }
+        .grammar-note { background: rgba(255, 171, 0, 0.15); padding: 6px 8px; border-radius: 3px; font-size: 0.88rem; margin-top: 6px; white-space: pre-wrap; }
         .grammar-edit label { font-size: 0.78rem; color: var(--text-muted); display: block; margin-top: 8px; }
 
         .photo-grid { display: flex; flex-wrap: wrap; gap: 10px; }
         .photo { position: relative; width: 110px; }
         .photo img { width: 110px; height: 150px; object-fit: cover; border: 1px solid var(--border-color); border-radius: 4px; display: block; }
-        .photo button { position: absolute; top: 2px; right: 2px; background: rgba(255,255,255,0.9); border: 1px solid var(--border-color); border-radius: 50%; width: 22px; height: 22px; cursor: pointer; font-size: 0.75rem; line-height: 1; color: var(--danger-color); }
+        .photo button { position: absolute; top: 2px; right: 2px; background: rgba(30, 30, 30, 0.9); border: 1px solid var(--border-color); border-radius: 50%; width: 22px; height: 22px; cursor: pointer; font-size: 0.75rem; line-height: 1; color: var(--danger-color); }
 
-        #loadingOverlay { display: none; position: fixed; inset: 0; background: rgba(255, 255, 255, 0.9); z-index: 9999; flex-direction: column; justify-content: center; align-items: center; }
+        #loadingOverlay { display: none; position: fixed; inset: 0; background: rgba(30, 30, 30, 0.9); z-index: 9999; flex-direction: column; justify-content: center; align-items: center; }
         .spinner { width: 40px; height: 40px; border: 4px solid #e9f2ff; border-top: 4px solid var(--primary-color); border-radius: 50%; animation: spin 1s linear infinite; margin-bottom: 16px; }
         @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
 
@@ -163,6 +163,7 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
             .card { padding: 16px; }
         }
     </style>
+    <link rel="stylesheet" href="theme.css">
 </head>
 <body>
     <div id="loadingOverlay">
@@ -170,19 +171,7 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
         <div id="loadingText" style="font-size: 1rem; font-weight: 600;">系統處理中，請稍候...</div>
     </div>
 
-    <nav class="navbar">
-        <div class="navbar-brand">語言加強中心</div>
-        <div class="navbar-nav">
-            <a href="dashboard.php" class="nav-link">內容解析台</a>
-            <a href="waitlist.php" class="nav-link">待歸檔清單<span class="badge"><?= (int)$waitlistCount ?></span></a>
-            <a href="index.php" class="nav-link">逐句特訓</a>
-            <a href="review.php" class="nav-link">智能複習</a>
-            <a href="reading.php" class="nav-link">書籍閱讀</a>
-            <a href="audio_manager.php" class="nav-link">句子管理</a>
-            <a href="textbook.php" class="nav-link active">課本資料庫</a>
-            <a href="drill.php" class="nav-link">主題特訓</a>
-        </div>
-    </nav>
+    <?php include 'nav.php'; ?>
 
     <div class="container">
         <?php if ($dbError): ?><div class="alert alert-error"><?= h($dbError) ?></div><?php endif; ?>

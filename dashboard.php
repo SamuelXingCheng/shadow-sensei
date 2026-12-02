@@ -9,7 +9,7 @@
         :root { 
             --primary-color: #0052cc; --primary-hover: #0047b3; --success-color: #00875a; --success-hover: #006644;
             --danger-color: #de350b; --bg-color: #f4f5f7; --card-bg: #ffffff; --text-main: #172b4d; 
-            --text-muted: #5e6c84; --border-color: #dfe1e6; 
+            --text-muted: #5e6c84; --border-color: var(--border-color); 
         }
         
         body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: var(--bg-color); color: var(--text-main); margin: 0; padding: 0; line-height: 1.5; }
@@ -19,7 +19,7 @@
         .navbar-nav { display: grid; grid-template-columns: repeat(3, auto); gap: 10px 24px; align-items: center; }
         .nav-link { color: var(--text-muted); text-decoration: none; font-weight: 500; font-size: 0.95rem; transition: color 0.2s; padding: 4px 0; }
         .nav-link:hover, .nav-link.active { color: var(--primary-color); font-weight: 600; }
-        .badge { background-color: #e9f2ff; color: var(--primary-color); padding: 2px 8px; border-radius: 12px; font-size: 0.8rem; font-weight: 600; margin-left: 6px; }
+        .badge { background-color: var(--badge-bg); color: var(--primary-color); padding: 2px 8px; border-radius: 12px; font-size: 0.8rem; font-weight: 600; margin-left: 6px; }
 
         .container { max-width: 800px; margin: 40px auto; padding: 0 20px; }
         .card { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 4px; padding: 32px; margin-bottom: 24px; box-shadow: 0 1px 3px rgba(9, 30, 66, 0.04); }
@@ -28,7 +28,7 @@
         .form-group { margin-bottom: 16px; }
         .form-label { display: block; font-size: 0.85rem; font-weight: 600; color: var(--text-muted); margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.02em; }
         
-        .input-control { width: 100%; padding: 10px 12px; border: 1px solid var(--border-color); border-radius: 4px; font-size: 0.95rem; box-sizing: border-box; outline: none; background: #fff; transition: border-color 0.2s; }
+        .input-control { width: 100%; padding: 10px 12px; border: 1px solid var(--border-color); border-radius: 4px; font-size: 0.95rem; box-sizing: border-box; outline: none; background: var(--card-bg); transition: border-color 0.2s; }
         .input-control:focus { border-color: var(--primary-color); }
         textarea.input-control { resize: vertical; min-height: 80px; }
 
@@ -37,21 +37,21 @@
         .btn { padding: 10px 20px; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: 600; font-size: 0.95rem; transition: background-color 0.2s; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
         .btn-primary { background: var(--primary-color); }
         .btn-primary:hover { background: var(--primary-hover); }
-        .btn-secondary { background: white; color: var(--text-main); border: 1px solid var(--border-color); }
-        .btn-secondary:hover { background: #fafbfc; border-color: #c1c7d0; }
+        .btn-secondary { background: var(--card-bg); color: var(--text-main); border: 1px solid var(--border-color); }
+        .btn-secondary:hover { background: var(--light-bg-2); border-color: var(--border-color); }
         .btn-success { background: var(--success-color); }
         .btn-success:hover { background: var(--success-hover); }
         .btn-block { width: 100%; margin-top: 16px; }
 
-        .quick-btn { background: white; border: 1px solid var(--border-color); color: var(--text-muted); padding: 6px 12px; border-radius: 16px; font-size: 0.85rem; cursor: pointer; transition: 0.2s; white-space: nowrap; margin-bottom: 6px; }
-        .quick-btn:hover { border-color: var(--primary-color); color: var(--primary-color); background: #e9f2ff; }
+        .quick-btn { background: var(--card-bg); border: 1px solid var(--border-color); color: var(--text-muted); padding: 6px 12px; border-radius: 16px; font-size: 0.85rem; cursor: pointer; transition: 0.2s; white-space: nowrap; margin-bottom: 6px; }
+        .quick-btn:hover { border-color: var(--primary-color); color: var(--primary-color); background: var(--badge-bg); }
 
         .alert { padding: 16px; border-radius: 4px; margin-bottom: 24px; font-size: 0.95rem; border-left: 4px solid transparent; }
-        .alert-success { background: #e3fcef; color: #006644; border-left-color: var(--success-color); }
-        .alert-error { background: #ffebe6; color: #de350b; border-left-color: var(--danger-color); }
-        .alert-info { background: #e9f2ff; color: #172b4d; border-color: #b3d4ff; border-left-color: var(--primary-color); display: flex; justify-content: space-between; align-items: center; }
+        .alert-success { background: rgba(54, 179, 126, 0.15); color: #57d9a3; border-left-color: var(--success-color); }
+        .alert-error { background: rgba(255, 86, 48, 0.15); color: #ff8f73; border-left-color: var(--danger-color); }
+        .alert-info { background: var(--badge-bg); color: var(--text-main); border-color: var(--primary-color); border-left-color: var(--primary-color); display: flex; justify-content: space-between; align-items: center; }
         
-        .history-pill { display: inline-block; background: #ebecf0; color: #5e6c84; padding: 4px 12px; border-radius: 4px; font-size: 0.8rem; cursor: pointer; transition: 0.2s; font-weight: 500; margin-right: 6px; margin-bottom: 6px; }
+        .history-pill { display: inline-block; background: var(--light-bg-1); color: var(--text-muted); padding: 4px 12px; border-radius: 4px; font-size: 0.8rem; cursor: pointer; transition: 0.2s; font-weight: 500; margin-right: 6px; margin-bottom: 6px; }
         .history-pill:hover { background: var(--primary-color); color: white; }
 
         ruby { ruby-position: over; margin-right: 0.05em; }
@@ -61,7 +61,7 @@
         .jp-main-text { font-size: 1.5rem; font-weight: 600; margin-bottom: 8px; }
         .tw-sub-text { color: var(--text-muted); font-size: 1rem; }
 
-        .formula-box { background: #fafbfc; border: 1px solid var(--border-color); padding: 16px 20px; border-radius: 4px; }
+        .formula-box { background: var(--light-bg-2); border: 1px solid var(--border-color); padding: 16px 20px; border-radius: 4px; }
         .formula-label { font-size: 0.85rem; color: var(--text-muted); font-weight: 600; margin-bottom: 4px; }
         .formula-content { font-weight: 600; color: var(--text-main); font-size: 1.05rem; margin-bottom: 12px; }
         
@@ -70,7 +70,7 @@
         .file-upload-wrapper { position: relative; overflow: hidden; display: inline-block; }
         .file-upload-wrapper input[type=file] { font-size: 100px; position: absolute; left: 0; top: 0; opacity: 0; cursor: pointer; height: 100%; }
 
-        #loadingOverlay { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(255, 255, 255, 0.9); z-index: 9999; flex-direction: column; justify-content: center; align-items: center; }
+        #loadingOverlay { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(30, 30, 30, 0.9); z-index: 9999; flex-direction: column; justify-content: center; align-items: center; }
         .spinner { width: 40px; height: 40px; border: 4px solid #e9f2ff; border-top: 4px solid var(--primary-color); border-radius: 50%; animation: spin 1s linear infinite; margin-bottom: 16px; }
         @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
 
@@ -82,6 +82,7 @@
             .flex-row { flex-direction: column; }
         }
     </style>
+    <link rel="stylesheet" href="theme.css">
 </head>
 <body>
 
@@ -90,25 +91,7 @@
         <div style="font-size: 1rem; font-weight: 600; color: var(--text-main);">系統處理中，請稍候...</div>
     </div>
 
-    <nav class="navbar">
-        <div class="navbar-brand">
-            語言加強中心
-            <div style="display: inline-flex; background: #ebecf0; border-radius: 4px; margin-left: 16px; font-size: 0.8rem; overflow: hidden; vertical-align: middle;">
-                <a href="?set_lang=ja" style="padding: 4px 10px; text-decoration: none; color: <?= CURRENT_LANG === 'ja' ? 'white' : 'var(--text-muted)' ?>; background: <?= CURRENT_LANG === 'ja' ? 'var(--primary-color)' : 'transparent' ?>; font-weight: <?= CURRENT_LANG === 'ja' ? '600' : '500' ?>;">日文</a>
-                <a href="?set_lang=en" style="padding: 4px 10px; text-decoration: none; color: <?= CURRENT_LANG === 'en' ? 'white' : 'var(--text-muted)' ?>; background: <?= CURRENT_LANG === 'en' ? 'var(--primary-color)' : 'transparent' ?>; font-weight: <?= CURRENT_LANG === 'en' ? '600' : '500' ?>;">英文</a>
-            </div>
-        </div>
-        <div class="navbar-nav">
-            <a href="dashboard.php" class="nav-link active">內容解析台</a>
-            <a href="waitlist.php" class="nav-link">待歸檔清單<span class="badge"><?= $waitlistCount ?></span></a>
-            <a href="index.php" class="nav-link">逐句特訓</a>
-            <a href="review.php" class="nav-link">智能複習</a>
-            <a href="reading.php" class="nav-link">書籍閱讀</a>
-            <a href="audio_manager.php" class="nav-link">句子管理</a>
-            <a href="textbook.php" class="nav-link">課本資料庫</a>
-            <a href="drill.php" class="nav-link">主題特訓</a>
-        </div>
-    </nav>
+    <?php include 'nav.php'; ?>
 
     <div class="container">
 
@@ -133,12 +116,12 @@
             <div class="flex-row" style="margin-bottom: 12px;">
                 <div class="form-group" style="flex: 1;">
                     <label class="form-label">句型頁照片 (可多張)</label>
-                    <input type="file" accept="image/*" multiple id="tbGrammarFile" class="input-control" style="background: white;" onchange="loadTextbookImage(this, 'tbGrammarData', 'tbGrammarStatus')">
+                    <input type="file" accept="image/*" multiple id="tbGrammarFile" class="input-control" style="background: var(--card-bg);" onchange="loadTextbookImage(this, 'tbGrammarData', 'tbGrammarStatus')">
                     <div id="tbGrammarStatus" style="font-size: 0.8rem; color: var(--text-muted); margin-top: 4px;"></div>
                 </div>
                 <div class="form-group" style="flex: 1;">
                     <label class="form-label">單字頁照片 (可多張)</label>
-                    <input type="file" accept="image/*" multiple id="tbVocabFile" class="input-control" style="background: white;" onchange="loadTextbookImage(this, 'tbVocabData', 'tbVocabStatus')">
+                    <input type="file" accept="image/*" multiple id="tbVocabFile" class="input-control" style="background: var(--card-bg);" onchange="loadTextbookImage(this, 'tbVocabData', 'tbVocabStatus')">
                     <div id="tbVocabStatus" style="font-size: 0.8rem; color: var(--text-muted); margin-top: 4px;"></div>
                 </div>
             </div>
@@ -204,9 +187,9 @@
                 </div>
                 
                 <!-- 💡 新增的批次多圖上傳區 (預設隱藏) -->
-                <div id="batchModeUI" style="display:none; background: #e9f2ff; padding: 15px; border-radius: 4px; border: 1px dashed var(--primary-color);">
+                <div id="batchModeUI" style="display:none; background: var(--badge-bg); padding: 15px; border-radius: 4px; border: 1px dashed var(--primary-color);">
                     <div style="font-size: 0.9rem; font-weight: 600; margin-bottom: 10px; color: var(--primary-color);">📚 批次書籍生成 (請按住 Ctrl / Command 選擇多張圖片)</div>
-                    <input type="file" accept="image/*" multiple id="batchCameraInput" onchange="processMultipleImages(this)" class="input-control" style="background: white;">
+                    <input type="file" accept="image/*" multiple id="batchCameraInput" onchange="processMultipleImages(this)" class="input-control" style="background: var(--card-bg);">
                     <div id="batchProgress" style="margin-top: 10px; font-size: 0.85rem; color: var(--text-main); font-weight: 600;"></div>
                 </div>
                 
@@ -226,7 +209,7 @@
                     $stmtArt->execute([CURRENT_LANG]);
                     $existingArticles = $stmtArt->fetchAll(PDO::FETCH_ASSOC);
                 ?>
-                <div class="form-group" style="padding:15px; background:#e9f2ff; border-radius:4px; margin-bottom:15px;">
+                <div class="form-group" style="padding:15px; background: var(--badge-bg); border-radius:4px; margin-bottom:15px;">
                     <label class="form-label">擴充 / 建立主恢復閱讀包 (長文解析)</label>
                     <div class="flex-row" style="margin-bottom: 8px;">
                         <select id="articleSelect" class="input-control" style="flex: 1;" onchange="document.getElementById('articleTitle').style.display = (this.value === 'new') ? 'block' : 'none';">
@@ -324,7 +307,7 @@
                 </div>
 
                 <?php if (!empty($resultData['pattern_coverage'])): ?>
-                    <div style="margin-bottom: 16px; padding: 16px 20px; background: #fff; border: 1px solid var(--border-color); border-radius: 4px;">
+                    <div style="margin-bottom: 16px; padding: 16px 20px; background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 4px;">
                         <div style="font-size: 0.85rem; font-weight: 600; color: var(--text-muted); margin-bottom: 12px;">句型涵蓋檢查 (實際句數 / 設定句數)</div>
                         <?php foreach ($resultData['pattern_coverage'] as $pc): $ok = ($pc['actual'] == $pc['planned']); ?>
                             <span style="display: inline-block; background: <?= $ok ? '#e3fcef' : '#ffebe6' ?>; color: <?= $ok ? '#006644' : '#de350b' ?>; padding: 4px 10px; border-radius: 4px; font-size: 0.85rem; margin-right: 6px; margin-bottom: 6px; font-weight: 500;"><?= htmlspecialchars($pc['pattern'], ENT_QUOTES, 'UTF-8') ?>：<?= (int)$pc['actual'] ?> / <?= (int)$pc['planned'] ?></span>
@@ -333,14 +316,14 @@
                 <?php endif; ?>
 
                 <?php if (!empty($resultData['usage_analysis'])): ?>
-                    <div style="margin-bottom: 24px; padding: 16px 20px; background: #fff; border: 1px solid var(--border-color); border-radius: 4px; box-shadow: 0 1px 2px rgba(9,30,66,0.03);">
+                    <div style="margin-bottom: 24px; padding: 16px 20px; background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 4px; box-shadow: 0 1px 2px rgba(9,30,66,0.03);">
                         <div style="font-size: 0.85rem; font-weight: 600; color: var(--text-muted); margin-bottom: 12px; text-transform: uppercase; letter-spacing: 0.02em;">單字涵蓋率檢查</div>
                         
                         <?php if (!empty($resultData['usage_analysis']['used_words'])): ?>
                             <div style="margin-bottom: 10px;">
                                 <span style="font-size: 0.85rem; color: var(--success-color); font-weight: 600; margin-right: 8px;">已涵蓋單字：</span>
                                 <?php foreach ($resultData['usage_analysis']['used_words'] as $w): ?>
-                                    <span style="display: inline-block; background: #e3fcef; color: #006644; padding: 4px 10px; border-radius: 4px; font-size: 0.85rem; margin-right: 6px; margin-bottom: 6px; font-weight: 500;"><?= htmlspecialchars(safeString($w), ENT_QUOTES, 'UTF-8') ?></span>
+                                    <span style="display: inline-block; background: rgba(54, 179, 126, 0.15); color: #57d9a3; padding: 4px 10px; border-radius: 4px; font-size: 0.85rem; margin-right: 6px; margin-bottom: 6px; font-weight: 500;"><?= htmlspecialchars(safeString($w), ENT_QUOTES, 'UTF-8') ?></span>
                                 <?php endforeach; ?>
                             </div>
                         <?php endif; ?>
@@ -349,14 +332,14 @@
                             <div>
                                 <span style="font-size: 0.85rem; color: var(--danger-color); font-weight: 600; margin-right: 8px;">未涵蓋單字：</span>
                                 <?php foreach ($resultData['usage_analysis']['missed_words'] as $w): ?>
-                                    <span style="display: inline-block; background: #ffebe6; color: #de350b; padding: 4px 10px; border-radius: 4px; font-size: 0.85rem; margin-right: 6px; margin-bottom: 6px; font-weight: 500;"><?= htmlspecialchars(safeString($w), ENT_QUOTES, 'UTF-8') ?></span>
+                                    <span style="display: inline-block; background: rgba(255, 86, 48, 0.15); color: #ff8f73; padding: 4px 10px; border-radius: 4px; font-size: 0.85rem; margin-right: 6px; margin-bottom: 6px; font-weight: 500;"><?= htmlspecialchars(safeString($w), ENT_QUOTES, 'UTF-8') ?></span>
                                 <?php endforeach; ?>
                             </div>
                         <?php endif; ?>
                     </div>
                 <?php endif; ?>
 
-                <div style="margin-bottom: 24px; padding: 20px; background: #f4f5f7; border-radius: 4px; border: 1px dashed var(--border-color);">
+                <div style="margin-bottom: 24px; padding: 20px; background: var(--light-bg-2); border-radius: 4px; border: 1px dashed var(--border-color);">
                     <div class="section-title" style="border:none; margin-bottom: 8px;">參數調整與重試</div>
                     <form method="POST" id="regenerateForm" onsubmit="saveRegenHistory()">
                         <?php if ($isTextbookResult): ?>
@@ -427,12 +410,12 @@
                         <div style="display: flex; flex-direction: column; gap: 10px;">
                             
                             <?php if ($isCompressResult): ?>
-                                <div style="padding: 12px 16px; border: 1px dashed var(--border-color); border-radius: 4px; background: #f4f5f7;">
+                                <div style="padding: 12px 16px; border: 1px dashed var(--border-color); border-radius: 4px; background: var(--light-bg-2);">
                                     <span style="font-size: 0.75rem; color: var(--text-muted);">本組標題（僅供參考，不會存成句子）</span>
                                     <div style="font-size: 1rem; font-weight: 600;"><?= safeString($resultData['translated_jp_html'] ?? '') ?></div>
                                 </div>
                             <?php else: ?>
-                            <label style="display: flex; align-items: flex-start; gap: 12px; padding: 16px; border: 2px solid var(--primary-color); border-radius: 4px; cursor: pointer; background: #f0f7ff;">
+                            <label style="display: flex; align-items: flex-start; gap: 12px; padding: 16px; border: 2px solid var(--primary-color); border-radius: 4px; cursor: pointer; background: var(--badge-bg);">
                                 <div style="padding-top: 2px;">
                                     <input type="checkbox" checked style="width: 16px; height: 16px; cursor: pointer;" onchange="
                                         const inputs = document.querySelectorAll('.main-hidden-input');
@@ -450,13 +433,13 @@
                             <?php endif; ?>
 
                             <?php foreach ($resultData['practice_sentences'] ?? [] as $ps): ?>
-                                <label style="display: flex; align-items: flex-start; gap: 12px; padding: 16px; border: 1px solid var(--border-color); border-radius: 4px; cursor: pointer; background: #fafbfc;">
+                                <label style="display: flex; align-items: flex-start; gap: 12px; padding: 16px; border: 1px solid var(--border-color); border-radius: 4px; cursor: pointer; background: var(--light-bg-2);">
                                     <div style="padding-top: 2px;">
                                         <input type="checkbox" name="selected_practice[]" value="<?= htmlspecialchars(json_encode($ps, JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8') ?>" checked style="width: 16px; height: 16px; cursor: pointer;">
                                     </div>
                                     <div style="flex-grow: 1;">
                                         <?php if (!empty($ps['pattern'])): ?>
-                                            <span style="font-size: 0.75rem; background: #e3fcef; color: #006644; padding: 2px 6px; border-radius: 4px; margin-bottom: 6px; display: inline-block;"><?= htmlspecialchars(safeString($ps['pattern']), ENT_QUOTES, 'UTF-8') ?></span>
+                                            <span style="font-size: 0.75rem; background: rgba(54, 179, 126, 0.15); color: #57d9a3; padding: 2px 6px; border-radius: 4px; margin-bottom: 6px; display: inline-block;"><?= htmlspecialchars(safeString($ps['pattern']), ENT_QUOTES, 'UTF-8') ?></span>
                                         <?php endif; ?>
                                         <div style="font-size: 1.15rem; font-weight: 600; margin-bottom: 4px;"><?= safeString($ps['jp_html'] ?? '') ?></div>
                                         <div style="font-size: 0.95rem; color: var(--text-muted);"><?= htmlspecialchars(safeString($ps['tw'] ?? ''), ENT_QUOTES, 'UTF-8') ?></div>

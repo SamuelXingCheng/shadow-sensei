@@ -76,7 +76,7 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
         :root {
             --primary-color: #0052cc; --primary-hover: #0047b3; --success-color: #00875a;
             --danger-color: #de350b; --warn-color: #ff991f; --bg-color: #f4f5f7; --card-bg: #ffffff; --text-main: #172b4d;
-            --text-muted: #5e6c84; --border-color: #dfe1e6;
+            --text-muted: #5e6c84; --border-color: var(--border-color);
         }
         body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: var(--bg-color); color: var(--text-main); margin: 0; line-height: 1.5; }
 
@@ -85,17 +85,17 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
         .navbar-nav { display: grid; grid-template-columns: repeat(3, auto); gap: 10px 24px; align-items: center; }
         .nav-link { color: var(--text-muted); text-decoration: none; font-weight: 500; font-size: 0.95rem; padding: 4px 0; }
         .nav-link:hover, .nav-link.active { color: var(--primary-color); font-weight: 600; }
-        .badge { background-color: #e9f2ff; color: var(--primary-color); padding: 2px 8px; border-radius: 12px; font-size: 0.8rem; font-weight: 600; margin-left: 6px; }
+        .badge { background-color: var(--badge-bg); color: var(--primary-color); padding: 2px 8px; border-radius: 12px; font-size: 0.8rem; font-weight: 600; margin-left: 6px; }
 
         .container { max-width: 720px; margin: 28px auto; padding: 0 16px; }
         .card { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 6px; padding: 22px; margin-bottom: 18px; }
         .card-header { margin: 0 0 12px; font-size: 1.05rem; font-weight: 600; }
         .hint { font-size: 0.85rem; color: var(--text-muted); }
-        .alert { padding: 14px; border-radius: 4px; margin-bottom: 18px; background: #ffebe6; color: var(--danger-color); }
+        .alert { padding: 14px; border-radius: 4px; margin-bottom: 18px; background: rgba(255, 86, 48, 0.15); color: var(--danger-color); }
 
         .topics { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 18px; }
         .topic { border: 1px solid var(--border-color); background: var(--card-bg); border-radius: 6px; padding: 10px 6px; text-align: center; font-size: 0.9rem; font-weight: 600; cursor: pointer; color: var(--text-main); font-family: inherit; }
-        .topic.on { border-color: var(--primary-color); color: var(--primary-color); background: #e9f2ff; }
+        .topic.on { border-color: var(--primary-color); color: var(--primary-color); background: var(--badge-bg); }
         .topic.soon { color: #a5adba; }
         .topic small { display: block; font-weight: 400; font-size: 0.72rem; }
 
@@ -103,7 +103,7 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
         .chips { display: flex; flex-wrap: wrap; gap: 8px; }
         .chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border-color); border-radius: 18px; padding: 6px 12px; font-size: 0.9rem; cursor: pointer; background: var(--card-bg); user-select: none; }
         .chip input { margin: 0; }
-        .chip:has(input:checked) { border-color: var(--primary-color); background: #e9f2ff; color: var(--primary-color); }
+        .chip:has(input:checked) { border-color: var(--primary-color); background: var(--badge-bg); color: var(--primary-color); }
         .chip .acc { font-size: 0.72rem; color: var(--text-muted); }
         .book-name { font-size: 0.85rem; font-weight: 600; margin: 8px 0 4px; }
 
@@ -114,19 +114,19 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
 
         #drillScreen, #endScreen { display: none; }
         .progress { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--text-muted); margin-bottom: 8px; }
-        .bar { height: 6px; background: #ebecf0; border-radius: 3px; overflow: hidden; margin-bottom: 18px; }
+        .bar { height: 6px; background: var(--light-bg-1); border-radius: 3px; overflow: hidden; margin-bottom: 18px; }
         .bar > div { height: 100%; background: var(--primary-color); width: 0; transition: width 0.2s; }
         .prompt-word { font-size: 2.2rem; font-weight: 700; text-align: center; }
         .prompt-reading { text-align: center; color: var(--text-muted); font-size: 0.95rem; }
         .prompt-form { text-align: center; margin: 14px 0 20px; font-size: 1.3rem; font-weight: 700; color: var(--danger-color); }
         .options { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
         .option { padding: 16px 8px; font-size: 1.25rem; border: 2px solid var(--border-color); border-radius: 8px; background: var(--card-bg); cursor: pointer; color: var(--text-main); -webkit-tap-highlight-color: transparent; }
-        .option.correct { border-color: var(--success-color); background: #e3fcef; color: #006644; font-weight: 700; }
-        .option.wrong { border-color: var(--danger-color); background: #ffebe6; color: var(--danger-color); }
+        .option.correct { border-color: var(--success-color); background: rgba(54, 179, 126, 0.15); color: #57d9a3; font-weight: 700; }
+        .option.wrong { border-color: var(--danger-color); background: rgba(255, 86, 48, 0.15); color: var(--danger-color); }
         .option:disabled { cursor: default; }
         .feedback { margin-top: 16px; padding: 12px 14px; border-radius: 6px; font-size: 0.92rem; display: none; }
-        .feedback.ok { background: #e3fcef; color: #006644; }
-        .feedback.ng { background: #fff4e5; color: #7a4100; }
+        .feedback.ok { background: rgba(54, 179, 126, 0.15); color: #57d9a3; }
+        .feedback.ng { background: rgba(255, 171, 0, 0.15); color: #ffc400; }
         .answer-big { font-size: 1.6rem; font-weight: 700; text-align: center; margin: 6px 0; }
         .speak-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
         .result-num { font-size: 2.4rem; font-weight: 700; color: var(--primary-color); text-align: center; }
@@ -141,21 +141,10 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
             .card { padding: 16px; }
         }
     </style>
+    <link rel="stylesheet" href="theme.css">
 </head>
 <body>
-    <nav class="navbar">
-        <div class="navbar-brand">語言加強中心</div>
-        <div class="navbar-nav">
-            <a href="dashboard.php" class="nav-link">內容解析台</a>
-            <a href="waitlist.php" class="nav-link">待歸檔清單<span class="badge"><?= (int)$waitlistCount ?></span></a>
-            <a href="index.php" class="nav-link">逐句特訓</a>
-            <a href="review.php" class="nav-link">智能複習</a>
-            <a href="reading.php" class="nav-link">書籍閱讀</a>
-            <a href="audio_manager.php" class="nav-link">句子管理</a>
-            <a href="textbook.php" class="nav-link">課本資料庫</a>
-            <a href="drill.php" class="nav-link active">主題特訓</a>
-        </div>
-    </nav>
+    <?php include 'nav.php'; ?>
 
     <div class="container">
         <?php if ($dbError): ?><div class="alert"><?= h($dbError) ?></div><?php endif; ?>

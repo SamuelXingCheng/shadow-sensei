@@ -137,27 +137,10 @@ $waitlistCount = $stmtWl->fetchColumn();
             }
         }
     </style>
+    <link rel="stylesheet" href="theme.css">
 </head>
 <body>
-    <nav class="navbar">
-        <div class="navbar-brand">
-            語言加強中心
-            <div style="display: inline-flex; background: #2c2c2c; border-radius: 4px; margin-left: 16px; font-size: 0.8rem; overflow: hidden; vertical-align: middle;">
-                <a href="?set_lang=ja" style="padding: 4px 10px; text-decoration: none; color: <?= CURRENT_LANG === 'ja' ? '#121212' : 'var(--text-muted)' ?>; background: <?= CURRENT_LANG === 'ja' ? 'var(--primary-color)' : 'transparent' ?>; font-weight: 600;">日文</a>
-                <a href="?set_lang=en" style="padding: 4px 10px; text-decoration: none; color: <?= CURRENT_LANG === 'en' ? '#121212' : 'var(--text-muted)' ?>; background: <?= CURRENT_LANG === 'en' ? 'var(--primary-color)' : 'transparent' ?>; font-weight: 600;">英文</a>
-            </div>
-        </div>
-        <div class="navbar-nav">
-            <a href="dashboard.php" class="nav-link">內容解析台</a>
-            <a href="waitlist.php" class="nav-link">待歸檔清單<span class="badge"><?= $waitlistCount ?? 0 ?></span></a>
-            <a href="index.php" class="nav-link">系統特訓</a>
-            <a href="review.php" class="nav-link">排程複習</a>
-            <a href="reading.php" class="nav-link active">書籍閱讀</a>
-            <a href="audio_manager.php" class="nav-link">資產管理</a>
-            <a href="textbook.php" class="nav-link">課本資料庫</a>
-            <a href="drill.php" class="nav-link">主題特訓</a>
-        </div>
-    </nav>
+    <?php include 'nav.php'; ?>
 
     <div class="container">
         <div class="header-panel">
