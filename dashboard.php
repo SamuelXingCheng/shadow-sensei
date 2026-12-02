@@ -125,20 +125,20 @@
 
         <div class="card" style="border-left: 4px solid var(--success-color);">
             <h2 class="card-header">課本一鍵生成</h2>
-            <div style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 14px;">拍一張句型頁、一張單字頁，直接生成同時練到本課句型和單字的跟讀句。只拍其中一張也可以。</div>
+            <div style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 14px;">選句型頁和單字頁的照片 (各可多張，最多 6 張)，直接生成同時練到本課句型和單字的跟讀句。只選其中一種也可以。</div>
             <form method="POST" id="textbookForm" onsubmit="return submitTextbookCombo()">
                 <input type="hidden" name="action" value="textbook_combo">
                 <input type="hidden" name="grammar_image" id="tbGrammarData">
                 <input type="hidden" name="vocab_image" id="tbVocabData">
                 <div class="flex-row" style="margin-bottom: 12px;">
                     <div class="form-group" style="flex: 1;">
-                        <label class="form-label">句型頁照片</label>
-                        <input type="file" accept="image/*" id="tbGrammarFile" class="input-control" style="background: white;" onchange="loadTextbookImage(this, 'tbGrammarData', 'tbGrammarStatus')">
+                        <label class="form-label">句型頁照片 (可多張)</label>
+                        <input type="file" accept="image/*" multiple id="tbGrammarFile" class="input-control" style="background: white;" onchange="loadTextbookImage(this, 'tbGrammarData', 'tbGrammarStatus')">
                         <div id="tbGrammarStatus" style="font-size: 0.8rem; color: var(--text-muted); margin-top: 4px;"></div>
                     </div>
                     <div class="form-group" style="flex: 1;">
-                        <label class="form-label">單字頁照片</label>
-                        <input type="file" accept="image/*" id="tbVocabFile" class="input-control" style="background: white;" onchange="loadTextbookImage(this, 'tbVocabData', 'tbVocabStatus')">
+                        <label class="form-label">單字頁照片 (可多張)</label>
+                        <input type="file" accept="image/*" multiple id="tbVocabFile" class="input-control" style="background: white;" onchange="loadTextbookImage(this, 'tbVocabData', 'tbVocabStatus')">
                         <div id="tbVocabStatus" style="font-size: 0.8rem; color: var(--text-muted); margin-top: 4px;"></div>
                     </div>
                 </div>

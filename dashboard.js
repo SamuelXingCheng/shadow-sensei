@@ -273,41 +273,62 @@ async function processMultipleImages(input) {
     progress.innerHTML = `<span style="color:var(--success-color);">✅ ${files.length} 張圖片批次辨識完成！請選擇書籍名稱後點擊「開始解析並寫入」。</span>`;
 }
 // ===== 課本一鍵生成 =====
-// 手機照片常常好幾 MB，先在瀏覽器縮小成最長邊 1600px 的 JPEG，避免超過伺服器上傳上限
-function loadTextbookImage(input, targetId, statusId) {
+// 手機照片常常好幾 MB，先在瀏覽器縮小成最長邊 1400px 的 JPEG，避免超過伺服器上傳上限
+function shrinkImageFile(file) {
+    return new Promise(resolve => {
+        const reader = new FileReader();
+        reader.onload = e => {
+            const img = new Image();
+            img.onload = () => {
+                const maxSide = 1400;
+                const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+                const canvas = document.createElement('canvas');
+                canvas.width = Math.round(img.width * scale);
+                canvas.height = Math.round(img.height * scale);
+                canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+                resolve(canvas.toDataURL('image/jpeg', 0.8));
+            };
+            // 瀏覽器無法解碼 (例如部分 HEIC)，就直接送原檔
+            img.onerror = () => resolve(e.target.result);
+            img.src = e.target.result;
+        };
+        reader.onerror = () => resolve(null);
+        reader.readAsDataURL(file);
+    });
+}
+
+async function loadTextbookImage(input, targetId, statusId) {
     const target = document.getElementById(targetId);
     const status = document.getElementById(statusId);
     target.value = '';
-    if (!input.files || !input.files[0]) { status.innerText = ''; return; }
+    if (!input.files || input.files.length === 0) { status.innerText = ''; return; }
 
-    const file = input.files[0];
+    // 依檔名數字排序，讓頁面順序正確
+    const files = Array.from(input.files).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    if (files.length > 6) {
+        alert('每一種照片最多 6 張，請分批處理。');
+        input.value = '';
+        status.innerText = '';
+        return;
+    }
     status.innerText = '處理圖片中...';
-    const reader = new FileReader();
-    reader.onload = e => {
-        const img = new Image();
-        img.onload = () => {
-            const maxSide = 1600;
-            const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
-            const canvas = document.createElement('canvas');
-            canvas.width = Math.round(img.width * scale);
-            canvas.height = Math.round(img.height * scale);
-            canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-            target.value = canvas.toDataURL('image/jpeg', 0.85);
-            status.innerText = '已準備好：' + file.name;
-        };
-        img.onerror = () => {
-            // 瀏覽器無法解碼 (例如部分 HEIC)，就直接送原檔
-            target.value = e.target.result;
-            status.innerText = '已準備好 (原始檔)：' + file.name;
-        };
-        img.src = e.target.result;
-    };
-    reader.readAsDataURL(file);
+    const results = [];
+    for (const f of files) {
+        const dataUrl = await shrinkImageFile(f);
+        if (dataUrl) results.push(dataUrl);
+    }
+    target.value = JSON.stringify(results);
+    status.innerText = `已準備好 ${results.length} 張：` + files.map(f => f.name).join('、');
 }
 
 function submitTextbookCombo() {
     const g = document.getElementById('tbGrammarData').value;
     const v = document.getElementById('tbVocabData').value;
+    const busy = ['tbGrammarStatus', 'tbVocabStatus'].some(id => document.getElementById(id).innerText === '處理圖片中...');
+    if (busy) {
+        alert('照片還在處理中，請稍等一下再按。');
+        return false;
+    }
     if (!g && !v) {
         alert('請至少選擇一張句型頁或單字頁的照片。');
         return false;

@@ -201,18 +201,36 @@ PROMPT;
         $langName = ($langCode === 'en') ? '英文' : '日文';
         $generateCount = max(1, min(20, intval($generateCount)));
 
+        // 圖片參數可傳單張 ['mime'=>..,'data'=>..] 或多張陣列
+        $normalize = function ($imgs) {
+            if (empty($imgs)) return [];
+            return isset($imgs['data']) ? [$imgs] : array_values($imgs);
+        };
+        $grammarImages = $normalize($grammarImage);
+        $vocabImages = $normalize($vocabImage);
+
         $parts = [];
         $sourceDesc = [];
-        if (!empty($grammarImage)) {
-            $sourceDesc[] = "第一張圖片是【句型/文法頁】，請從中找出本課要學的句型。";
-            $parts[] = ["inlineData" => ["mimeType" => $grammarImage['mime'], "data" => $grammarImage['data']]];
+        $imgNo = 0;
+        // 依序編號圖片，讓 AI 知道哪幾張是句型頁、哪幾張是單字頁
+        $rangeText = function ($start, $count) {
+            return $count === 1 ? "第 {$start} 張圖片" : "第 {$start} 到第 " . ($start + $count - 1) . " 張圖片";
+        };
+        if (!empty($grammarImages)) {
+            $sourceDesc[] = $rangeText($imgNo + 1, count($grammarImages)) . "是【句型/文法頁】，請從中找出本課要學的句型。";
+            foreach ($grammarImages as $img) {
+                $parts[] = ["inlineData" => ["mimeType" => $img['mime'], "data" => $img['data']]];
+                $imgNo++;
+            }
         } elseif (trim($grammarText) !== '') {
             $sourceDesc[] = "【本課句型】(使用者已確認)：\n{$grammarText}";
         }
-        if (!empty($vocabImage)) {
-            $which = !empty($grammarImage) ? "第二張圖片" : "這張圖片";
-            $sourceDesc[] = "{$which}是【單字頁】，請從中找出本課的{$langName}單字 (忽略頁碼、插圖)。";
-            $parts[] = ["inlineData" => ["mimeType" => $vocabImage['mime'], "data" => $vocabImage['data']]];
+        if (!empty($vocabImages)) {
+            $sourceDesc[] = $rangeText($imgNo + 1, count($vocabImages)) . "是【單字頁】，請從中找出本課的{$langName}單字 (忽略頁碼、插圖)。";
+            foreach ($vocabImages as $img) {
+                $parts[] = ["inlineData" => ["mimeType" => $img['mime'], "data" => $img['data']]];
+                $imgNo++;
+            }
         } elseif (trim($vocabText) !== '') {
             $sourceDesc[] = "【本課單字】(使用者已確認)：\n{$vocabText}";
         }

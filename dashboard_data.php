@@ -222,8 +222,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     $grammarText = trim($_POST['grammar_text'] ?? '');
     $vocabText = trim($_POST['vocab_text_src'] ?? '');
     try {
-        $grammarImage = $parseImage($_POST['grammar_image'] ?? '');
-        $vocabImage = $parseImage($_POST['vocab_image'] ?? '');
+        // 前端送來的是 data URL 的 JSON 陣列 (可多張)；也相容單一 data URL
+        $parseImageList = function ($raw) use ($parseImage) {
+            $raw = trim($raw ?? '');
+            if ($raw === '') return [];
+            $list = json_decode($raw, true);
+            if (!is_array($list)) $list = [$raw];
+            $images = [];
+            foreach ($list as $item) {
+                $img = $parseImage(is_string($item) ? $item : '');
+                if ($img) $images[] = $img;
+            }
+            if (count($images) > 6) throw new Exception("每一種照片最多 6 張，請分批處理。");
+            return $images;
+        };
+        $grammarImage = $parseImageList($_POST['grammar_image'] ?? '');
+        $vocabImage = $parseImageList($_POST['vocab_image'] ?? '');
         $resultData = $aiService->generateFromTextbookPages($grammarImage, $vocabImage, $grammarText, $vocabText, $context, $generateCount, $customPrompt);
 
         // 記住辨識出的句型與單字 (純文字)，讓「重新執行」不用再傳一次圖片，也可以手動修正
