@@ -46,7 +46,8 @@ if ($currentLessonId > 0) {
             FROM sentences s 
             LEFT JOIN user_progress u ON s.id = u.sentence_id AND u.review_mode = 'speaking' AND u.user_id = ?
             WHERE s.lesson_id = ? AND s.target_lang = ?
-            AND NOT EXISTS (SELECT 1 FROM sentence_archives sa WHERE sa.sentence_id = s.id AND sa.user_id = ?)
+            -- 逐句特訓以口說練習為主 (熟練度也看口說)，所以排除在「口說」模式封存的句子
+            AND NOT EXISTS (SELECT 1 FROM sentence_archives sa WHERE sa.sentence_id = s.id AND sa.user_id = ? AND sa.review_mode = 'speaking')
             ORDER BY {$orderSql}
         ");
         $stmt->execute([CURRENT_USER_ID, $currentLessonId, CURRENT_LANG, CURRENT_USER_ID]);

@@ -217,6 +217,7 @@ CREATE TABLE `sentences` (
 CREATE TABLE `sentence_archives` (
   `user_id` int NOT NULL COMMENT '封存者 ID (1=老公, 2=老婆)',
   `sentence_id` int NOT NULL COMMENT '關聯至 sentences 表',
+  `review_mode` enum('listening','speaking','output','fsi') COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '在哪個模式封存',
   `archived_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP COMMENT '封存時間'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -420,7 +421,7 @@ ALTER TABLE `users`
 -- 資料表索引 `sentence_archives`
 --
 ALTER TABLE `sentence_archives`
-  ADD PRIMARY KEY (`user_id`,`sentence_id`),
+  ADD PRIMARY KEY (`user_id`,`sentence_id`,`review_mode`),
   ADD KEY `sentence_id` (`sentence_id`);
 
 --

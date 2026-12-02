@@ -153,6 +153,7 @@ function skipCard(e) {
 
 // 🗄️ 封存句子：太簡單的句子封存後不再出現在練習中 (可到「句子管理」取消封存)
 let lastArchivedId = null;
+const ARCHIVE_MODE_NAMES = { listening: '聽力', speaking: '口說', output: '輸出', fsi: 'FSI' };
 let archiveToastTimer = null;
 
 function showArchiveToast(text, showUndo) {
@@ -169,6 +170,7 @@ function postArchive(action, sentenceId) {
     const formData = new FormData();
     formData.append('action', action);
     formData.append('sentence_id', sentenceId);
+    formData.append('mode', AppConfig.currentMode);
     return fetch('archive_api.php', { method: 'POST', body: formData }).then(r => r.json());
 }
 
@@ -180,7 +182,7 @@ function archiveCard(e) {
     postArchive('archive', s.id).then(res => {
         if (res.success) {
             lastArchivedId = s.id;
-            showArchiveToast('已封存，之後不會再出現在練習中', true);
+            showArchiveToast(`已在${ARCHIVE_MODE_NAMES[AppConfig.currentMode] || ''}模式封存，之後不會再出現`, true);
         } else {
             showArchiveToast('封存失敗：' + (res.error || '未知錯誤'), false);
         }

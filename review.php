@@ -409,7 +409,7 @@
 
         <div class="skip-panel" id="skip-panel">
             <button class="btn-skip" onclick="skipCard(event)">跳過此題 (不計入紀錄)</button>
-            <button class="btn-skip btn-archive" onclick="archiveCard(event)" title="封存後不再出現在練習中，可到「句子管理」取消封存">太簡單，封存這句</button>
+            <button class="btn-skip btn-archive" onclick="archiveCard(event)" title="只封存目前這個模式，其他模式照常出現。可到「句子管理」取消封存">太簡單，在<?= $modeNameTw ?>模式封存這句</button>
         </div>
     </div>
     <div class="archive-toast" id="archive-toast">

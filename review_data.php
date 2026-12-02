@@ -220,8 +220,9 @@ if ($currentMode === 'listening') {
     $prereqSql = " AND s.is_drill = 1 ";
 }
 
-// 排除目前使用者已封存的句子 (太簡單的句子不再出現，本課進度/待複習數也不計入)
-$prereqSql .= " AND NOT EXISTS (SELECT 1 FROM sentence_archives sa WHERE sa.sentence_id = s.id AND sa.user_id = " . (int)CURRENT_USER_ID . ") ";
+// 排除目前使用者在「這個模式」封存的句子 (太簡單的句子不再出現，本課進度/待複習數也不計入)
+// $currentMode 已經過白名單檢查，可以直接放進 SQL
+$prereqSql .= " AND NOT EXISTS (SELECT 1 FROM sentence_archives sa WHERE sa.sentence_id = s.id AND sa.user_id = " . (int)CURRENT_USER_ID . " AND sa.review_mode = '{$currentMode}') ";
 
 try {
     // 1. 本課總句數

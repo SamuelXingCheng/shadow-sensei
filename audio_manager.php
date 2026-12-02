@@ -90,15 +90,19 @@ if ($fsiFilter === 'base') {
 }
 
 // 新增：封存狀態篩選 (封存是每個使用者各自的)
+// 封存是分模式的：聽力封存了，口說還是會出現
+$archiveModeNames = ['listening' => '聽力', 'speaking' => '口說', 'output' => '輸出', 'fsi' => 'FSI'];
 $archiveFilter = $_GET['archive_filter'] ?? 'all';
-if (!in_array($archiveFilter, ['all', 'active', 'archived'], true)) {
+if ($archiveFilter !== 'all' && $archiveFilter !== 'any' && !isset($archiveModeNames[$archiveFilter])) {
     $archiveFilter = 'all';
 }
 $archiveFilterSql = "";
-if ($archiveFilter === 'active') {
-    $archiveFilterSql = " AND sa.sentence_id IS NULL ";
-} elseif ($archiveFilter === 'archived') {
-    $archiveFilterSql = " AND sa.sentence_id IS NOT NULL ";
+$archiveUid = (int)CURRENT_USER_ID;
+if ($archiveFilter === 'any') {
+    $archiveFilterSql = " AND EXISTS (SELECT 1 FROM sentence_archives sa2 WHERE sa2.sentence_id = s.id AND sa2.user_id = {$archiveUid}) ";
+} elseif ($archiveFilter !== 'all') {
+    // $archiveFilter 已經過白名單檢查
+    $archiveFilterSql = " AND EXISTS (SELECT 1 FROM sentence_archives sa2 WHERE sa2.sentence_id = s.id AND sa2.user_id = {$archiveUid} AND sa2.review_mode = '{$archiveFilter}') ";
 }
 
 $sortOption = $_GET['sort'] ?? 'id_desc';
@@ -116,9 +120,8 @@ try {
         (SELECT MAX(ease_factor) FROM user_progress WHERE sentence_id = s.id AND review_mode = 'speaking') as speak_score,
         -- 新增：檢查是否有其他卡片的 base_sentence 是這句話的純文字，回傳 1 或 0
         (SELECT COUNT(*) FROM sentences WHERE base_sentence = s.jp_plain AND target_lang = ?) as has_fsi_drills,
-        (sa.sentence_id IS NOT NULL) as is_archived
+        (SELECT GROUP_CONCAT(sa.review_mode) FROM sentence_archives sa WHERE sa.sentence_id = s.id AND sa.user_id = ?) as archived_modes
         FROM sentences s 
-        LEFT JOIN sentence_archives sa ON sa.sentence_id = s.id AND sa.user_id = ?
         WHERE s.target_lang = ? 
         {$lessonFilterSql} 
         {$fsiFilterSql} 
@@ -244,7 +247,7 @@ foreach ($sentences as $s) {
         'is_drill' => $s['is_drill'],
         'drill_cue' => $s['drill_cue'],
         'has_fsi_drills' => $s['has_fsi_drills'],
-        'is_archived' => (bool)$s['is_archived']
+        'archived_modes' => array_values(array_intersect(array_keys($archiveModeNames), explode(',', (string)$s['archived_modes'])))
     ];
 }
 
@@ -310,9 +313,8 @@ $totalNeeds = $localCacheCount + count($missingTasks);
         .progress-fill { height: 100%; background: var(--success-color); width: 0%; transition: width 0.3s ease; }
         .log-box { margin-top: 16px; background: #091e42; color: #36b37e; font-family: monospace; font-size: 0.85rem; padding: 12px; border-radius: 4px; height: 120px; overflow-y: auto; }
 
-        .archived-badge { display: inline-block; padding: 4px 8px; border-radius: 4px; font-size: 0.8rem; font-weight: 700; color: var(--text-muted); background: var(--light-bg-1); border: 1px dashed var(--text-muted); margin: 0 0 8px 6px; }
-        .btn-archive-toggle { background: var(--card-bg); color: var(--text-main); border: 1px solid var(--border-color); }
-        .btn-archive-toggle[data-archived="1"] { background: var(--light-bg-1); color: var(--primary-color); border-color: var(--primary-color); }
+        .archived-badge { display: inline-block; padding: 4px 8px; border-radius: 4px; font-size: 0.8rem; font-weight: 700; color: var(--text-muted); background: var(--light-bg-1); border: 1px dashed var(--text-muted); margin: 0 0 8px 6px; cursor: pointer; font-family: inherit; }
+        .archived-badge:hover { color: var(--danger-color); border-color: var(--danger-color); }
         .score-badge { display: inline-block; padding: 4px 8px; border-radius: 4px; font-size: 0.8rem; font-weight: 700; color: white; margin-bottom: 8px; }
         .score-high { background: var(--success-color); }
         .score-mid { background: var(--btn-hard); }
@@ -457,8 +459,10 @@ $totalNeeds = $localCacheCount + count($missingTasks);
                         <label style="font-size: 0.85rem; font-weight: 600; color: var(--text-muted); display: block; margin-bottom: 6px;">封存狀態</label>
                         <select name="archive_filter" class="input-control">
                             <option value="all" <?= $archiveFilter === 'all' ? 'selected' : '' ?>>全部顯示</option>
-                            <option value="active" <?= $archiveFilter === 'active' ? 'selected' : '' ?>>僅顯示練習中</option>
-                            <option value="archived" <?= $archiveFilter === 'archived' ? 'selected' : '' ?>>僅顯示已封存</option>
+                            <option value="any" <?= $archiveFilter === 'any' ? 'selected' : '' ?>>任一模式已封存</option>
+                            <?php foreach ($archiveModeNames as $modeKey => $modeLabel): ?>
+                                <option value="<?= $modeKey ?>" <?= $archiveFilter === $modeKey ? 'selected' : '' ?>>在<?= $modeLabel ?>模式封存</option>
+                            <?php endforeach; ?>
                         </select>
                     </div>
 
@@ -554,7 +558,9 @@ $totalNeeds = $localCacheCount + count($missingTasks);
                             </td>
                             <td data-label="內容">
                                 <div class="score-badge <?= $badgeClass ?>"><?= $scoreText ?></div>
-                                <div class="archived-badge" id="archived-badge-<?= $row['id'] ?>" style="<?= $row['is_archived'] ? '' : 'display: none;' ?>">已封存 (不會出現在練習中)</div>
+                                <?php foreach ($row['archived_modes'] as $am): ?>
+                                    <button type="button" class="archived-badge" title="點一下取消這個模式的封存" onclick="unarchiveMode(<?= $row['id'] ?>, '<?= $am ?>', this)">已封存：<?= $archiveModeNames[$am] ?> ✕</button>
+                                <?php endforeach; ?>
                                 
                                 <?php if (isset($row['is_drill']) && $row['is_drill'] == 1): ?>
                                     <div style="background: #e9f2ff; color: #0052cc; padding: 2px 6px; border-radius: 4px; font-size: 0.75rem; font-weight: 600; margin-bottom: 8px; display: inline-block;">
@@ -606,7 +612,6 @@ $totalNeeds = $localCacheCount + count($missingTasks);
 
                                     <?php endif; ?>
                                     
-                                    <button type="button" class="btn btn-sm btn-archive-toggle" data-archived="<?= $row['is_archived'] ? '1' : '0' ?>" onclick="toggleArchive(<?= $row['id'] ?>, this)"><?= $row['is_archived'] ? '取消封存' : '封存' ?></button>
                                     <button type="button" class="btn btn-danger btn-sm" onclick="deleteSentence(<?= $row['id'] ?>)">刪除</button>
                                 </div>
                             </td>
@@ -814,25 +819,21 @@ $totalNeeds = $localCacheCount + count($missingTasks);
             setTimeout(() => { window.location.reload(); }, 2000);
         }
 
-        // 封存 / 取消封存 (不重新整理頁面，直接更新按鈕與標籤)
-        async function toggleArchive(id, btn) {
-            const isArchived = btn.dataset.archived === '1';
+        // 取消某個模式的封存 (點「已封存：聽力 ✕」標籤，不重新整理頁面)
+        async function unarchiveMode(id, mode, badge) {
             const formData = new FormData();
-            formData.append('action', isArchived ? 'unarchive' : 'archive');
+            formData.append('action', 'unarchive');
             formData.append('sentence_id', id);
-            btn.disabled = true;
+            formData.append('mode', mode);
+            badge.disabled = true;
             try {
                 const res = await fetch('archive_api.php', { method: 'POST', body: formData });
                 const data = await res.json();
                 if (!data.success) throw new Error(data.error || '未知錯誤');
-                const nowArchived = !isArchived;
-                btn.dataset.archived = nowArchived ? '1' : '0';
-                btn.innerText = nowArchived ? '取消封存' : '封存';
-                document.getElementById('archived-badge-' + id).style.display = nowArchived ? '' : 'none';
+                badge.remove();
             } catch (err) {
                 alert('操作失敗：' + err.message);
-            } finally {
-                btn.disabled = false;
+                badge.disabled = false;
             }
         }
 
