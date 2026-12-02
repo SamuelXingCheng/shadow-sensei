@@ -40,3 +40,5 @@ Thumbs.db
 *.njsproj
 *.sln
 *.sw?
+# 課本資料庫的原始照片
+textbook_pages/

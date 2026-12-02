@@ -238,6 +238,65 @@ PROMPT;
     }
 
     /**
+     * 課本資料庫：把單字頁或文法頁整理成正式清單 (不造句)
+     * $images 為 [['mime'=>..,'data'=>..], ...]；$pageType 為 'vocab' 或 'grammar'
+     */
+    public function extractTextbookLibrary($images, $pageType) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        if (empty($images)) throw new Exception("請至少選擇一張照片。");
+
+        $langCode = defined('CURRENT_LANG') ? CURRENT_LANG : 'ja';
+        $langName = ($langCode === 'en') ? '英文' : '日文';
+
+        $parts = [];
+        foreach ($images as $img) {
+            $parts[] = ["inlineData" => ["mimeType" => $img['mime'], "data" => $img['data']]];
+        }
+        $count = count($images);
+
+        if ($pageType === 'vocab') {
+            $verbRule = ($langCode === 'en')
+                ? "verb_group 與 dict_form 一律填 null。"
+                : "動詞要填 verb_group (1=五段/第一類、2=一段/第二類、3=サ變・カ變/第三類，整數) 與 dict_form (辭書形，例如「書きます」→「書く」)；非動詞兩者填 null。";
+            $prompt = <<<PROMPT
+你是一位{$langName}教材整理助手。以下 {$count} 張圖片都是課本的【單字頁】，請完整、照順序列出頁面上所有{$langName}單字，只做整理，不要造句。
+
+【規則】
+1. word 照課本上的寫法 (有漢字就寫漢字；課本寫ます形就照寫ます形)。忽略頁碼、標題、插圖說明。
+2. reading 填假名讀音 (英文留空字串)；meaning 填繁體中文意思，簡短即可。
+3. part_of_speech 只能是：名詞、動詞、い形容詞、な形容詞、副詞、其他。
+4. {$verbRule}
+5. 同一個單字不要重複列出。所有欄位都是純文字，不要 HTML、不要表情符號。
+6. 嚴格回傳 JSON 物件。
+
+【JSON 結構】
+{
+  "vocab": [{"word": "書きます", "reading": "かきます", "meaning": "寫", "part_of_speech": "動詞", "verb_group": 1, "dict_form": "書く"}]
+}
+PROMPT;
+        } else {
+            $prompt = <<<PROMPT
+你是一位{$langName}教材整理助手。以下 {$count} 張圖片都是課本的【文法/句型頁】，請找出本課要學的每一個句型，只做整理，不要自己造新的例句。
+
+【規則】
+1. pattern 寫成簡短公式，例如「V て ください」「V ないで ください」「N を ください」。同一個句型不要重複列出。
+2. meaning：用繁體中文簡短說明這個句型的意思和用法。
+3. connection：接續方式，例如「動詞て形 + ください」。沒有特別規則可留空字串。
+4. example_jp / example_tw：抄一句課本上的例句與繁體中文翻譯；課本沒有例句就留空字串。
+5. 所有欄位都是純文字，不要 HTML、不要表情符號。
+6. 嚴格回傳 JSON 物件。
+
+【JSON 結構】
+{
+  "grammar": [{"pattern": "V て ください", "meaning": "請(對方)做某事", "connection": "動詞て形 + ください", "example_jp": "ここに名前を書いてください。", "example_tw": "請在這裡寫名字。"}]
+}
+PROMPT;
+        }
+
+        return $this->callGeminiApi($prompt, $parts);
+    }
+
+    /**
      * 課本一鍵生成：句型頁 + 單字頁 → 同時涵蓋句型與單字的跟讀句
      * 可傳入圖片 (第一次生成)，或傳入先前辨識出的文字 (重新執行時不用再傳圖片)
      */
