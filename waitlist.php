@@ -1,5 +1,6 @@
 <?php
 require_once 'db.php';
+require_once 'library_check_lib.php';
 
 $successMessage = null;
 $errorMessage = null;
@@ -24,6 +25,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             }
 
             if (!is_numeric($lessonId)) throw new Exception("無效的課程 ID。");
+
+            // 目標課程的課本單字，用來把 AI 標的單字對應到課本單字（還沒建標記表就略過）
+            $lessonVocab = [];
+            $tagStmt = null;
+            try {
+                $lv = $pdo->prepare("SELECT * FROM lesson_vocab WHERE lesson_id = ?");
+                $lv->execute([$lessonId]);
+                $lessonVocab = $lv->fetchAll();
+                $tagStmt = $pdo->prepare("INSERT IGNORE INTO sentence_vocab_tags (sentence_id, word, lesson_vocab_id, source) VALUES (?, ?, ?, 'generate')");
+                $pdo->query("SELECT 1 FROM sentence_vocab_tags LIMIT 1");
+            } catch (PDOException $e) {
+                $tagStmt = null;
+            }
+            $tagSentence = function ($sentenceId, array $words) use ($tagStmt, $lessonVocab) {
+                if (!$tagStmt) return;
+                foreach ($words as $w) {
+                    $w = mb_substr(trim((string)$w), 0, 100);
+                    if ($w === '') continue;
+                    $tagStmt->execute([$sentenceId, $w, lcResolveVocabId($w, $lessonVocab)]);
+                }
+            };
 
             $sortQuery = $pdo->prepare("SELECT MAX(sort_order) FROM sentences WHERE lesson_id = ?");
             $sortQuery->execute([$lessonId]);
@@ -54,12 +76,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 // 處理衍生練習句
                 $practiceSentences = json_decode($waitlistItem['practice_sentences'], true);
                 if (is_array($practiceSentences)) {
+                    $batchIds = [];
+                    $batchWords = [];
                     foreach ($practiceSentences as $ps) {
                         $currentMaxSort += 10;
                         $insertStmt->execute([
                             $lessonId, CURRENT_LANG, $ps['jp_plain'], $ps['jp_html'],
                             $ps['tw'], $aiExplanation, $currentMaxSort
                         ]);
+                        $newId = (int)$pdo->lastInsertId();
+                        if (!empty($ps['words'])) {
+                            $tagSentence($newId, (array)$ps['words']); // AI 標的這一句用到的單字
+                        } elseif (!empty($ps['batch_words'])) {
+                            $batchIds[$newId] = ['text' => (string)$ps['jp_plain'], 'kana' => lcKanaText($ps['jp_html'] ?? '', $ps['jp_plain'])];
+                            $batchWords = (array)$ps['batch_words'];
+                        }
+                    }
+                    // 舊格式只有整組的已用單字：文字找得到的標在那一句，找不到的標在整組每一句
+                    foreach ($batchWords as $w) {
+                        $vid = lcResolveVocabId($w, $lessonVocab);
+                        $row = null;
+                        foreach ($lessonVocab as $lvRow) if ((int)$lvRow['id'] === $vid) $row = $lvRow;
+                        $hit = [];
+                        if ($row) {
+                            $row['keys'] = lcVocabKeys($row); $row['rkeys'] = lcReadingKeys($row);
+                            foreach ($batchIds as $sid => $st) if (lcHasVocab($st, $row)) $hit[] = $sid;
+                        }
+                        foreach ($hit ?: array_keys($batchIds) as $sid) $tagSentence($sid, [$w]);
                     }
                 }
 

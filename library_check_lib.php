@@ -212,6 +212,33 @@ function lcReadingKeys(array $v) {
 }
 
 // 單字有沒有出現在這一句：$s 需要 text（jp_plain）與 kana（假名版本）
+// 有 AI 標記時：AI 用某一課單字表檢查過的句子，那一課的單字只看標記；其他情況標記和文字比對任一個有就算
 function lcHasVocab(array $s, array $v) {
+    foreach ($s['tags'] ?? [] as $tag) {
+        if ($tag['vid'] !== null && (int)$tag['vid'] === (int)($v['id'] ?? 0)) return true;
+        if ($tag['vid'] === null && $tag['word'] !== '' && lcTagMatches($tag['word'], $v)) return true;
+    }
+    // AI 檢查過「這個單字所屬的那一課」的單字表，就只信 AI（避免「去年」被算成「年」）
+    if (!empty($s['checked']) && in_array((int)($v['lesson_id'] ?? 0), $s['checked'], true)) return false;
     return lcContainsAny($s['text'], $v['keys']) || lcContainsAny($s['kana'] ?? '', $v['rkeys'] ?? []);
+}
+
+// AI 標的單字（照課本寫法，有時是辭書形）是不是這個課本單字
+function lcTagMatches($tagWord, array $v) {
+    $t = lcCleanWord($tagWord);
+    if ($t === '') return false;
+    $w = lcCleanWord($v['word']);
+    $r = lcCleanWord($v['reading'] ?? '');
+    if ($t === $w || ($r !== '' && $t === $r) || $t === (string)$v['word']) return true;
+    if (!empty($v['dict_form']) && $t === lcCleanWord($v['dict_form'])) return true;
+    // 例如課本「書きます」、AI 寫「書く」：比對動詞、形容詞的語幹
+    foreach (lcVocabKeys($v) as $k) if (mb_strlen($k) >= 2 || lcHasKanji($k)) { if (mb_strpos($t, $k) === 0) return true; }
+    return false;
+}
+
+// 在一組課本單字裡找 AI 標的單字是哪一個，找不到回傳 null
+function lcResolveVocabId($tagWord, array $vocabRows) {
+    foreach ($vocabRows as $v) if (lcCleanWord($tagWord) === lcCleanWord($v['word'])) return (int)$v['id'];
+    foreach ($vocabRows as $v) if (lcTagMatches($tagWord, $v)) return (int)$v['id'];
+    return null;
 }

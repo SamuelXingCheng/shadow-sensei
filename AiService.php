@@ -160,7 +160,7 @@ PROMPT;
 2. 分散配置：如果單字庫中有互斥或同類的詞（例如多個不同的時間點、多種交通工具、多個人物），請務必將它們「分散」到不同的獨立句子中。每句話安插 1~3 個目標單字即可。
 {$countRule}
 4. 單句原則：`practice_sentences` 陣列中的每一筆資料，必須是「單一獨立的句子」，只能包含一個句號（。或 .），嚴禁將兩句以上的話寫在同一個項目中！
-5. 詞彙檢查：請確實核對清單，並在 `usage_analysis` 欄位中分別列出「已成功使用」與「未能涵蓋」的單字。若為了保持語意自然而必須捨棄某些單字，這是允許的。
+5. 詞彙檢查：請確實核對清單，並在 `usage_analysis` 欄位中分別列出「已成功使用」與「未能涵蓋」的單字；每一句的 `words` 欄位也要列出該句用到的清單單字（照清單原寫法）。若為了保持語意自然而必須捨棄某些單字，這是允許的。
 6. 絕對不要在回傳內容中使用任何表情符號。
 7. JSON的 key 必須維持系統要求的原命名（如 jp_html, jp_plain 等），但內容請確實填入【{$langName}】。
 {$extraRule}
@@ -182,7 +182,7 @@ PROMPT;
     "missed_words": ["未用到的單字1"]
   },
   "practice_sentences": [
-    {"jp_html": "含 HTML 的單一{$langName}句子1", "jp_plain": "純文字單一{$langName}句子1", "tw": "中文翻譯1"}
+    {"jp_html": "含 HTML 的單一{$langName}句子1", "jp_plain": "純文字單一{$langName}句子1", "tw": "中文翻譯1", "words": ["這一句用到的清單單字，照單字清單上的原寫法"]}
   ]
 }
 PROMPT;
@@ -382,6 +382,7 @@ PROMPT;
 4. 動詞、形容詞要依句型正確變化 (例如て形、ない形)，並符合母語人士的自然說法。
 5. 每一筆練習句只能是一個獨立的句子，簡短好跟讀。
 6. 每一筆練習句的 pattern 欄位，填上它使用的句型公式 (要和 extracted_patterns 的寫法一致)。
+6-1. 每一筆練習句的 words 欄位，列出這一句用到的單字清單單字，照清單上的原寫法 (動詞變化後也照清單原寫法列)。
 7. 不要使用任何表情符號。JSON 的 key 必須維持下方命名 (jp_html / jp_plain 等)，內容填入{$langName}。
 {$extraRule}
 
@@ -404,7 +405,7 @@ PROMPT;
     "missed_words": ["未用到的單字"]
   },
   "practice_sentences": [
-    {"jp_html": "含 HTML 的句子1", "jp_plain": "純文字句子1", "tw": "中文翻譯1", "pattern": "使用的句型公式"}
+    {"jp_html": "含 HTML 的句子1", "jp_plain": "純文字句子1", "tw": "中文翻譯1", "pattern": "使用的句型公式", "words": ["這一句用到的清單單字，照單字清單上的原寫法"]}
   ]
 }
 PROMPT;
@@ -622,6 +623,49 @@ PROMPT;
     /**
      * 底層共用的 API 呼叫方法 (處理純文字 prompt)
      */
+    /**
+     * 句庫健檢：請 AI 判斷每一句用到課本單字表的哪些單字（動詞、形容詞變化後也算）
+     * $sentences: [句子id => 日文]，$vocab: [單字id => "單字（讀音）意思"]
+     * 回傳 [句子id => [單字id, ...]]
+     */
+    public function tagSentenceVocab(array $sentences, array $vocab) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $vLines = [];
+        foreach ($vocab as $id => $w) $vLines[] = "{$id}: {$w}";
+        $sLines = [];
+        foreach ($sentences as $id => $t) $sLines[] = "{$id}: {$t}";
+        $vText = implode("\n", $vLines);
+        $sText = implode("\n", $sLines);
+        $prompt = <<<PROMPT
+你是日文老師。下面是一課的【單字表】和【句子】，請判斷每一句用到了單字表裡的哪些單字。
+
+判斷規則：
+1. 動詞、形容詞變化後也算用到（例如單字「書きます」，句子裡是「書いて」「書かない」都算）。
+2. 寫成漢字或假名都算（「季節」和「きせつ」是同一個單字）。
+3. 單字表裡的「-時間」「-か月(間)」這類接尾詞，句子裡有「3時間」「2か月」就算。
+4. 只是字面上剛好包含、但意思不同的不算（例如單字「年」(期間)，句子裡的「去年」不算）。
+5. 助詞、只有一個假名的項目（と、が）照意思判斷。
+
+【單字表】(編號: 單字)
+{$vText}
+
+【句子】(編號: 句子)
+{$sText}
+
+只回傳 JSON，不要說明：
+{"tags": [{"sentence_id": 句子編號, "vocab_ids": [用到的單字編號]}]}
+沒用到任何單字的句子 vocab_ids 給空陣列。
+PROMPT;
+        $res = $this->callGeminiApi($prompt);
+        $out = [];
+        foreach (($res['tags'] ?? []) as $row) {
+            $sid = (int)($row['sentence_id'] ?? 0);
+            if (!isset($sentences[$sid])) continue;
+            $out[$sid] = array_values(array_filter(array_map('intval', (array)($row['vocab_ids'] ?? [])), fn($id) => isset($vocab[$id])));
+        }
+        return $out;
+    }
+
     private function callGeminiApi($prompt, $extraParts = []) {
         $url = "https://generativelanguage.googleapis.com/v1beta/models/{$this->model}:generateContent?key=" . $this->apiKey;
         // $extraParts 可附加圖片等內容 (例如 ["inlineData" => [...]])，排在文字提示之後

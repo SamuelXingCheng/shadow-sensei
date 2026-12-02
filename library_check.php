@@ -32,6 +32,40 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             $pdo->commit();
             $message = "已搬移 {$moved} 句。複習進度跟著句子走，不會不見。";
+        } elseif ($action === 'ai_check') {
+            // 請 AI 逐句判斷這一課的句子用到這一課單字表的哪些單字
+            require_once 'AiService.php';
+            $lid = (int)($_POST['lesson_id'] ?? 0);
+            $vs = $pdo->prepare("SELECT v.id, v.word, v.reading, v.meaning FROM lesson_vocab v JOIN lessons l ON l.id = v.lesson_id WHERE v.lesson_id = ? AND l.target_lang = ?");
+            $vs->execute([$lid, CURRENT_LANG]);
+            $vmap = [];
+            foreach ($vs->fetchAll() as $v) $vmap[(int)$v['id']] = $v['word'] . ($v['reading'] && $v['reading'] !== $v['word'] ? "（{$v['reading']}）" : '') . ' ' . $v['meaning'];
+            $ss = $pdo->prepare("SELECT id, jp_plain FROM sentences WHERE lesson_id = ? AND target_lang = ? AND jp_plain <> ''");
+            $ss->execute([$lid, CURRENT_LANG]);
+            $smap = [];
+            foreach ($ss->fetchAll() as $r) $smap[(int)$r['id']] = $r['jp_plain'];
+            if (!$vmap) throw new Exception('這一課還沒有單字表。');
+            if (!$smap) throw new Exception('這一課還沒有句子。');
+            $ai = new AiService($config);
+            $wordOf = $pdo->prepare("SELECT word FROM lesson_vocab WHERE id = ?");
+            $del = $pdo->prepare("DELETE FROM sentence_vocab_tags WHERE sentence_id = ? AND (source = 'ai_check' OR word = ?)");
+            $ins = $pdo->prepare("INSERT IGNORE INTO sentence_vocab_tags (sentence_id, word, lesson_vocab_id, source) VALUES (?, ?, ?, 'ai_check')");
+            $words = [];
+            foreach ($vmap as $id => $_) { $wordOf->execute([$id]); $words[$id] = $wordOf->fetchColumn(); }
+            $done = 0;
+            foreach (array_chunk($smap, 60, true) as $chunk) {
+                $result = $ai->tagSentenceVocab($chunk, $vmap);
+                $pdo->beginTransaction();
+                foreach ($chunk as $sid => $_) {
+                    if (!array_key_exists($sid, $result)) continue; // AI 漏回的句子不動
+                    $del->execute([$sid, "__checked__:{$lid}"]);
+                    $ins->execute([$sid, "__checked__:{$lid}", null]);
+                    foreach ($result[$sid] as $vid) $ins->execute([$sid, $words[$vid], $vid]);
+                    $done++;
+                }
+                $pdo->commit();
+            }
+            $message = "AI 檢查完成：{$done} 句已標好用到哪些單字。";
         } elseif ($action === 'delete_many') {
             $ids = array_slice(array_filter(array_map('intval', (array)($_POST['sentence_ids'] ?? []))), 0, 200);
             $del = $pdo->prepare("DELETE FROM sentences WHERE id = ? AND target_lang = ?");
@@ -54,7 +88,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 // ===== 讀資料 =====
-$lessons = []; $books = []; $vocab = []; $grammar = []; $sentences = []; $progress = []; $pending = [];
+$lessons = []; $books = []; $vocab = []; $grammar = []; $sentences = []; $progress = []; $pending = []; $tagsReady = false;
 try {
     $s = $pdo->prepare("SELECT id, title FROM textbooks WHERE target_lang = ? ORDER BY id");
     $s->execute([CURRENT_LANG]);
@@ -82,6 +116,19 @@ try {
         $sentences[(int)$r['id']] = $r;
     }
 
+    // AI 標的「這句用到哪些課本單字」（還沒執行 migration 時略過）
+    try {
+        foreach ($pdo->query("SELECT sentence_id, word, lesson_vocab_id FROM sentence_vocab_tags")->fetchAll() as $t) {
+            $sid = (int)$t['sentence_id'];
+            if (!isset($sentences[$sid])) continue;
+            if (strpos($t['word'], '__checked__:') === 0) { $sentences[$sid]['checked'][] = (int)substr($t['word'], 12); continue; }
+            $sentences[$sid]['tags'][] = ['word' => $t['word'], 'vid' => $t['lesson_vocab_id'] !== null ? (int)$t['lesson_vocab_id'] : null];
+        }
+        $tagsReady = true;
+    } catch (PDOException $e) {
+        $tagsReady = false;
+    }
+
     // 待歸檔清單裡還沒打包進課程的句子（補句後要先打包，才會算進課程）
     $s = $pdo->prepare("SELECT original_input, translated_jp_plain, translated_jp_html, practice_sentences FROM waitlist WHERE status = 0 AND target_lang = ?");
     $s->execute([CURRENT_LANG]);
@@ -90,7 +137,9 @@ try {
             $pending[] = ['text' => $w['translated_jp_plain'], 'kana' => lcKanaText($w['translated_jp_html'], $w['translated_jp_plain'])];
         }
         foreach ((array)json_decode((string)$w['practice_sentences'], true) as $ps) {
-            if (!empty($ps['jp_plain'])) $pending[] = ['text' => $ps['jp_plain'], 'kana' => lcKanaText($ps['jp_html'] ?? '', $ps['jp_plain'])];
+            if (empty($ps['jp_plain'])) continue;
+            $tags = array_map(fn($x) => ['word' => (string)$x, 'vid' => null], (array)($ps['words'] ?? $ps['batch_words'] ?? []));
+            $pending[] = ['text' => $ps['jp_plain'], 'kana' => lcKanaText($ps['jp_html'] ?? '', $ps['jp_plain']), 'tags' => $tags];
         }
     }
 
@@ -307,6 +356,21 @@ $pct = fn($a, $b) => $b ? round($a / $b * 100) : null;
             </select>
             <span class="hint">這一課有 <?= $cov['count'] ?> 句</span>
         </form>
+        <?php
+        $checkedN = 0;
+        foreach ($byLesson[$selLesson] ?? [] as $sid) if (in_array($selLesson, $sentences[$sid]['checked'] ?? [], true)) $checkedN++;
+        ?>
+        <div style="margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-color);">
+        <?php if (!$tagsReady): ?>
+            <div class="hint">想讓比對更準：到 phpMyAdmin 執行 <code>migrations/2026-12-03_add_sentence_vocab_tags.sql</code>，之後產生的句子會記住 AI 標的單字，也可以請 AI 檢查整課。</div>
+        <?php else: ?>
+            <form method="post" action="?tab=coverage&lesson=<?= $selLesson ?>" onsubmit="this.querySelector('button').disabled = true; this.querySelector('button').innerText = 'AI 檢查中…';" style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+                <input type="hidden" name="action" value="ai_check"><input type="hidden" name="lesson_id" value="<?= $selLesson ?>">
+                <button class="btn btn-ghost">請 AI 檢查這一課</button>
+                <span class="hint">AI 已檢查 <?= $checkedN ?> / <?= $cov['count'] ?> 句。文字比對會漏掉動詞變化、也會把「去年」算成「年」，AI 檢查過的句子改用 AI 的判斷。新產生的句子會自動帶 AI 標記。</span>
+            </form>
+        <?php endif; ?>
+        </div>
     </div>
 
     <?php

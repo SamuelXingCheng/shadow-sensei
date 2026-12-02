@@ -14,6 +14,7 @@
 -- 2026-12-02 另套用 migrations/2026-12-02_add_textbook_library.sql（課本資料庫：textbooks 等四張表附在檔案最後，lessons 多了 textbook_id）。
 -- 2026-12-03 另套用 migrations/2026-12-03_add_review_logs.sql（作答紀錄表，附在檔案最後）。
 -- 2026-12-03 另套用 migrations/2026-12-03_add_drill_logs.sql（主題特訓作答紀錄表，附在檔案最後）。
+-- 2026-12-03 另套用 migrations/2026-12-03_add_sentence_vocab_tags.sql（句子用到哪些課本單字，附在檔案最後）。
 --
 -- 之後若在主機上改了資料表結構，請重新匯出覆蓋這份檔案，保持一致。
 -- =====================================================================
@@ -692,6 +693,20 @@ CREATE TABLE IF NOT EXISTS `drill_logs` (
   PRIMARY KEY (`id`),
   KEY `user_topic_time` (`user_id`, `topic`, `created_at`),
   KEY `item_key` (`item_key`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 句子用到哪些課本單字（2026-12-03 新增，見 migrations/2026-12-03_add_sentence_vocab_tags.sql）
+CREATE TABLE IF NOT EXISTS `sentence_vocab_tags` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `sentence_id` int NOT NULL COMMENT '關聯至 sentences 表',
+  `word` varchar(100) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT 'AI 標的單字（照課本單字表寫法）',
+  `lesson_vocab_id` int DEFAULT NULL COMMENT '對應到的課本單字 (lesson_vocab.id)，對不到時為 NULL',
+  `source` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'generate' COMMENT 'generate=產生句子時標的, ai_check=句庫健檢 AI 檢查',
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `sentence_word` (`sentence_id`, `word`),
+  KEY `lesson_vocab_id` (`lesson_vocab_id`),
+  CONSTRAINT `sentence_vocab_tags_ibfk_1` FOREIGN KEY (`sentence_id`) REFERENCES `sentences` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 COMMIT;

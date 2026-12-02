@@ -183,6 +183,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             throw new Exception("請至少保留一句要存入的句子！");
         }
 
+        // 每句沒有自己的 words（舊格式）時，記下這一組 AI 標的已用單字，打包歸檔時用來標記句子用到哪些課本單字
+        $batchUsedWords = safeParseJsonArray($_POST['used_words_json'] ?? '[]');
+        foreach ($finalPracticeArray as &$fp) {
+            if (empty($fp['words']) && $batchUsedWords) $fp['batch_words'] = array_values($batchUsedWords);
+        }
+        unset($fp);
+
         $practiceSentencesJsonToSave = json_encode($finalPracticeArray, JSON_UNESCAPED_UNICODE);
 
         // 1. 儲存至候補清單 (改用處理過的新變數 $mainJpHtml 等)
