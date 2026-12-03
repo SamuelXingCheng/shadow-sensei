@@ -346,6 +346,7 @@
                             <!-- 課本一鍵生成：重試時沿用這次的句型句數與單字，可直接微調，不用再傳圖片 -->
                             <input type="hidden" name="action" value="textbook_combo">
                             <input type="hidden" name="lesson_context" value="<?= htmlspecialchars($resultData['source_context'] ?? '', ENT_QUOTES, 'UTF-8') ?>">
+                            <input type="hidden" name="return_lesson" value="<?= (int)($resultData['return_lesson'] ?? 0) ?>">
                             <?php if (!empty($resultData['source_plan'])): ?>
                                 <div style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 4px;">句型與句數 (可修改，0 代表不練)</div>
                                 <?php foreach ($resultData['source_plan'] as $row): ?>
@@ -384,6 +385,7 @@
 
                 <form method="POST">
                     <input type="hidden" name="action" value="save">
+                    <input type="hidden" name="return_lesson" value="<?= (int)($resultData['return_lesson'] ?? 0) ?>">
                     
                     <?php if ($isCompressResult): ?>
                         <!-- 單字壓縮的「主句」其實是標題，不存成句子；存入時由第一句例句遞補 -->
@@ -448,7 +450,11 @@
                             <?php endforeach; ?>
                         </div>
                     </div>
-                    <button type="submit" class="btn btn-success btn-block">確認存入資料庫</button>
+                    <?php if (!empty($resultData['return_lesson'])): ?>
+                        <button type="submit" class="btn btn-success btn-block">確認存入這一課，回句庫健檢補下一批</button>
+                    <?php else: ?>
+                        <button type="submit" class="btn btn-success btn-block">確認存入資料庫</button>
+                    <?php endif; ?>
                 </form>
             </div>
             

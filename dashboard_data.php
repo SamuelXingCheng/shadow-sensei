@@ -2,7 +2,18 @@
 // dashboard_data.php
 require_once 'db.php';
 $config = require 'config.php';
-require_once 'AiService.php'; 
+require_once 'AiService.php';
+require_once 'library_check_lib.php';
+require_once 'waitlist_pack.php';
+
+// 句庫健檢送來補句時帶的課程 ID：必須是目前語言、有指定課本的課，否則回傳 0
+function returnLessonId(PDO $pdo, $id) {
+    $id = (int)$id;
+    if ($id <= 0) return 0;
+    $st = $pdo->prepare("SELECT id FROM lessons WHERE id = ? AND target_lang = ? AND textbook_id IS NOT NULL");
+    $st->execute([$id, CURRENT_LANG]);
+    return (int)$st->fetchColumn();
+} 
 
 // 型態安全防護網
 function safeString($value) {
@@ -200,6 +211,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             $mainTw, $patternFormula, $grammarPoint,
             $practiceSentencesJsonToSave
         ]);
+        $newWaitlistId = (int)$pdo->lastInsertId();
 
         // 2. 更新單字金庫 (Vocabulary Bank) - 雙重打撈
         $usedWords = safeParseJsonArray($_POST['used_words_json'] ?? '[]');
@@ -234,7 +246,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             }
         }
 
+        // 從句庫健檢來的補句：直接打包進那一課，再回句庫健檢補下一批
+        $returnLesson = returnLessonId($pdo, $_POST['return_lesson'] ?? 0);
+        $packed = $returnLesson ? packWaitlistItems($pdo, [$newWaitlistId], $returnLesson) : 0;
+
         $pdo->commit();
+        if ($returnLesson && $packed) {
+            header('Location: library_check.php?tab=coverage&lesson=' . $returnLesson . '&packed=' . (count($finalPracticeArray) + 1));
+            exit;
+        }
         $successMessage = "資料已成功歸檔至候補清單，涵蓋與遺珠單字皆已同步存入金庫。";
     } catch (Exception $e) {
         $pdo->rollBack();
@@ -305,6 +325,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         $resultData['source_plan'] = $plan;
         $resultData['source_vocab_text'] = $vocabText;
         $resultData['source_context'] = $context;
+        $resultData['return_lesson'] = returnLessonId($pdo, $_POST['return_lesson'] ?? 0);
         $resultData['source_count'] = empty($plan) ? $generateCount : array_sum(array_column($plan, 'count'));
     } catch (Exception $e) {
         $errorMessage = "課本一鍵生成失敗：" . $e->getMessage();

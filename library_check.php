@@ -389,8 +389,11 @@ $pct = fn($a, $b) => $b ? round($a / $b * 100) : null;
     $heavy = array_filter($cov['words'], fn($w) => $cov['count'] >= 5 && $w['in'] >= max(4, $cov['count'] * 0.3));
     usort($heavy, fn($a, $b) => $b['in'] - $a['in']);
     ?>
+    <?php if (!empty($_GET['packed'])): ?>
+    <div class="alert ok">已把 <?= (int)$_GET['packed'] ?> 句放進這一課，下面是剩下的。</div>
+    <?php endif; ?>
     <?php if ($pending): ?>
-    <div class="alert ok" style="background: rgba(255, 171, 0, 0.12); color: #ffc400;">待歸檔清單裡還有 <?= count($pending) ?> 句還沒打包進課程。補好的句子要到 <a href="waitlist.php" style="color: inherit; font-weight: 700;">待歸檔清單</a> 按「打包歸檔」放進這一課，這裡才會算到。</div>
+    <div class="alert ok" style="background: rgba(255, 171, 0, 0.12); color: #ffc400;">待歸檔清單裡還有 <?= count($pending) ?> 句還沒打包進課程。這些句子要到 <a href="waitlist.php" style="color: inherit; font-weight: 700;">待歸檔清單</a> 按「打包歸檔」放進這一課，這裡才會算到。</div>
     <?php endif; ?>
     <div class="card">
         <h2>還沒有句子的（<?= count($missWords) ?> 個單字、<?= count($missPatterns) ?> 個句型）</h2>
@@ -399,7 +402,7 @@ $pct = fn($a, $b) => $b ? round($a / $b * 100) : null;
         <?php elseif (!$batches): ?>
             <div class="hint">缺句子的單字都已經在待歸檔清單裡了，打包歸檔後就會算進來。</div>
         <?php else: ?>
-            <div class="hint">系統已經把單字配給適合的句型（動詞配 V 的句型、形容詞配形容詞句型、名詞配 N 的句型），分成 <?= count($batches) ?> 批，每批 15 個以內。一次送一批，產生後勾選要的句子按「確認存入資料庫」，再到待歸檔清單打包歸檔，回來這頁剩下的就會重新分批。</div>
+            <div class="hint">系統已經把單字配給適合的句型（動詞配 V 的句型、形容詞配形容詞句型、名詞配 N 的句型），分成 <?= count($batches) ?> 批，每批 15 個以內。一次送一批，產生後勾選要的句子按「確認存入這一課」，句子會直接放進這一課並回到這頁，剩下的重新分批。</div>
             <?php foreach ($batches as $bi => $b):
                 $bWords = []; $planP = []; $planC = []; $pairLines = [];
                 foreach ($b['patterns'] as [$p, $ws]) {
@@ -415,6 +418,7 @@ $pct = fn($a, $b) => $b ? round($a / $b * 100) : null;
             <form method="post" action="dashboard.php" class="batch" onsubmit="rememberLesson()">
                 <input type="hidden" name="action" value="textbook_combo">
                 <input type="hidden" name="lesson_context" value="<?= $h($lessonName($selLesson)) ?>">
+                <input type="hidden" name="return_lesson" value="<?= (int)$selLesson ?>">
                 <input type="hidden" name="custom_prompt" value="<?= $h($prompt) ?>">
                 <input type="hidden" name="generate_count" value="<?= $sentenceN ?>">
                 <?php foreach ($planP as $k => $pp): ?><input type="hidden" name="plan_pattern[]" value="<?= $h($pp) ?>"><input type="hidden" name="plan_count[]" value="<?= $planC[$k] ?>"><?php endforeach; ?>
@@ -445,6 +449,7 @@ $pct = fn($a, $b) => $b ? round($a / $b * 100) : null;
             <div class="hint">預設先勾 15 個（一次送太多 AI 會卡住，送完再回來補下一批）。勾選後按「送去補句」，會用內容解析台產生新句子。在結果頁勾選要的句子按「確認存入資料庫」，句子會先進「待歸檔清單」；到待歸檔清單按「打包歸檔」時，課程會預先選好這一課。</div>
             <input type="hidden" name="action" value="textbook_combo">
             <input type="hidden" name="lesson_context" value="<?= $h($lessonName($selLesson)) ?>">
+            <input type="hidden" name="return_lesson" value="<?= (int)$selLesson ?>">
             <input type="hidden" name="generate_count" id="genCount" value="5">
             <div class="two-col" style="margin-top: 10px;">
                 <div>
