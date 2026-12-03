@@ -4,47 +4,43 @@ require_once 'db.php';
 $successMessage = '';
 $errorMessage = '';
 
-$stmtWl = $pdo->prepare("SELECT COUNT(*) FROM waitlist WHERE status = 0 AND target_lang = ?");
-$stmtWl->execute([CURRENT_LANG]);
-$waitlistCount = $stmtWl->fetchColumn();
-
 $langName = (CURRENT_LANG === 'en') ? '英文' : '日文';
+$action = $_SERVER['REQUEST_METHOD'] === 'POST' ? ($_POST['action'] ?? '') : '';
 
-// 1. 處理刪除請求
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'delete') {
-    $deleteId = intval($_POST['delete_id']);
-    if ($deleteId > 0) {
+// 1. 刪除（單句或勾選的多句）。複習進度、封存、段落等靠 ON DELETE CASCADE 一起刪
+if ($action === 'delete' || $action === 'delete_many') {
+    $ids = $action === 'delete' ? [intval($_POST['delete_id'] ?? 0)] : array_map('intval', (array)($_POST['sentence_ids'] ?? []));
+    $ids = array_values(array_filter($ids, fn($id) => $id > 0));
+    if ($ids) {
         try {
             $pdo->beginTransaction();
-            $pdo->prepare("DELETE FROM user_progress WHERE sentence_id = ?")->execute([$deleteId]);
-            $pdo->prepare("DELETE FROM sentences WHERE id = ?")->execute([$deleteId]);
+            $in = implode(',', array_fill(0, count($ids), '?'));
+            $pdo->prepare("DELETE FROM user_progress WHERE sentence_id IN ($in)")->execute($ids);
+            $st = $pdo->prepare("DELETE FROM sentences WHERE id IN ($in) AND target_lang = ?");
+            $st->execute(array_merge($ids, [CURRENT_LANG]));
             $pdo->commit();
-            $successMessage = "句子已成功刪除。";
+            $successMessage = "已刪除 " . $st->rowCount() . " 句。";
         } catch (Exception $e) {
             $pdo->rollBack();
             $errorMessage = "刪除失敗：" . $e->getMessage();
         }
+    } else {
+        $errorMessage = "請先勾選要刪除的句子。";
     }
 }
 
-// 2. 處理批次移動課程請求
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'move_lessons') {
-    $moveIds = $_POST['sentence_ids'] ?? [];
+// 2. 批次移動課程
+if ($action === 'move_lessons') {
+    $moveIds = array_values(array_filter(array_map('intval', (array)($_POST['sentence_ids'] ?? [])), fn($id) => $id > 0));
     $targetLessonId = intval($_POST['target_lesson_id'] ?? 0);
 
     if (!empty($moveIds) && $targetLessonId > 0) {
         try {
-            $pdo->beginTransaction();
             $placeholders = implode(',', array_fill(0, count($moveIds), '?'));
-            $params = array_merge([$targetLessonId], $moveIds);
-            
-            $stmt = $pdo->prepare("UPDATE sentences SET lesson_id = ? WHERE id IN ($placeholders)");
-            $stmt->execute($params);
-            
-            $pdo->commit();
-            $successMessage = "成功將 " . count($moveIds) . " 個句子移動至新課程。";
+            $stmt = $pdo->prepare("UPDATE sentences SET lesson_id = ? WHERE id IN ($placeholders) AND target_lang = ?");
+            $stmt->execute(array_merge([$targetLessonId], $moveIds, [CURRENT_LANG]));
+            $successMessage = "已把 " . count($moveIds) . " 句移到新課程。";
         } catch (Exception $e) {
-            $pdo->rollBack();
             $errorMessage = "移動失敗：" . $e->getMessage();
         }
     } else {
@@ -52,95 +48,105 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     }
 }
 
-// 3. 取得目前語言的所有課程 (供下拉選單與標籤對應使用)
+// 3. 修改一句的日文或中文（AJAX）。日文改了就沒有原本的假名標注，只存純文字
+if ($action === 'edit') {
+    header('Content-Type: application/json; charset=utf-8');
+    $id = intval($_POST['sentence_id'] ?? 0);
+    $jp = trim($_POST['jp_plain'] ?? '');
+    $tw = trim($_POST['tw_translation'] ?? '');
+    try {
+        $st = $pdo->prepare("SELECT jp_plain, jp_html FROM sentences WHERE id = ? AND target_lang = ?");
+        $st->execute([$id, CURRENT_LANG]);
+        $row = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$row || $jp === '') throw new Exception('找不到這句，或日文是空的');
+        $html = ($jp === trim($row['jp_plain'])) ? $row['jp_html'] : htmlspecialchars($jp, ENT_QUOTES, 'UTF-8');
+        $pdo->prepare("UPDATE sentences SET jp_plain = ?, jp_html = ?, tw_translation = ? WHERE id = ?")->execute([$jp, $html, $tw, $id]);
+        echo json_encode(['success' => true, 'jp_html' => $html, 'tw' => $tw, 'ruby_lost' => $html !== $row['jp_html']], JSON_UNESCAPED_UNICODE);
+    } catch (Exception $e) {
+        echo json_encode(['success' => false, 'error' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
+    }
+    exit;
+}
+
+// 4. 目前語言的課程（有課本的依課本分組）
 try {
-    $stmtL = $pdo->prepare("SELECT * FROM lessons WHERE target_lang = ? ORDER BY id ASC");
-    $stmtL->execute([CURRENT_LANG]);
+    try {
+        $stmtL = $pdo->prepare("SELECT l.*, t.title AS book_title FROM lessons l LEFT JOIN textbooks t ON t.id = l.textbook_id WHERE l.target_lang = ? ORDER BY l.textbook_id IS NULL, l.textbook_id, l.id");
+        $stmtL->execute([CURRENT_LANG]);
+    } catch (PDOException $e) { // 還沒建課本資料表
+        $stmtL = $pdo->prepare("SELECT *, NULL AS book_title FROM lessons WHERE target_lang = ? ORDER BY id ASC");
+        $stmtL->execute([CURRENT_LANG]);
+    }
     $lessons = $stmtL->fetchAll(PDO::FETCH_ASSOC);
-    
     $lessonMap = [];
+    $lessonGroups = [];
     foreach ($lessons as $l) {
         $lessonMap[$l['id']] = $l['title'];
+        $lessonGroups[$l['book_title'] ?? '未指定課本'][] = $l;
     }
 } catch (Exception $e) {
     die("課程讀取失敗：" . $e->getMessage());
 }
 
-// 4. 處理課程複選與排序條件 (PHP 後端處理)
-$filterLessonIds = $_GET['lesson_ids'] ?? [];
-if (!is_array($filterLessonIds)) {
-    $filterLessonIds = array_filter(explode(',', $filterLessonIds));
+// 5. 篩選條件（改了下拉選單就自動套用）
+$filterLesson = intval($_GET['lesson'] ?? 0);
+// 舊網址用 lesson_ids[]，取第一個
+if (!$filterLesson && !empty($_GET['lesson_ids'])) {
+    $old = array_filter(array_map('intval', (array)$_GET['lesson_ids']));
+    $filterLesson = $old ? (int)reset($old) : 0;
 }
-$filterLessonIds = array_map('intval', $filterLessonIds);
-$filterLessonIds = array_filter($filterLessonIds, fn($id) => $id > 0);
+if (!isset($lessonMap[$filterLesson])) $filterLesson = 0;
+$lessonFilterSql = $filterLesson ? " AND s.lesson_id = {$filterLesson} " : "";
 
-$lessonFilterSql = "";
-if (!empty($filterLessonIds)) {
-    $inClause = implode(',', $filterLessonIds);
-    $lessonFilterSql = " AND s.lesson_id IN ($inClause) ";
-}
-
-// 新增：FSI 題型篩選邏輯
 $fsiFilter = $_GET['fsi_filter'] ?? 'all';
-$fsiFilterSql = "";
-if ($fsiFilter === 'base') {
-    $fsiFilterSql = " AND s.is_drill = 0 ";
-} elseif ($fsiFilter === 'drill') {
-    $fsiFilterSql = " AND s.is_drill = 1 ";
-}
+$fsiFilterSql = $fsiFilter === 'base' ? " AND s.is_drill = 0 " : ($fsiFilter === 'drill' ? " AND s.is_drill = 1 " : "");
 
-// 新增：封存狀態篩選 (封存是每個使用者各自的)
-// 封存是分模式的：聽力封存了，口說還是會出現
+// 封存是每個使用者、每個模式各自的
 $archiveModeNames = ['listening' => '聽力', 'speaking' => '口說', 'output' => '輸出', 'fsi' => 'FSI'];
 $archiveFilter = $_GET['archive_filter'] ?? 'all';
-if ($archiveFilter !== 'all' && $archiveFilter !== 'any' && !isset($archiveModeNames[$archiveFilter])) {
-    $archiveFilter = 'all';
-}
-$archiveFilterSql = "";
+if ($archiveFilter !== 'all' && $archiveFilter !== 'any' && !isset($archiveModeNames[$archiveFilter])) $archiveFilter = 'all';
 $archiveUid = (int)CURRENT_USER_ID;
+$archiveFilterSql = "";
 if ($archiveFilter === 'any') {
     $archiveFilterSql = " AND EXISTS (SELECT 1 FROM sentence_archives sa2 WHERE sa2.sentence_id = s.id AND sa2.user_id = {$archiveUid}) ";
 } elseif ($archiveFilter !== 'all') {
-    // $archiveFilter 已經過白名單檢查
     $archiveFilterSql = " AND EXISTS (SELECT 1 FROM sentence_archives sa2 WHERE sa2.sentence_id = s.id AND sa2.user_id = {$archiveUid} AND sa2.review_mode = '{$archiveFilter}') ";
 }
 
+$audioFilter = $_GET['audio'] ?? 'all';
+if (!in_array($audioFilter, ['all', 'missing', 'ready'], true)) $audioFilter = 'all';
+
 $sortOption = $_GET['sort'] ?? 'id_desc';
 $orderBySql = "ORDER BY s.id DESC";
-if ($sortOption === 'score_desc') {
-    $orderBySql = "ORDER BY speak_score DESC, s.id DESC"; 
-} elseif ($sortOption === 'score_asc') {
-    $orderBySql = "ORDER BY speak_score ASC, s.id DESC";  
-}
+if ($sortOption === 'score_desc') $orderBySql = "ORDER BY speak_score DESC, s.id DESC";
+elseif ($sortOption === 'score_asc') $orderBySql = "ORDER BY speak_score IS NULL, speak_score ASC, s.id DESC";
+elseif ($sortOption === 'lesson') $orderBySql = "ORDER BY s.lesson_id ASC, s.sort_order ASC, s.id ASC";
+else $sortOption = 'id_desc';
 
-// 5. 取得資料 (加入口說評分子查詢與 FSI 篩選)
+// 6. 取得資料
 try {
     $sql = "
-        SELECT s.*, 
-        (SELECT MAX(ease_factor) FROM user_progress WHERE sentence_id = s.id AND review_mode = 'speaking') as speak_score,
-        -- 新增：檢查是否有其他卡片的 base_sentence 是這句話的純文字，回傳 1 或 0
+        SELECT s.*,
+        (SELECT MAX(ease_factor) FROM user_progress WHERE sentence_id = s.id AND review_mode = 'speaking' AND user_id = ?) as speak_score,
         (SELECT COUNT(*) FROM sentences WHERE base_sentence = s.jp_plain AND target_lang = ?) as has_fsi_drills,
         (SELECT GROUP_CONCAT(sa.review_mode) FROM sentence_archives sa WHERE sa.sentence_id = s.id AND sa.user_id = ?) as archived_modes
-        FROM sentences s 
-        WHERE s.target_lang = ? 
-        {$lessonFilterSql} 
-        {$fsiFilterSql} 
-        {$archiveFilterSql} 
+        FROM sentences s
+        WHERE s.target_lang = ?
+        {$lessonFilterSql} {$fsiFilterSql} {$archiveFilterSql}
         {$orderBySql}
     ";
     $stmt = $pdo->prepare($sql);
-    // 關鍵修正：因為 SQL 裡面多了一個問號，這裡 execute 陣列最前面要多塞一個 CURRENT_LANG
-    $stmt->execute([CURRENT_LANG, CURRENT_USER_ID, CURRENT_LANG]);
+    $stmt->execute([CURRENT_USER_ID, CURRENT_LANG, CURRENT_USER_ID, CURRENT_LANG]);
     $sentences = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    
+
     $cachedRecords = $pdo->query("SELECT text_hash FROM audio_cache")->fetchAll(PDO::FETCH_COLUMN);
     $cachedHashes = array_flip($cachedRecords);
 
-    // 撈取實際綁定的切割段落 (如果有)
+    // 實際綁定的切割段落 (如果有)
     $sentenceIds = array_column($sentences, 'id');
     $segmentsGrouped = [];
     if (!empty($sentenceIds)) {
-        $inIds = implode(',', $sentenceIds);
+        $inIds = implode(',', array_map('intval', $sentenceIds));
         $stmtSeg = $pdo->query("SELECT * FROM sentence_segments WHERE sentence_id IN ($inIds) ORDER BY sentence_id, segment_order ASC");
         while ($seg = $stmtSeg->fetch(PDO::FETCH_ASSOC)) {
             $segmentsGrouped[$seg['sentence_id']][] = $seg;
@@ -150,7 +156,7 @@ try {
     die("資料庫讀取失敗：" . $e->getMessage());
 }
 
-// 6. 動態切分演算法 (用來檢測未綁定音檔的預設狀態)
+// 7. 動態切分演算法 (用來檢測未綁定音檔的預設狀態)
 function getChunks($text, $lang) {
     if ($lang === 'en') {
         $rawChunks = preg_split('/(?<=[.,?!;:]\s)/u', $text, -1, PREG_SPLIT_NO_EMPTY);
@@ -198,7 +204,7 @@ function getChunks($text, $lang) {
     }
 }
 
-// 7. 數據分析與狀態盤點
+// 8. 數據分析與狀態盤點
 $allUniqueTexts = [];
 $tableData = [];
 $localCacheCount = 0;
@@ -237,6 +243,7 @@ foreach ($sentences as $s) {
         'id' => $s['id'],
         'lesson_id' => $s['lesson_id'],
         'jp_html' => $s['jp_html'],
+        'jp_plain' => $text,
         'tw_translation' => $s['tw_translation'],
         'is_ready' => $isReady,
         'missing_count' => $missingCount,
@@ -252,7 +259,14 @@ foreach ($sentences as $s) {
 }
 
 $missingTasks = array_keys($allUniqueTexts);
-$totalNeeds = $localCacheCount + count($missingTasks);
+$readyCount = count(array_filter($tableData, fn($t) => $t['is_ready']));
+$totalCount = count($tableData);
+// 語音狀態篩選（要先算過語音才知道）
+if ($audioFilter !== 'all') {
+    $tableData = array_values(array_filter($tableData, fn($t) => $audioFilter === 'ready' ? $t['is_ready'] : !$t['is_ready']));
+}
+$PAGE = 50; // 一次先顯示 50 句，其餘按「再顯示」
+$h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
 ?>
 <!DOCTYPE html>
 <html lang="zh-TW">
@@ -260,354 +274,235 @@ $totalNeeds = $localCacheCount + count($missingTasks);
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title><?= $langName ?>句子管理 - 語言加強中心</title>
+    <link rel="stylesheet" href="theme.css">
     <style>
-        :root {
-            --primary-color: #0052cc; --primary-hover: #0047b3;
-            --success-color: #00875a; --danger-color: #de350b; --bg-color: #f4f5f7;
-            --card-bg: #ffffff; --text-main: #172b4d; 
-            --text-muted: #5e6c84; --border-color: var(--border-color);
-            --btn-hard: #ff991f; --light-bg-1: #ebecf0; --light-bg-2: #fafbfc;
-        }
-        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: var(--bg-color); color: var(--text-main); margin: 0; padding: 0; line-height: 1.5; padding-bottom: 80px; }
-        
-        .navbar { background-color: var(--card-bg); border-bottom: 1px solid var(--border-color); padding: 12px 24px; display: flex; justify-content: space-between; align-items: flex-start; box-shadow: 0 1px 2px rgba(9, 30, 66, 0.03); flex-shrink: 0; }
-        .navbar-brand { font-size: 1.25rem; font-weight: 600; color: var(--text-main); letter-spacing: 0.02em; display: flex; align-items: center; margin-top: 6px; }
-        .navbar-nav { display: grid; grid-template-columns: repeat(3, auto); gap: 10px 24px; align-items: center; }
-        .nav-link { color: var(--text-muted); text-decoration: none; font-weight: 500; font-size: 0.95rem; transition: color 0.2s; padding: 4px 0; }
-        .nav-link:hover, .nav-link.active { color: var(--primary-color); font-weight: 600; }
-        .badge { background-color: var(--badge-bg); color: var(--primary-color); padding: 2px 8px; border-radius: 12px; font-size: 0.8rem; font-weight: 600; margin-left: 6px; }
-
-        .container { max-width: 1000px; margin: 40px auto; padding: 0 20px; }
-        
-        .alert { padding: 12px 16px; border-radius: 4px; margin-bottom: 20px; font-size: 0.95rem; font-weight: 600; border-left: 4px solid transparent; }
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; margin: 0; line-height: 1.5; padding-bottom: 90px; }
+        .container { max-width: 1000px; margin: 24px auto; padding: 0 16px; }
+        .alert { padding: 10px 14px; border-radius: 4px; margin-bottom: 14px; font-size: 0.92rem; font-weight: 600; border-left: 4px solid transparent; }
         .alert-success { background: rgba(54, 179, 126, 0.15); color: #57d9a3; border-left-color: var(--success-color); }
         .alert-error { background: rgba(255, 86, 48, 0.15); color: #ff8f73; border-left-color: var(--danger-color); }
-
-        .card { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 6px; padding: 32px; box-shadow: 0 1px 3px rgba(9,30,66,0.04); margin-bottom: 24px; }
-        .card-header { font-size: 1.2rem; font-weight: 600; margin-top: 0; margin-bottom: 24px; border-bottom: 1px solid var(--border-color); padding-bottom: 12px; display: flex; justify-content: space-between; align-items: center; }
-
-        .stats-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 24px; }
-        .stat-box { background: var(--light-bg-2); border: 1px solid var(--border-color); border-radius: 4px; padding: 16px; text-align: center; }
-        .stat-val { font-size: 1.75rem; font-weight: 600; color: var(--primary-color); margin-bottom: 4px; }
-        .stat-val.missing { color: var(--danger-color); }
-        .stat-label { font-size: 0.8rem; color: var(--text-muted); font-weight: 600; }
-
-        .controls-bar { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 6px; padding: 16px 20px; margin-bottom: 20px; }
-        .input-control { padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 4px; outline: none; font-size: 0.9rem; transition: border-color 0.2s; background: var(--card-bg); width: 100%; box-sizing: border-box;}
-        .input-control:focus { border-color: var(--primary-color); }
-        
-        .bulk-action-bar { background: var(--light-bg-2); border: 1px solid var(--border-color); border-radius: 6px; padding: 12px 20px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 10px;}
-        .bulk-controls { display: flex; align-items: center; gap: 10px; }
-
-        .btn { padding: 10px 20px; border-radius: 4px; font-weight: 600; cursor: pointer; border: none; font-size: 0.95rem; transition: 0.2s; display: inline-flex; justify-content: center; align-items: center; }
-        .btn-primary { background: var(--primary-color); color: white; width: 100%; }
-        .btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
-        .btn-primary:disabled { background: #444444; cursor: not-allowed; }
-        .btn-sm { padding: 6px 12px; font-size: 0.85rem; width: auto; }
-        .btn-danger { background: transparent; color: var(--danger-color); border: 1px solid var(--border-color); padding: 6px 12px; font-size: 0.85rem; }
-        .btn-danger:hover { background: rgba(255, 86, 48, 0.15); border-color: var(--danger-color); }
-
-        .progress-container { display: none; margin-top: 20px; }
-        .progress-meta { display: flex; justify-content: space-between; font-size: 0.85rem; font-weight: 600; color: var(--text-muted); margin-bottom: 8px; }
-        .progress-bar { width: 100%; height: 10px; background: var(--light-bg-1); border-radius: 4px; overflow: hidden; }
+        .page-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+        .page-head h1 { font-size: 1.3rem; margin: 0; }
+        .page-head a { font-size: 0.88rem; color: var(--primary-color); text-decoration: none; }
+        .panel { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 6px; padding: 12px 16px; margin-bottom: 12px; }
+        .audio-bar { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 0.9rem; color: var(--text-muted); }
+        .audio-bar b { color: var(--text-main); }
+        .audio-bar .miss { color: #ff8f73; }
+        .btn { padding: 7px 14px; border-radius: 4px; font-weight: 600; cursor: pointer; border: 1px solid transparent; font-size: 0.88rem; font-family: inherit; background: var(--light-bg-1); color: var(--text-main); }
+        .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        .btn-primary { background: var(--primary-color); color: #121212; }
+        .btn-fsi { background: var(--btn-hard); color: #121212; }
+        .btn-danger { background: transparent; color: #ff8f73; border-color: var(--border-color); }
+        .btn-ghost { background: transparent; color: var(--text-muted); border-color: var(--border-color); }
+        .filters { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr 1fr; gap: 8px; }
+        .filters label { display: block; font-size: 0.75rem; color: var(--text-muted); font-weight: 600; margin-bottom: 3px; }
+        .filters .search { grid-column: 1 / -1; }
+        .input-control { width: 100%; box-sizing: border-box; padding: 7px 10px; border: 1px solid var(--border-color); border-radius: 4px; font-size: 0.9rem; font-family: inherit; }
+        .list-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 0.88rem; color: var(--text-muted); margin: 14px 2px 6px; }
+        .list-head label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; color: var(--text-main); font-weight: 600; }
+        .linkish { background: none; border: none; color: var(--primary-color); cursor: pointer; font-size: 0.85rem; padding: 0; font-family: inherit; }
+        .row { display: grid; grid-template-columns: 24px 1fr auto; gap: 10px; align-items: start; background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 6px; padding: 10px 12px; margin-bottom: 6px; }
+        .row.checked { border-color: var(--primary-color); background: rgba(76, 154, 255, 0.06); }
+        .row input[type=checkbox] { width: 16px; height: 16px; margin-top: 4px; cursor: pointer; }
+        .jp { font-size: 1.08rem; font-weight: 500; }
+        .tw { font-size: 0.88rem; color: var(--text-muted); }
+        .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+        .chip { font-size: 0.72rem; font-weight: 600; padding: 1px 7px; border-radius: 10px; background: var(--light-bg-1); color: var(--text-muted); white-space: nowrap; border: 1px solid transparent; font-family: inherit; }
+        .chip.lesson { background: var(--badge-bg); color: var(--primary-color); }
+        .chip.good { background: rgba(54, 179, 126, 0.15); color: #57d9a3; }
+        .chip.mid { background: rgba(255, 171, 0, 0.15); color: #ffc400; }
+        .chip.bad { background: rgba(255, 86, 48, 0.15); color: #ff8f73; }
+        .chip.archived { border: 1px dashed var(--text-muted); cursor: pointer; background: transparent; }
+        .chip.archived:hover { color: #ff8f73; border-color: #ff8f73; }
+        .actions { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+        .actions .btn { padding: 4px 9px; font-size: 0.8rem; }
+        .edit-box { display: none; margin-top: 6px; }
+        .row.editing .edit-box { display: block; }
+        .row.editing .view { display: none; }
+        .edit-box textarea, .edit-box input { margin-bottom: 6px; }
+        .edit-note { font-size: 0.75rem; color: var(--text-muted); margin-bottom: 6px; }
+        .segs { font-size: 0.8rem; color: var(--text-muted); margin-top: 4px; }
+        .segs summary { cursor: pointer; }
+        .empty { text-align: center; color: var(--text-muted); padding: 30px; border: 1px dashed var(--border-color); border-radius: 6px; }
+        .more { display: block; margin: 10px auto; }
+        .progress-container { display: none; margin-top: 10px; }
+        .progress-meta { display: flex; justify-content: space-between; font-size: 0.85rem; font-weight: 600; color: var(--text-muted); margin-bottom: 6px; }
+        .progress-bar { height: 8px; background: var(--light-bg-1); border-radius: 4px; overflow: hidden; }
         .progress-fill { height: 100%; background: var(--success-color); width: 0%; transition: width 0.3s ease; }
-        .log-box { margin-top: 16px; background: #091e42; color: #36b37e; font-family: monospace; font-size: 0.85rem; padding: 12px; border-radius: 4px; height: 120px; overflow-y: auto; }
-
-        .archived-badge { display: inline-block; padding: 4px 8px; border-radius: 4px; font-size: 0.8rem; font-weight: 700; color: var(--text-muted); background: var(--light-bg-1); border: 1px dashed var(--text-muted); margin: 0 0 8px 6px; cursor: pointer; font-family: inherit; }
-        .archived-badge:hover { color: var(--danger-color); border-color: var(--danger-color); }
-        .score-badge { display: inline-block; padding: 4px 8px; border-radius: 4px; font-size: 0.8rem; font-weight: 700; color: white; margin-bottom: 8px; }
-        .score-high { background: var(--success-color); }
-        .score-mid { background: var(--btn-hard); }
-        .score-low { background: var(--danger-color); }
-        .score-none { background: var(--text-muted); }
-
-        .segment-list { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; background: var(--light-bg-2); padding: 10px; border-radius: 4px; border: 1px dashed var(--border-color); }
-        .segment-item { display: flex; justify-content: space-between; align-items: center; background: var(--card-bg); border: 1px solid var(--border-color); padding: 6px 10px; border-radius: 4px; font-size: 0.85rem; }
-        .audio-status { font-size: 0.75rem; font-weight: 600; padding: 2px 6px; border-radius: 12px; }
-        .audio-yes { background: rgba(54, 179, 126, 0.15); color: #57d9a3; }
-        .audio-no { background: rgba(255, 86, 48, 0.15); color: #ff8f73; }
-
-        .fsi-batch-bar { position: fixed; bottom: 0; left: 0; width: 100%; background: var(--card-bg); border-top: 1px solid var(--border-color); padding: 12px 24px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 -2px 10px rgba(0,0,0,0.05); z-index: 100; box-sizing: border-box; }
-
-        table { width: 100%; border-collapse: separate; border-spacing: 0 8px; margin-top: 10px; }
-        th { font-size: 0.85rem; color: var(--text-muted); font-weight: 600; padding: 8px 16px; text-transform: uppercase; letter-spacing: 0.05em; text-align: left; }
-        
-        tr.item-row { background: var(--card-bg); transition: 0.2s; box-shadow: 0 1px 2px rgba(9,30,66,0.06); }
-        tr.item-row:hover { box-shadow: 0 3px 8px rgba(9,30,66,0.1); transform: translateY(-1px); }
-        
-        td { font-size: 0.95rem; color: var(--text-main); padding: 16px; vertical-align: top; border-top: 1px solid var(--border-color); border-bottom: 1px solid var(--border-color); }
-        td:first-child { border-left: 1px solid var(--border-color); border-radius: 6px 0 0 6px; vertical-align: middle;}
-        td:last-child { border-right: 1px solid var(--border-color); border-radius: 0 6px 6px 0; vertical-align: middle;}
-        
-        .lesson-badge { display: inline-block; background: var(--badge-bg); color: var(--primary-color); font-size: 0.8rem; padding: 4px 8px; border-radius: 4px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 120px; vertical-align: bottom; }
-        
-        .status-badge { display: inline-block; padding: 4px 8px; border-radius: 3px; font-size: 0.75rem; font-weight: 600; white-space: nowrap; }
-        .status-ready { background: rgba(54, 179, 126, 0.15); color: #57d9a3; }
-        .status-missing { background: rgba(255, 86, 48, 0.15); color: #ff8f73; }
-
-        ruby { ruby-position: over; margin-right: 0.05em; }
-        rt { font-size: 0.6em; font-weight: 500; color: var(--primary-color); }
-
-        @media (max-width: 768px) {
-            .navbar { flex-direction: column; padding: 15px 10px; gap: 15px; align-items: stretch; }
-            .navbar-brand { justify-content: center; margin-bottom: 5px; }
-            .navbar-nav { grid-template-columns: repeat(3, 1fr); text-align: center; gap: 10px 5px; }
-            .nav-link { font-size: 0.85rem; padding: 4px 0; }
-            
-            .stats-grid { grid-template-columns: repeat(2, 1fr); }
-            .bulk-action-bar { flex-direction: column; align-items: stretch; }
-            .bulk-controls { width: 100%; flex-wrap: wrap; }
-            .bulk-controls select { flex-grow: 1; }
-            
-            table, thead, tbody, th, td, tr { display: block; }
-            th { display: none; }
-            tr.item-row { margin-bottom: 12px; border: 1px solid var(--border-color); border-radius: 6px; box-shadow: 0 1px 3px rgba(9,30,66,0.06); }
-            td { border: none !important; position: relative; padding: 10px 16px; border-bottom: 1px dashed var(--border-color) !important; }
-            td:last-child { border-bottom: none !important; }
-            td:nth-child(2) { padding-left: 35%; }
-            td:nth-child(2):before { position: absolute; left: 16px; top: 12px; font-weight: 600; font-size: 0.85rem; color: var(--text-muted); content: attr(data-label); }
+        .log-box { margin-top: 10px; background: var(--light-bg-2); color: #57d9a3; font-family: monospace; font-size: 0.8rem; padding: 10px; border-radius: 4px; height: 110px; overflow-y: auto; }
+        .bulk-bar { position: fixed; left: 0; right: 0; bottom: 0; background: var(--card-bg); border-top: 1px solid var(--border-color); box-shadow: 0 -2px 10px rgba(0,0,0,0.4); padding: 10px 16px; display: none; z-index: 100; }
+        .bulk-bar.show { display: block; }
+        .bulk-inner { max-width: 1000px; margin: 0 auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+        .bulk-inner .count { font-weight: 700; margin-right: auto; }
+        .bulk-inner select { width: auto; max-width: 180px; }
+        ruby { ruby-position: over; }
+        rt { font-size: 0.6em; color: var(--primary-color); }
+        @media (max-width: 720px) {
+            .filters { grid-template-columns: 1fr 1fr; }
+            .filters .lesson { grid-column: 1 / -1; }
+            .row { grid-template-columns: 22px 1fr; }
+            .actions { grid-column: 2; justify-content: flex-start; }
+            .bulk-inner .count { width: 100%; }
+            .bulk-inner select { flex: 1; max-width: none; }
         }
     </style>
-    <link rel="stylesheet" href="theme.css">
 </head>
 <body>
-
     <?php include 'nav.php'; ?>
 
     <div class="container">
-        <?php if ($successMessage): ?><div class="alert alert-success"><?= $successMessage ?></div><?php endif; ?>
-        <?php if ($errorMessage): ?><div class="alert alert-error"><?= $errorMessage ?></div><?php endif; ?>
+        <?php if ($successMessage): ?><div class="alert alert-success"><?= $h($successMessage) ?></div><?php endif; ?>
+        <?php if ($errorMessage): ?><div class="alert alert-error"><?= $h($errorMessage) ?></div><?php endif; ?>
 
-        <div class="card" style="padding-bottom: 24px;">
-            <h2 class="card-header"><?= $langName ?>語音與資產盤點</h2>
-            <div class="stats-grid">
-                <div class="stat-box">
-                    <div class="stat-val"><?= count($sentences) ?></div>
-                    <div class="stat-label">入庫總句數</div>
-                </div>
-                <div class="stat-box">
-                    <div class="stat-val"><?= $localCacheCount ?></div>
-                    <div class="stat-label">現有音檔段落</div>
-                </div>
-                <div class="stat-box">
-                    <div class="stat-val" style="color: var(--success-color);"><?= count($tableData) - count(array_filter($tableData, fn($t) => !$t['is_ready'])) ?></div>
-                    <div class="stat-label">語音完整句子</div>
-                </div>
-                <div class="stat-box">
-                    <div class="stat-val <?= count($missingTasks) > 0 ? 'missing' : '' ?>"><?= count($missingTasks) ?></div>
-                    <div class="stat-label">待補齊段落</div>
-                </div>
+        <div class="page-head">
+            <h1><?= $langName ?>句子管理</h1>
+            <a href="library_check.php">句庫健檢：找重複、缺漏 →</a>
+        </div>
+
+        <div class="panel">
+            <div class="audio-bar">
+                <span>語音：<b><?= $readyCount ?></b> / <?= $totalCount ?> 句完整<?php if ($missingTasks): ?>，<span class="miss">缺 <?= count($missingTasks) ?> 段</span><?php endif; ?></span>
+                <?php if ($missingTasks): ?>
+                    <button id="btn-start" class="btn btn-primary" onclick="startBatchProcessing()">補齊語音（<?= count($missingTasks) ?> 段）</button>
+                <?php else: ?>
+                    <span>全部就緒</span>
+                <?php endif; ?>
             </div>
-
-            <?php if (count($missingTasks) > 0): ?>
-                <button id="btn-start" class="btn btn-primary" onclick="startBatchProcessing()">執行批次生成 (缺漏 <?= count($missingTasks) ?> 段)</button>
-            <?php else: ?>
-                <button class="btn btn-primary" disabled>目前 <?= $langName ?> 所有語音皆已就緒</button>
-            <?php endif; ?>
-
             <div id="progress-area" class="progress-container">
-                <div class="progress-meta">
-                    <span id="progress-text">準備啟動中...</span>
-                    <span id="progress-percent">0%</span>
-                </div>
-                <div class="progress-bar">
-                    <div id="progress-fill" class="progress-fill"></div>
-                </div>
+                <div class="progress-meta"><span id="progress-text">準備啟動中...</span><span id="progress-percent">0%</span></div>
+                <div class="progress-bar"><div id="progress-fill" class="progress-fill"></div></div>
                 <div id="log-box" class="log-box"></div>
             </div>
         </div>
 
-        <h2 style="font-size: 1.15rem; font-weight: 600; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">句子庫管理 (進階篩選與段落) <a href="library_check.php" style="font-size: 0.85rem; color: var(--primary-color); text-decoration: none;">句庫健檢：找重複、缺漏 →</a></h2>
-            
-        <div class="controls-bar">
-            <form method="GET">
-                <div style="display: flex; gap: 16px; margin-bottom: 16px; flex-wrap: wrap;">
-                    <div style="flex: 1; min-width: 160px;">
-                        <label style="font-size: 0.85rem; font-weight: 600; color: var(--text-muted); display: block; margin-bottom: 6px;">評分排序</label>
-                        <select name="sort" class="input-control">
-                            <option value="id_desc" <?= $sortOption === 'id_desc' ? 'selected' : '' ?>>最新加入</option>
-                            <option value="score_desc" <?= $sortOption === 'score_desc' ? 'selected' : '' ?>>口說熟練度 (高 ➡️ 低)</option>
-                            <option value="score_asc" <?= $sortOption === 'score_asc' ? 'selected' : '' ?>>口說熟練度 (低 ➡️ 高) - 找弱點</option>
-                        </select>
-                    </div>
-                    
-                    <div style="flex: 1; min-width: 160px;">
-                        <label style="font-size: 0.85rem; font-weight: 600; color: var(--text-muted); display: block; margin-bottom: 6px;">句子類型</label>
-                        <select name="fsi_filter" class="input-control">
-                            <option value="all" <?= $fsiFilter === 'all' ? 'selected' : '' ?>>全部顯示 (母句 + FSI)</option>
-                            <option value="base" <?= $fsiFilter === 'base' ? 'selected' : '' ?>>僅顯示一般母句</option>
-                            <option value="drill" <?= $fsiFilter === 'drill' ? 'selected' : '' ?>>僅顯示 FSI 變形題</option>
-                        </select>
-                    </div>
-
-                    <div style="flex: 1; min-width: 160px;">
-                        <label style="font-size: 0.85rem; font-weight: 600; color: var(--text-muted); display: block; margin-bottom: 6px;">封存狀態</label>
-                        <select name="archive_filter" class="input-control">
-                            <option value="all" <?= $archiveFilter === 'all' ? 'selected' : '' ?>>全部顯示</option>
-                            <option value="any" <?= $archiveFilter === 'any' ? 'selected' : '' ?>>任一模式已封存</option>
-                            <?php foreach ($archiveModeNames as $modeKey => $modeLabel): ?>
-                                <option value="<?= $modeKey ?>" <?= $archiveFilter === $modeKey ? 'selected' : '' ?>>在<?= $modeLabel ?>模式封存</option>
-                            <?php endforeach; ?>
-                        </select>
-                    </div>
-
-                    <div style="flex: 2; min-width: 200px;">
-                        <label style="font-size: 0.85rem; font-weight: 600; color: var(--text-muted); display: block; margin-bottom: 6px;">即時關鍵字搜尋 (不需送出)</label>
-                        <input type="text" id="searchInput" class="input-control" placeholder="輸入日文、中文或變形提示詞..." onkeyup="filterSentences()">
-                    </div>
-                </div>
-
-                <details style="background: var(--light-bg-2); border: 1px solid var(--border-color); border-radius: 4px; overflow: hidden; margin-bottom: 12px;">
-                    <summary style="padding: 10px 16px; font-size: 0.9rem; font-weight: 600; cursor: pointer; outline: none;">
-                        課程範圍過濾 (已選定 <?= count($filterLessonIds) ?> 課) ▾
-                    </summary>
-                    <div style="padding: 16px; border-top: 1px solid var(--border-color); display: flex; flex-wrap: wrap; gap: 10px; max-height: 150px; overflow-y: auto;">
-                        <label style="display: inline-flex; align-items: center; font-size: 0.85rem; cursor: pointer;">
-                            <input type="checkbox" name="lesson_ids[]" value="0" <?= empty($filterLessonIds) ? 'checked' : '' ?> onchange="if(this.checked) document.querySelectorAll('.lesson-chk').forEach(c => c.checked = false);" style="margin-right: 6px;"> 全部混合
-                        </label>
-                        <?php foreach ($lessons as $lesson): ?>
-                            <label style="display: inline-flex; align-items: center; font-size: 0.85rem; cursor: pointer;">
-                                <input type="checkbox" class="lesson-chk" name="lesson_ids[]" value="<?= $lesson['id'] ?>" <?= in_array($lesson['id'], $filterLessonIds) ? 'checked' : '' ?> onchange="if(this.checked) document.querySelector('input[value=\'0\']').checked = false;" style="margin-right: 6px;">
-                                <?= htmlspecialchars($lesson['title']) ?>
-                            </label>
+        <form method="GET" class="panel" id="filterForm">
+            <div class="filters">
+                <div class="lesson">
+                    <label>課程</label>
+                    <select name="lesson" class="input-control" onchange="this.form.submit()">
+                        <option value="0">全部課程</option>
+                        <?php foreach ($lessonGroups as $bookTitle => $group): ?>
+                            <optgroup label="<?= $h($bookTitle) ?>">
+                                <?php foreach ($group as $lesson): ?>
+                                    <option value="<?= (int)$lesson['id'] ?>" <?= $filterLesson === (int)$lesson['id'] ? 'selected' : '' ?>><?= $h($lesson['title']) ?></option>
+                                <?php endforeach; ?>
+                            </optgroup>
                         <?php endforeach; ?>
-                    </div>
-                </details>
-                <button type="submit" class="btn btn-primary" style="width: auto; padding: 6px 16px; font-size: 0.9rem;">套用排序與篩選</button>
-            </form>
-        </div>
+                    </select>
+                </div>
+                <div>
+                    <label>排序</label>
+                    <select name="sort" class="input-control" onchange="this.form.submit()">
+                        <option value="id_desc" <?= $sortOption === 'id_desc' ? 'selected' : '' ?>>最新加入</option>
+                        <option value="lesson" <?= $sortOption === 'lesson' ? 'selected' : '' ?>>依課程順序</option>
+                        <option value="score_asc" <?= $sortOption === 'score_asc' ? 'selected' : '' ?>>口說最不熟</option>
+                        <option value="score_desc" <?= $sortOption === 'score_desc' ? 'selected' : '' ?>>口說最熟</option>
+                    </select>
+                </div>
+                <div>
+                    <label>類型</label>
+                    <select name="fsi_filter" class="input-control" onchange="this.form.submit()">
+                        <option value="all" <?= $fsiFilter === 'all' ? 'selected' : '' ?>>全部</option>
+                        <option value="base" <?= $fsiFilter === 'base' ? 'selected' : '' ?>>一般句子</option>
+                        <option value="drill" <?= $fsiFilter === 'drill' ? 'selected' : '' ?>>FSI 變形題</option>
+                    </select>
+                </div>
+                <div>
+                    <label>封存</label>
+                    <select name="archive_filter" class="input-control" onchange="this.form.submit()">
+                        <option value="all" <?= $archiveFilter === 'all' ? 'selected' : '' ?>>全部</option>
+                        <option value="any" <?= $archiveFilter === 'any' ? 'selected' : '' ?>>有封存</option>
+                        <?php foreach ($archiveModeNames as $modeKey => $modeLabel): ?>
+                            <option value="<?= $modeKey ?>" <?= $archiveFilter === $modeKey ? 'selected' : '' ?>><?= $modeLabel ?>封存</option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div>
+                    <label>語音</label>
+                    <select name="audio" class="input-control" onchange="this.form.submit()">
+                        <option value="all" <?= $audioFilter === 'all' ? 'selected' : '' ?>>全部</option>
+                        <option value="missing" <?= $audioFilter === 'missing' ? 'selected' : '' ?>>缺語音</option>
+                        <option value="ready" <?= $audioFilter === 'ready' ? 'selected' : '' ?>>語音完整</option>
+                    </select>
+                </div>
+                <div class="search">
+                    <input type="search" id="searchInput" class="input-control" placeholder="搜尋日文、中文或 FSI 提示…" oninput="applyView()">
+                </div>
+            </div>
+        </form>
 
-        <div id="fsi-progress-area" class="progress-container" style="background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 6px; padding: 24px; margin-bottom: 24px; box-shadow: 0 1px 3px rgba(9,30,66,0.04);">
-            <div class="progress-meta">
-                <span id="fsi-progress-text" style="color: var(--btn-hard); font-weight: 700;">FSI 變形題淬鍊中...</span>
-                <span id="fsi-progress-percent" style="font-weight: 700;">0%</span>
-            </div>
-            <div class="progress-bar">
-                <div id="fsi-progress-fill" class="progress-fill" style="background: var(--btn-hard); width: 0%;"></div>
-            </div>
+        <div id="fsi-progress-area" class="panel progress-container">
+            <div class="progress-meta"><span id="fsi-progress-text" style="color: var(--btn-hard);">FSI 變形題產生中...</span><span id="fsi-progress-percent">0%</span></div>
+            <div class="progress-bar"><div id="fsi-progress-fill" class="progress-fill" style="background: var(--btn-hard);"></div></div>
             <div id="fsi-log-box" class="log-box"></div>
         </div>
 
         <form method="POST" id="mainTableForm">
-            <div class="bulk-action-bar">
-                <label style="cursor: pointer; font-weight: 600; font-size: 0.9rem; color: var(--text-main); display: flex; align-items: center; gap: 8px;">
-                    <input type="checkbox" id="selectAll" style="width: 16px; height: 16px;"> 全選畫面列表
-                </label>
-                <div class="bulk-controls">
-                    <input type="hidden" name="action" id="bulkActionInput" value="move_lessons">
-                    <select name="target_lesson_id" id="targetLessonSelect" class="input-control" style="width: auto;">
-                        <option value="">-- 將勾選句移至 --</option>
-                        <?php foreach ($lessons as $lesson): ?>
-                            <option value="<?= $lesson['id'] ?>"><?= htmlspecialchars($lesson['title']) ?></option>
-                        <?php endforeach; ?>
-                    </select>
-                    <button type="button" class="btn btn-primary btn-sm" onclick="submitBulkMove()">執行移動</button>
-                </div>
+            <input type="hidden" name="action" id="bulkActionInput" value="move_lessons">
+            <input type="hidden" name="target_lesson_id" id="bulkTargetLesson" value="">
+
+            <div class="list-head">
+                <label><input type="checkbox" id="selectAll"> 全選</label>
+                <span id="countText"></span>
+                <button type="button" class="linkish" onclick="checkFsiCandidates()" title="口說熟練（2.5 以上）、還沒做過 FSI 的一般句子">勾選適合做 FSI 的句子</button>
             </div>
 
-            <table>
-                <thead>
-                    <tr>
-                        <th width="5%"></th>
-                        <th width="12%">課程</th>
-                        <th width="45%">內容與切割段落狀態</th>
-                        <th width="18%">中文翻譯</th>
-                        <th width="10%">語音狀態</th>
-                        <th width="10%">操作</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    <?php foreach ($tableData as $row): ?>
-                        <?php 
-                            $score = $row['speak_score'] ? (float)$row['speak_score'] : null;
-                            if ($score === null) { $badgeClass = 'score-none'; $scoreText = '尚未練習'; }
-                            elseif ($score >= 2.5) { $badgeClass = 'score-high'; $scoreText = '熟練 (' . number_format($score, 1) . ')'; }
-                            elseif ($score >= 1.5) { $badgeClass = 'score-mid'; $scoreText = '普通 (' . number_format($score, 1) . ')'; }
-                            else { $badgeClass = 'score-low'; $scoreText = '困難 (' . number_format($score, 1) . ')'; }
-                        ?>
-                        <tr class="item-row" data-search="<?= htmlspecialchars($row['search_text']) ?>">
-                            <td data-label="選取">
-                                <?php 
-                                    $hasFsi = (isset($row['has_fsi_drills']) && $row['has_fsi_drills'] > 0);
-                                    $isFsiDrill = (isset($row['is_drill']) && $row['is_drill'] == 1);
-                                    
-                                    // 條件：必須是 >= 2.5 的高分句，且「未生成過 FSI」，且「本身不是變形題」才會預設打勾
-                                    $shouldAutoCheck = ($score >= 2.5 && !$hasFsi && !$isFsiDrill);
-                                ?>
-                                <input type="checkbox" name="sentence_ids[]" value="<?= $row['id'] ?>" class="item-checkbox" data-has-fsi="<?= $hasFsi || $isFsiDrill ? '1' : '0' ?>" style="width:16px; height:16px; cursor:pointer;" <?= $shouldAutoCheck ? 'checked' : '' ?>>
-                            </td>
-                            <td data-label="課程">
-                                <span class="lesson-badge" title="<?= htmlspecialchars($lessonMap[$row['lesson_id']] ?? '未知課程') ?>">
-                                    <?= htmlspecialchars($lessonMap[$row['lesson_id']] ?? '未知課程') ?>
-                                </span>
-                            </td>
-                            <td data-label="內容">
-                                <div class="score-badge <?= $badgeClass ?>"><?= $scoreText ?></div>
-                                <?php foreach ($row['archived_modes'] as $am): ?>
-                                    <button type="button" class="archived-badge" title="點一下取消這個模式的封存" onclick="unarchiveMode(<?= $row['id'] ?>, '<?= $am ?>', this)">已封存：<?= $archiveModeNames[$am] ?> ✕</button>
+            <div id="list">
+            <?php foreach ($tableData as $row): ?>
+                <?php
+                    $score = $row['speak_score'] !== null ? (float)$row['speak_score'] : null;
+                    if ($score === null) { $scoreClass = ''; $scoreText = '口說未練'; }
+                    elseif ($score >= 2.5) { $scoreClass = 'good'; $scoreText = '口說熟練 ' . number_format($score, 1); }
+                    elseif ($score >= 1.5) { $scoreClass = 'mid'; $scoreText = '口說普通 ' . number_format($score, 1); }
+                    else { $scoreClass = 'bad'; $scoreText = '口說困難 ' . number_format($score, 1); }
+                    $isDrill = (int)$row['is_drill'] === 1;
+                    $hasFsi = (int)$row['has_fsi_drills'] > 0;
+                    $fsiCandidate = $score !== null && $score >= 2.5 && !$hasFsi && !$isDrill;
+                ?>
+                <div class="row" data-id="<?= (int)$row['id'] ?>" data-search="<?= $h($row['search_text']) ?>">
+                    <input type="checkbox" name="sentence_ids[]" value="<?= (int)$row['id'] ?>" class="item-checkbox" data-has-fsi="<?= ($hasFsi || $isDrill) ? '1' : '0' ?>" data-fsi-candidate="<?= $fsiCandidate ? '1' : '0' ?>">
+                    <div>
+                        <div class="view">
+                            <div class="jp"><?= $row['jp_html'] ?></div>
+                            <div class="tw"><?= $h($row['tw_translation']) ?></div>
+                        </div>
+                        <div class="edit-box">
+                            <textarea class="input-control e-jp" rows="2"><?= $h($row['jp_plain']) ?></textarea>
+                            <input type="text" class="input-control e-tw" value="<?= $h($row['tw_translation']) ?>" placeholder="中文翻譯">
+                            <div class="edit-note">只改中文不影響假名；改了日文會拿掉原本的假名標注，語音也要重新補。</div>
+                            <button type="button" class="btn btn-primary" onclick="saveEdit(this)">儲存</button>
+                            <button type="button" class="btn btn-ghost" onclick="toggleEdit(this, false)">取消</button>
+                        </div>
+                        <div class="chips">
+                            <?php if (!$filterLesson): ?><span class="chip lesson"><?= $h($lessonMap[$row['lesson_id']] ?? '未知課程') ?></span><?php endif; ?>
+                            <span class="chip <?= $scoreClass ?>"><?= $scoreText ?></span>
+                            <?php if (!$row['is_ready']): ?><span class="chip bad">缺語音 <?= (int)$row['missing_count'] ?> 段</span><?php endif; ?>
+                            <?php if ($isDrill): ?><span class="chip lesson">FSI 變形題：<?= $h($row['drill_cue']) ?></span><?php endif; ?>
+                            <?php if ($hasFsi): ?><span class="chip">已做 FSI</span><?php endif; ?>
+                            <?php foreach ($row['archived_modes'] as $am): ?>
+                                <button type="button" class="chip archived" title="點一下取消這個模式的封存" onclick="unarchiveMode(<?= (int)$row['id'] ?>, '<?= $am ?>', this)">已封存：<?= $archiveModeNames[$am] ?> ✕</button>
+                            <?php endforeach; ?>
+                        </div>
+                        <?php if (!empty($row['segments'])): ?>
+                            <details class="segs"><summary>切割段落 <?= count($row['segments']) ?> 段</summary>
+                                <?php foreach ($row['segments'] as $idx => $seg): ?>
+                                    <div><?= $idx + 1 ?>. <?= $h($seg['jp_text']) ?> <?= !empty($seg['audio_path']) ? '✓' : '（無音檔）' ?></div>
                                 <?php endforeach; ?>
-                                
-                                <?php if (isset($row['is_drill']) && $row['is_drill'] == 1): ?>
-                                    <div style="background: var(--badge-bg); color: var(--primary-color); padding: 2px 6px; border-radius: 4px; font-size: 0.75rem; font-weight: 600; margin-bottom: 8px; display: inline-block;">
-                                        FSI 變形題 (提示：<?= htmlspecialchars($row['drill_cue'] ?? '') ?>)
-                                    </div>
-                                <?php endif; ?>
-
-                                <div style="font-size: 1.15rem; font-weight: 500; margin-bottom: 8px;"><?= $row['jp_html'] ?></div>
-                                
-                                <div class="segment-list">
-                                    <div style="font-size: 0.75rem; font-weight: 600; color: var(--text-muted); display: flex; justify-content: space-between;">
-                                        <span>切割段落 (未來可編輯)</span>
-                                    </div>
-                                    <?php if (empty($row['segments'])): ?>
-                                        <div style="font-size: 0.85rem; color: var(--btn-hard);">※ 尚未手動切割 (目前由系統動態分段)</div>
-                                    <?php else: ?>
-                                        <?php foreach ($row['segments'] as $idx => $seg): ?>
-                                            <div class="segment-item">
-                                                <span><?= ($idx+1) ?>. <?= htmlspecialchars($seg['jp_text']) ?></span>
-                                                <span class="audio-status <?= !empty($seg['audio_path']) ? 'audio-yes' : 'audio-no' ?>">
-                                                    <?= !empty($seg['audio_path']) ? '✓ 獨立音檔' : '✗ 無音檔' ?>
-                                                </span>
-                                            </div>
-                                        <?php endforeach; ?>
-                                    <?php endif; ?>
-                                </div>
-                            </td>
-                            <td data-label="中文翻譯" style="color: var(--text-muted); font-size: 0.9rem;">
-                                <?= htmlspecialchars($row['tw_translation']) ?>
-                            </td>
-                            <td data-label="語音狀態">
-                                <?php if ($row['is_ready']): ?>
-                                    <span class="status-badge status-ready">就緒</span>
-                                <?php else: ?>
-                                    <span class="status-badge status-missing">缺 <?= $row['missing_count'] ?> 段</span>
-                                <?php endif; ?>
-                            </td>
-                            <td data-label="操作" style="vertical-align: middle;">
-                                <div style="display: flex; flex-direction: column; gap: 6px;">
-                                    
-                                    <?php if (!isset($row['is_drill']) || $row['is_drill'] != 1): ?>
-                                        <?php if (isset($row['has_fsi_drills']) && $row['has_fsi_drills'] > 0): ?>
-                                            <span style="background: var(--light-bg-1); color: var(--text-muted); padding: 6px 12px; border-radius: 4px; font-size: 0.85rem; font-weight: 600; text-align: center; border: 1px solid var(--border-color); cursor: not-allowed;">
-                                                已生成 FSI
-                                            </span>
-                                        <?php else: ?>
-                                            <button type="button" class="btn btn-sm" style="background: var(--btn-hard); color: white;" onclick="generateSingleFSI(<?= $row['id'] ?>, this)">生成 FSI</button>
-                                        <?php endif; ?>
-
-                                    <?php endif; ?>
-                                    
-                                    <button type="button" class="btn btn-danger btn-sm" onclick="deleteSentence(<?= $row['id'] ?>)">刪除</button>
-                                </div>
-                            </td>
-                        </tr>
-                    <?php endforeach; ?>
-                    
-                    <tr id="noResultsRow" style="display: none; background: transparent; box-shadow: none;">
-                        <td colspan="6" style="text-align: center; color: var(--text-muted); padding: 32px; border: 1px dashed var(--border-color); border-radius: 6px;">找不到符合條件的句子。</td>
-                    </tr>
-                </tbody>
-            </table>
+                            </details>
+                        <?php endif; ?>
+                    </div>
+                    <div class="actions">
+                        <button type="button" class="btn btn-ghost" onclick="toggleEdit(this, true)">編輯</button>
+                        <?php if (!$isDrill && !$hasFsi): ?>
+                            <button type="button" class="btn btn-ghost" onclick="generateSingleFSI(<?= (int)$row['id'] ?>, this)">做 FSI</button>
+                        <?php endif; ?>
+                        <button type="button" class="btn btn-danger" onclick="deleteSentence(<?= (int)$row['id'] ?>)">刪除</button>
+                    </div>
+                </div>
+            <?php endforeach; ?>
+            </div>
+            <div id="noResults" class="empty" style="display: none;">找不到符合條件的句子。</div>
+            <button type="button" id="moreBtn" class="btn btn-ghost more" onclick="shown += PAGE; applyView()">再顯示 <?= $PAGE ?> 句</button>
         </form>
 
         <form method="POST" id="singleDeleteForm" style="display: none;">
@@ -616,66 +511,146 @@ $totalNeeds = $localCacheCount + count($missingTasks);
         </form>
     </div>
 
-    <div class="fsi-batch-bar">
-        <div>
-            <div style="font-weight: 600; color: var(--text-main); font-size: 1.1rem;">FSI 題庫淬鍊引擎</div>
-            <div style="font-size: 0.85rem; color: var(--text-muted);">系統預設已自動勾選分數 >= 2.5 的高分句</div>
+    <div class="bulk-bar" id="bulkBar">
+        <div class="bulk-inner">
+            <span class="count" id="bulkCount">已選 0 句</span>
+            <select id="targetLessonSelect" class="input-control">
+                <option value="">移到課程…</option>
+                <?php foreach ($lessonGroups as $bookTitle => $group): ?>
+                    <optgroup label="<?= $h($bookTitle) ?>">
+                        <?php foreach ($group as $lesson): ?>
+                            <option value="<?= (int)$lesson['id'] ?>"><?= $h($lesson['title']) ?></option>
+                        <?php endforeach; ?>
+                    </optgroup>
+                <?php endforeach; ?>
+            </select>
+            <button type="button" class="btn btn-primary" onclick="submitBulkMove()">移動</button>
+            <button type="button" class="btn btn-fsi" onclick="submitFSIBatch()">做 FSI</button>
+            <button type="button" class="btn btn-danger" onclick="submitBulkDelete()">刪除</button>
+            <button type="button" class="btn btn-ghost" onclick="clearSelection()">取消</button>
         </div>
-        <button type="button" class="btn btn-primary" style="width: auto; background: var(--btn-hard);" onclick="submitFSIBatch()">將勾選句送入 FSI 引擎</button>
     </div>
 
     <script>
-        // JS 即時搜尋邏輯
-        function filterSentences() {
-            const keyword = document.getElementById('searchInput').value.toLowerCase();
-            const rows = document.querySelectorAll('.item-row');
-            let visibleCount = 0;
+        const PAGE = <?= $PAGE ?>;
+        let shown = PAGE;
+        const rows = Array.from(document.querySelectorAll('#list .row'));
 
+        // 搜尋＋分頁：符合搜尋的前 shown 句才顯示
+        function applyView() {
+            const kw = document.getElementById('searchInput').value.trim().toLowerCase();
+            let match = 0;
             rows.forEach(row => {
-                const searchText = row.getAttribute('data-search');
-                if (searchText.includes(keyword)) {
-                    row.style.display = "";
-                    visibleCount++;
-                } else {
-                    row.style.display = "none";
-                    const cb = row.querySelector('.item-checkbox');
-                    if (cb) cb.checked = false;
-                }
+                const hit = !kw || row.dataset.search.includes(kw);
+                if (hit) match++;
+                const visible = hit && match <= shown;
+                row.style.display = visible ? '' : 'none';
+                if (!hit) { const cb = row.querySelector('.item-checkbox'); if (cb.checked) { cb.checked = false; row.classList.remove('checked'); } }
             });
+            document.getElementById('countText').innerText = `共 ${match} 句` + (match > shown ? `，顯示前 ${shown} 句` : '');
+            document.getElementById('moreBtn').style.display = match > shown ? '' : 'none';
+            document.getElementById('noResults').style.display = match === 0 ? '' : 'none';
+            updateBulk();
+        }
 
-            const noResultsRow = document.getElementById('noResultsRow');
-            if (noResultsRow) {
-                noResultsRow.style.display = (visibleCount === 0 && rows.length > 0) ? "" : "none";
+        function checkedBoxes() { return Array.from(document.querySelectorAll('.item-checkbox:checked')); }
+        function updateBulk() {
+            const n = checkedBoxes().length;
+            document.getElementById('bulkCount').innerText = `已選 ${n} 句`;
+            document.getElementById('bulkBar').classList.toggle('show', n > 0);
+        }
+        document.getElementById('list').addEventListener('change', e => {
+            if (!e.target.classList.contains('item-checkbox')) return;
+            e.target.closest('.row').classList.toggle('checked', e.target.checked);
+            updateBulk();
+        });
+        document.getElementById('selectAll').addEventListener('change', e => {
+            rows.forEach(row => {
+                if (row.style.display === 'none') return;
+                const cb = row.querySelector('.item-checkbox');
+                cb.checked = e.target.checked;
+                row.classList.toggle('checked', cb.checked);
+            });
+            updateBulk();
+        });
+        function clearSelection() {
+            checkedBoxes().forEach(cb => { cb.checked = false; cb.closest('.row').classList.remove('checked'); });
+            document.getElementById('selectAll').checked = false;
+            updateBulk();
+        }
+        function checkFsiCandidates() {
+            let n = 0;
+            rows.forEach(row => {
+                const cb = row.querySelector('.item-checkbox');
+                if (row.style.display !== 'none' && cb.dataset.fsiCandidate === '1') { cb.checked = true; row.classList.add('checked'); n++; }
+            });
+            updateBulk();
+            if (!n) alert('目前畫面上沒有口說熟練（2.5 以上）又還沒做過 FSI 的句子。');
+        }
+
+        function submitBulkMove() {
+            const target = document.getElementById('targetLessonSelect').value;
+            if (!target) { alert('請先選要移到哪一課。'); return; }
+            if (!confirm(`確定把 ${checkedBoxes().length} 句移到「${document.getElementById('targetLessonSelect').selectedOptions[0].text}」嗎？`)) return;
+            document.getElementById('bulkActionInput').value = 'move_lessons';
+            document.getElementById('bulkTargetLesson').value = target;
+            document.getElementById('mainTableForm').submit();
+        }
+        function submitBulkDelete() {
+            if (!confirm(`確定刪除勾選的 ${checkedBoxes().length} 句嗎？複習紀錄也會一起刪除，無法復原。`)) return;
+            document.getElementById('bulkActionInput').value = 'delete_many';
+            document.getElementById('mainTableForm').submit();
+        }
+
+        function toggleEdit(btn, on) {
+            const row = btn.closest('.row');
+            row.classList.toggle('editing', on);
+            if (on) row.querySelector('.e-jp').focus();
+        }
+        async function saveEdit(btn) {
+            const row = btn.closest('.row');
+            const fd = new FormData();
+            fd.append('action', 'edit');
+            fd.append('sentence_id', row.dataset.id);
+            fd.append('jp_plain', row.querySelector('.e-jp').value);
+            fd.append('tw_translation', row.querySelector('.e-tw').value);
+            btn.disabled = true;
+            try {
+                const res = await fetch('audio_manager.php', { method: 'POST', body: fd });
+                const data = await res.json();
+                if (!data.success) throw new Error(data.error || '未知錯誤');
+                row.querySelector('.jp').innerHTML = data.jp_html;
+                row.querySelector('.tw').innerText = data.tw;
+                row.dataset.search = (row.querySelector('.jp').innerText + ' ' + data.tw).toLowerCase();
+                row.classList.remove('editing');
+            } catch (err) {
+                alert('儲存失敗：' + err.message);
+            }
+            btn.disabled = false;
+        }
+
+        function deleteSentence(id) {
+            if (confirm('確定要刪除這句嗎？複習紀錄也會一起刪除，無法復原。')) {
+                document.getElementById('singleDeleteId').value = id;
+                document.getElementById('singleDeleteForm').submit();
             }
         }
 
-        // 全選功能邏輯 (排除已生成 FSI 或是變形題的選項)
-        document.getElementById('selectAll')?.addEventListener('change', function(e) {
-            document.querySelectorAll('.item-row').forEach(row => {
-                if (row.style.display !== 'none') {
-                    const cb = row.querySelector('.item-checkbox');
-                    if (cb) {
-                        if (e.target.checked && cb.getAttribute('data-has-fsi') === '1') {
-                            cb.checked = false; 
-                        } else {
-                            cb.checked = e.target.checked;
-                        }
-                    }
-                }
-            });
-        });
-
-        // 提交批次移動
-        function submitBulkMove() {
-            const target = document.getElementById('targetLessonSelect').value;
-            if (!target) {
-                alert('請選擇目標課程！');
-                return;
-            }
-            if (confirm('確定要移動選取的句子嗎？')) {
-                document.getElementById('bulkActionInput').value = 'move_lessons';
-                document.getElementById('mainTableForm').action = ''; 
-                document.getElementById('mainTableForm').submit();
+        // 取消某個模式的封存 (點「已封存：聽力 ✕」標籤，不重新整理頁面)
+        async function unarchiveMode(id, mode, badge) {
+            const formData = new FormData();
+            formData.append('action', 'unarchive');
+            formData.append('sentence_id', id);
+            formData.append('mode', mode);
+            badge.disabled = true;
+            try {
+                const res = await fetch('archive_api.php', { method: 'POST', body: formData });
+                const data = await res.json();
+                if (!data.success) throw new Error(data.error || '未知錯誤');
+                badge.remove();
+            } catch (err) {
+                alert('操作失敗：' + err.message);
+                badge.disabled = false;
             }
         }
 
@@ -804,31 +779,6 @@ $totalNeeds = $localCacheCount + count($missingTasks);
             setTimeout(() => { window.location.reload(); }, 2000);
         }
 
-        // 取消某個模式的封存 (點「已封存：聽力 ✕」標籤，不重新整理頁面)
-        async function unarchiveMode(id, mode, badge) {
-            const formData = new FormData();
-            formData.append('action', 'unarchive');
-            formData.append('sentence_id', id);
-            formData.append('mode', mode);
-            badge.disabled = true;
-            try {
-                const res = await fetch('archive_api.php', { method: 'POST', body: formData });
-                const data = await res.json();
-                if (!data.success) throw new Error(data.error || '未知錯誤');
-                badge.remove();
-            } catch (err) {
-                alert('操作失敗：' + err.message);
-                badge.disabled = false;
-            }
-        }
-
-        function deleteSentence(id) {
-            if (confirm('確定要刪除這句話嗎？相關進度與段落也會一併清除，且無法復原。')) {
-                document.getElementById('singleDeleteId').value = id;
-                document.getElementById('singleDeleteForm').submit();
-            }
-        }
-
         // 語音批次生成邏輯 (保留原功能)
         const tasks = <?= json_encode($missingTasks) ?>;
         const btnStart = document.getElementById('btn-start');
@@ -886,6 +836,7 @@ $totalNeeds = $localCacheCount + count($missingTasks);
             
             setTimeout(() => { window.location.reload(); }, 1500);
         }
+        applyView();
     </script>
 
     <div id="fsiResultModal" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.5); z-index:9999; justify-content:center; align-items:center;">
