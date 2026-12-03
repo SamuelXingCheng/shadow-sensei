@@ -47,6 +47,9 @@
         .sp-stage-now { margin-top: 12px; padding: 10px 12px; background: var(--light-bg-2); border: 1px solid var(--border-color); border-radius: 6px; font-size: 0.85rem; line-height: 1.6; }
         .sp-stage-now .lvl { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 4px; background: var(--badge-bg); color: var(--primary-color); font-size: 0.72rem; font-weight: 600; }
         .sp-stage-now .next { color: var(--text-muted); font-size: 0.8rem; }
+        .sp-sent { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border-color); display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+        .sp-sent span { color: var(--text-muted); font-size: 0.8rem; }
+        .sp-sent a { margin-left: auto; color: var(--primary-color); font-size: 0.8rem; text-decoration: none; font-weight: 600; }
         .sp-stage-track { position: relative; height: 6px; background: var(--light-bg-1); border-radius: 3px; margin: 8px 0 4px; overflow: hidden; }
         .sp-stage-track div { height: 100%; background: var(--primary-color); border-radius: 3px; }
         .sp-stack-wrap { position: relative; }

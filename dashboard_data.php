@@ -253,7 +253,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         $pdo->commit();
         if ($returnLesson && $packed) {
             $n = count($finalPracticeArray) + 1;
-            if (($_POST['return_to'] ?? '') === 'manager') {
+            if (($_POST['return_to'] ?? '') === 'analysis') {
+                header('Location: analysis.php?' . http_build_query(['msg' => "已把 {$n} 句放進這一課。"]));
+            } elseif (($_POST['return_to'] ?? '') === 'manager') {
                 // 從句子管理的 AI 報告任務卡來的：回報告，並把這張任務卡標成完成
                 $q = ['msg' => "已把 {$n} 句放進這一課。", 'task_done' => mb_substr((string)($_POST['return_task'] ?? ''), 0, 40)];
                 header('Location: audio_manager.php?' . http_build_query($q));
@@ -333,7 +335,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         $resultData['source_vocab_text'] = $vocabText;
         $resultData['source_context'] = $context;
         $resultData['return_lesson'] = returnLessonId($pdo, $_POST['return_lesson'] ?? 0);
-        $resultData['return_to'] = ($_POST['return_to'] ?? '') === 'manager' ? 'manager' : '';
+        $resultData['return_to'] = in_array($_POST['return_to'] ?? '', ['manager', 'analysis'], true) ? $_POST['return_to'] : '';
         $resultData['return_task'] = mb_substr((string)($_POST['return_task'] ?? ''), 0, 40);
         $resultData['source_count'] = empty($plan) ? $generateCount : array_sum(array_column($plan, 'count'));
     } catch (Exception $e) {

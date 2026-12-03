@@ -86,6 +86,12 @@
             html += '<div class="next">600 小時達成！</div>';
         }
         if (examIdx >= 0) html += `<div class="next">照目前速度，JLPT 前約累積 ${C.hoursByExam} 小時，會到「${stages[examIdx].name}」${stages[examIdx].level ? `（${stages[examIdx].level}）` : ''}。</div>`;
+        const SL = C.sentenceLevel;
+        if (SL) {
+            const lv = SL.solid ? `${SL.solid} 穩固${SL.learning ? `，正在學 ${SL.learning}` : ''}` : (SL.learning ? `正在學 ${SL.learning}` : '還在累積');
+            const mat = Object.entries(SL.mature).map(([k, v]) => `${k} ${v}`).join('・');
+            html += `<div class="sp-sent">依句子掌握：<b>${SL.tagged ? lv : '句型還沒標級數'}</b><span>已掌握 ${mat} 句</span><a href="analysis.php">看弱點分析 →</a></div>`;
+        }
         document.getElementById('spStageNow').innerHTML = html;
         document.getElementById('spStages').innerHTML = stages.map((s, i) => {
             const cls = i < idx ? 'done' : i === idx ? 'now' : 'later';

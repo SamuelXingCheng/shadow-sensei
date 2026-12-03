@@ -19,6 +19,7 @@ $navLinks = [
     'waitlist.php'      => '待歸檔清單',
     'index.php'         => '逐句特訓',
     'review.php'        => '智能複習',
+    'analysis.php'      => '弱點分析',
     'drill.php'         => '主題特訓',
     'reading.php'       => '書籍閱讀',
     'vocab_manager.php' => '單字管理',

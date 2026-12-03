@@ -634,10 +634,80 @@ PROMPT;
     }
 
     /**
-     * 句庫健檢：請 AI 判斷每一句用到課本單字表的哪些單字（動詞、形容詞變化後也算）
-     * $sentences: [句子id => 日文]，$vocab: [單字id => "單字（讀音）意思"]
-     * 回傳 [句子id => [單字id, ...]]
+     * 弱點分析：幫課本句型標程度級數（日文 N5–N1，英文 A1–C2）
+     * $patterns: [句型id => "句型（意思）"]，回傳 [句型id => 級數]
      */
+    public function tagGrammarLevels(array $patterns) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $L = $this->libLang();
+        $levels = $L['en'] ? ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'] : ['N5', 'N4', 'N3', 'N2', 'N1'];
+        $scale = $L['en'] ? 'CEFR（A1、A2、B1、B2、C1、C2）' : 'JLPT（N5、N4、N3、N2、N1）';
+        $lines = [];
+        foreach ($patterns as $id => $p) $lines[] = "{$id}: {$p}";
+        $text = implode("\n", $lines);
+        $count = count($patterns);
+        $prompt = <<<PROMPT
+你是{$L['name']}老師。請判斷下面每個課本句型屬於 {$scale} 的哪一級。
+
+判斷規則：
+1. 依這個句型一般在哪一級的考試範圍、教材裡第一次出現來判斷。
+2. 同一個句型有好幾種用法時，依課本寫的意思判斷。
+3. 拿不準時選比較低（比較簡單）的那一級。
+
+【句型】(編號: 句型（意思）)
+{$text}
+
+只回傳 JSON：
+{"items": [{"id": 句型編號, "level": "級數"}]}
+一共 {$count} 個，items 必須剛好 {$count} 筆。
+PROMPT;
+        $res = $this->callGeminiApi($prompt);
+        $out = [];
+        foreach (($res['items'] ?? []) as $row) {
+            $id = (int)($row['id'] ?? 0);
+            $lv = strtoupper(trim((string)($row['level'] ?? '')));
+            if (isset($patterns[$id]) && in_array($lv, $levels, true)) $out[$id] = $lv;
+        }
+        return $out;
+    }
+
+    /**
+     * 弱點分析：看學習數據寫診斷和接下來一週的加強計畫
+     * $dataText: analysis_lib 整理好的數據文字
+     * 回傳 ['summary' => 一段話, 'points' => [['title','why','action']], 'week_plan' => [字串]]
+     */
+    public function diagnoseWeakness($dataText) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $L = $this->libLang();
+        $prompt = <<<PROMPT
+你是{$L['name']}學習教練。學生是{$L['learner']}，目標是{$L['exam']}。他用跟讀系統練習：聽力（聽寫、跟讀）、口說（看中文說出來）、輸出（看提示自己造句）、FSI（句型變換）、主題特訓（動詞變化、數字等選擇題）。
+「掌握」是指複習間隔已經拉到 21 天以上的句子。評分 1=困難、2=勉強、3=流利、4=太簡單。「卡在哪」是學生按困難或勉強時自己選的原因。
+
+下面是他的學習數據：
+{$dataText}
+
+請用繁體中文寫一份簡短的診斷：
+1. summary：2–3 句話說目前的程度和最大的問題，要引用數據（例如「口說的掌握率只有聽力的一半」）。
+2. points：最多 4 個要優先處理的弱點，每個有 title（短標題）、why（數據上的證據）、action（具體做法，要能在這個系統裡做到，例如「這週每天先複習第 3 課口說 15 句」「把〜てもいいです補 6 句練習句」「主題特訓練て形 2 輪」）。
+3. week_plan：接下來 7 天的每日練習安排，3–5 條，每條一句話，總時間要符合他最近的每日平均。
+不要空泛的鼓勵，不要建議系統做不到的事。
+
+只回傳 JSON：
+{"summary": "...", "points": [{"title": "...", "why": "...", "action": "..."}], "week_plan": ["..."]}
+PROMPT;
+        $res = $this->callGeminiApi($prompt);
+        $points = [];
+        foreach (array_slice((array)($res['points'] ?? []), 0, 4) as $p) {
+            if (!is_array($p)) continue;
+            $points[] = ['title' => (string)($p['title'] ?? ''), 'why' => (string)($p['why'] ?? ''), 'action' => (string)($p['action'] ?? '')];
+        }
+        return [
+            'summary' => (string)($res['summary'] ?? ''),
+            'points' => $points,
+            'week_plan' => array_values(array_map('strval', array_slice((array)($res['week_plan'] ?? []), 0, 5))),
+        ];
+    }
+
     /**
      * 評估一課的句子拿來練習值不值得：太簡單、不自然、離題、跟別句幾乎一樣的建議刪除。
      * $sentences: [id => ['jp' => 日文, 'tw' => 中文, 'reviews' => 已複習次數]]
@@ -943,6 +1013,11 @@ PROMPT;
         return $out;
     }
 
+    /**
+     * 句庫健檢：請 AI 判斷每一句用到課本單字表的哪些單字（動詞、形容詞變化後也算）
+     * $sentences: [句子id => 日文]，$vocab: [單字id => "單字（讀音）意思"]
+     * 回傳 [句子id => [單字id, ...]]
+     */
     public function tagSentenceVocab(array $sentences, array $vocab) {
         if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
         $vLines = [];

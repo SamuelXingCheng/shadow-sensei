@@ -636,6 +636,7 @@ CREATE TABLE IF NOT EXISTS `lesson_grammar` (
   `example_jp` text COLLATE utf8mb4_unicode_ci COMMENT '課本例句',
   `example_tw` text COLLATE utf8mb4_unicode_ci COMMENT '例句翻譯',
   `note` text COLLATE utf8mb4_unicode_ci COMMENT '自己的筆記',
+  `level` varchar(5) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '程度級數：N5–N1 或 A1–C2（migrations/2026-12-03_add_grammar_level.sql）',
   `sort_order` int NOT NULL DEFAULT '0',
   `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),

@@ -451,7 +451,7 @@
                         </div>
                     </div>
                     <?php if (!empty($resultData['return_lesson'])): ?>
-                        <button type="submit" class="btn btn-success btn-block"><?= ($resultData['return_to'] ?? '') === 'manager' ? '確認存入這一課，回到 AI 報告' : '確認存入這一課，回句庫健檢補下一批' ?></button>
+                        <button type="submit" class="btn btn-success btn-block"><?= ['manager' => '確認存入這一課，回到 AI 報告', 'analysis' => '確認存入這一課，回到弱點分析'][$resultData['return_to'] ?? ''] ?? '確認存入這一課，回句庫健檢補下一批' ?></button>
                     <?php else: ?>
                         <button type="submit" class="btn btn-success btn-block">確認存入資料庫</button>
                     <?php endif; ?>
