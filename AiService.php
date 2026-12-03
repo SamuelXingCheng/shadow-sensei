@@ -675,50 +675,66 @@ PROMPT;
             "generationConfig" => ["responseMimeType" => "application/json"]
         ];
 
-        $ch = curl_init($url);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_POST, true);
-        curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
-        curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
-        
-        // 略過 SSL 憑證驗證
-        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-        curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
-        
-        // 設定連線超時 (附圖片時需要較長時間)
-        curl_setopt($ch, CURLOPT_TIMEOUT, empty($extraParts) ? 90 : 150);
-        
-        $response = curl_exec($ch);
-        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        $curlError = curl_error($ch); 
-        curl_close($ch);
+        // AI 偶爾會回傳寫壞的 JSON（例如少了冒號、被截斷），先試著修，修不好就重新呼叫，最多 3 次
+        $lastError = '';
+        for ($attempt = 1; $attempt <= 3; $attempt++) {
+            $ch = curl_init($url);
+            curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+            curl_setopt($ch, CURLOPT_POST, true);
+            curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
+            curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
 
-        if ($response === false) {
-            throw new Exception("伺服器連線中斷 (cURL Error): " . $curlError);
-        }
+            // 略過 SSL 憑證驗證
+            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+            curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
 
-        if ($httpCode === 200) {
-            $responseData = json_decode($response, true);
-            if (isset($responseData['candidates'][0]['content']['parts'][0]['text'])) {
-                
-                $rawJson = $responseData['candidates'][0]['content']['parts'][0]['text'];
-                
-                // 🚀 新增防護罩：用正規表達式強制挖出大括號 {} 包圍的 JSON 區塊
-                if (preg_match('/\[[\s\S]*\]|\{[\s\S]*\}/', $rawJson, $matches)) {
-                    $rawJson = $matches[0];
-                }
+            // 設定連線超時 (附圖片時需要較長時間)
+            curl_setopt($ch, CURLOPT_TIMEOUT, empty($extraParts) ? 90 : 150);
 
-                $result = json_decode($rawJson, true);
-                
-                if (json_last_error() === JSON_ERROR_NONE) {
-                    return $result;
-                }
-                
-                throw new Exception("JSON 格式錯誤：" . json_last_error_msg() . "。AI 回傳內容：" . htmlspecialchars($rawJson));
+            $response = curl_exec($ch);
+            $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $curlError = curl_error($ch);
+            curl_close($ch);
+
+            if ($response === false) {
+                throw new Exception("伺服器連線中斷 (cURL Error): " . $curlError);
             }
+
+            $responseData = $httpCode === 200 ? json_decode($response, true) : null;
+            if (!isset($responseData['candidates'][0]['content']['parts'][0]['text'])) {
+                // 伺服器忙碌（429/5xx）就稍等再試，其他錯誤直接回報
+                if (in_array($httpCode, [429, 500, 502, 503, 504], true) && $attempt < 3) { sleep(2 * $attempt); continue; }
+                throw new Exception("API 呼叫失敗 (HTTP {$httpCode})。伺服器回應：" . $response);
+            }
+
+            $rawJson = $responseData['candidates'][0]['content']['parts'][0]['text'];
+
+            // 用正規表達式挖出大括號 {} 包圍的 JSON 區塊
+            if (preg_match('/\[[\s\S]*\]|\{[\s\S]*\}/', $rawJson, $matches)) {
+                $rawJson = $matches[0];
+            }
+
+            $result = json_decode($rawJson, true);
+            if (json_last_error() === JSON_ERROR_NONE) return $result;
+
+            $repaired = self::repairJson($rawJson);
+            $result = json_decode($repaired, true);
+            if (json_last_error() === JSON_ERROR_NONE) return $result;
+
+            $lastError = json_last_error_msg();
+            $finish = $responseData['candidates'][0]['finishReason'] ?? '';
+            if ($finish === 'MAX_TOKENS') $lastError .= '（回覆太長被截斷，可以減少句數或單字再試）';
         }
-        
-        throw new Exception("API 呼叫失敗 (HTTP {$httpCode})。伺服器回應：" . $response);
+
+        throw new Exception("AI 連續 3 次回傳的格式都有問題（{$lastError}），請再按一次生成。如果一直發生，可以減少這次的句數或單字。");
+    }
+
+    // 修正 AI 常見的 JSON 小錯：鍵後面的冒號寫成 >（"jp_html"><ruby>…）、陣列或物件結尾多一個逗號
+    private static function repairJson($json) {
+        $json = preg_replace('/"(jp_html|jp_plain|tw|pattern|translated_jp_html|translated_jp_plain|translated_tw|original_input|pattern_formula|grammar_point)">\s*(?!")/u', '"$1": "', $json);
+        $json = preg_replace('/"(jp_html|jp_plain|tw|pattern|words|translated_jp_html|translated_jp_plain|translated_tw|original_input|pattern_formula|grammar_point)"\s*(?=["\[])/u', '"$1": ', $json);
+        $json = preg_replace('/,\s*([\]}])/u', '$1', $json);
+        return $json;
     }
 
     /**
