@@ -6,11 +6,11 @@ require_once 'AiService.php';
 require_once 'library_check_lib.php';
 require_once 'waitlist_pack.php';
 
-// 句庫健檢送來補句時帶的課程 ID：必須是目前語言、有指定課本的課，否則回傳 0
+// 句庫健檢或句子管理的任務卡送來補句時帶的課程 ID：必須是目前語言的課，否則回傳 0
 function returnLessonId(PDO $pdo, $id) {
     $id = (int)$id;
     if ($id <= 0) return 0;
-    $st = $pdo->prepare("SELECT id FROM lessons WHERE id = ? AND target_lang = ? AND textbook_id IS NOT NULL");
+    $st = $pdo->prepare("SELECT id FROM lessons WHERE id = ? AND target_lang = ?");
     $st->execute([$id, CURRENT_LANG]);
     return (int)$st->fetchColumn();
 } 
@@ -252,7 +252,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 
         $pdo->commit();
         if ($returnLesson && $packed) {
-            header('Location: library_check.php?tab=coverage&lesson=' . $returnLesson . '&packed=' . (count($finalPracticeArray) + 1));
+            $n = count($finalPracticeArray) + 1;
+            if (($_POST['return_to'] ?? '') === 'manager') {
+                // 從句子管理的 AI 報告任務卡來的：回報告，並把這張任務卡標成完成
+                $q = ['msg' => "已把 {$n} 句放進這一課。", 'task_done' => mb_substr((string)($_POST['return_task'] ?? ''), 0, 40)];
+                header('Location: audio_manager.php?' . http_build_query($q));
+            } else {
+                header('Location: library_check.php?tab=coverage&lesson=' . $returnLesson . '&packed=' . $n);
+            }
             exit;
         }
         $successMessage = "資料已成功歸檔至候補清單，涵蓋與遺珠單字皆已同步存入金庫。";
@@ -326,6 +333,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         $resultData['source_vocab_text'] = $vocabText;
         $resultData['source_context'] = $context;
         $resultData['return_lesson'] = returnLessonId($pdo, $_POST['return_lesson'] ?? 0);
+        $resultData['return_to'] = ($_POST['return_to'] ?? '') === 'manager' ? 'manager' : '';
+        $resultData['return_task'] = mb_substr((string)($_POST['return_task'] ?? ''), 0, 40);
         $resultData['source_count'] = empty($plan) ? $generateCount : array_sum(array_column($plan, 'count'));
     } catch (Exception $e) {
         $errorMessage = "課本一鍵生成失敗：" . $e->getMessage();

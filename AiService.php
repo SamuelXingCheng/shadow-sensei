@@ -727,9 +727,17 @@ PROMPT;
   "problems": ["主要問題"],
   "gaps": ["還缺的文法、句型或主題"],
   "actions": ["接下來要做的事，最重要的放前面，最多 6 項"],
-  "lessons": [{"lesson_id": 課程編號, "verdict": "good|trim|add|fix", "note": "20 字以內", "trim_estimate": 建議刪掉大約幾句}]
+  "lessons": [{"lesson_id": 課程編號, "verdict": "good|trim|add|fix", "note": "20 字以內", "trim_estimate": 建議刪掉大約幾句}],
+  "tasks": [{"type": "gap|reinforce|trim|fix", "title": "15 字以內的任務名稱", "why": "為什麼要做，30 字以內", "lesson_id": 課程編號或 0, "patterns": ["要練的句型"], "words": ["要用到的單字"], "count": 句數, "instruction": "給產生句子的 AI 的具體指示"}]
 }
 verdict：good=狀況好、trim=句子太多或重複要精簡、add=句子太少或缺重點要補、fix=品質問題要修。lessons 每一課都要有。
+
+tasks 是學生可以馬上動手的任務，最重要的放前面，最多 8 項：
+- gap：句庫還沒練到的重要文法或句型。patterns 寫句型公式（例如「V-たことがあります」），lesson_id 填最適合放的課（看課本進度），沒有適合的填 0；count 3–8。
+- reinforce：複習評分一直很低的課或句型。patterns 寫卡關的句型，words 寫常出現在低分句的單字，instruction 寫怎麼讓句子更好練（例如更短、更常用的情境），lesson_id 填那一課；count 3–8。
+- trim：要精簡的課，lesson_id 填那一課，patterns、words 給空陣列，count 填建議刪掉的句數。
+- fix：品質問題多的課，lesson_id 填那一課，patterns、words 給空陣列。
+instruction 用繁體中文，具體寫出情境、難度或要避免的事。
 PROMPT;
         $res = $this->callGeminiApi($prompt);
         $lessons = [];
@@ -744,6 +752,23 @@ PROMPT;
             ];
         }
         $list = fn($k) => array_values(array_filter(array_map(fn($x) => mb_substr(trim((string)$x), 0, 200), (array)($res[$k] ?? [])), 'strlen'));
+        $strs = fn($a, $n) => array_slice(array_values(array_filter(array_map(fn($x) => mb_substr(trim((string)$x), 0, 60), (array)$a), 'strlen')), 0, $n);
+        $tasks = [];
+        foreach (array_slice((array)($res['tasks'] ?? []), 0, 8) as $t) {
+            $type = in_array($t['type'] ?? '', ['gap', 'reinforce', 'trim', 'fix'], true) ? $t['type'] : null;
+            if (!$type) continue;
+            $lid = (int)($t['lesson_id'] ?? 0);
+            $tasks[] = [
+                'type' => $type,
+                'title' => mb_substr(trim((string)($t['title'] ?? '')), 0, 40),
+                'why' => mb_substr(trim((string)($t['why'] ?? '')), 0, 120),
+                'lesson_id' => in_array($lid, $lessonIds, true) ? $lid : 0,
+                'patterns' => $strs($t['patterns'] ?? [], 5),
+                'words' => $strs($t['words'] ?? [], 15),
+                'count' => max(1, min(10, (int)($t['count'] ?? 5))),
+                'instruction' => mb_substr(trim((string)($t['instruction'] ?? '')), 0, 300),
+            ];
+        }
         return [
             'overall_score' => max(1, min(10, (int)($res['overall_score'] ?? 5))),
             'summary' => trim((string)($res['summary'] ?? '')),
@@ -752,6 +777,7 @@ PROMPT;
             'gaps' => $list('gaps'),
             'actions' => array_slice($list('actions'), 0, 6),
             'lessons' => $lessons,
+            'tasks' => $tasks,
         ];
     }
 

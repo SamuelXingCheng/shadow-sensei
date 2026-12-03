@@ -304,6 +304,8 @@ if ($action === 'ai_overall') {
         foreach ($lessonRows as $l) $titles[(int)$l['id']] = ($l['book'] ? $l['book'] . ' ' : '') . $l['title'];
         foreach ($report['lessons'] as &$lr) { $lr['title'] = $titles[$lr['lesson_id']] ?? ''; $lr['count'] = count($byLesson[$lr['lesson_id']] ?? []); }
         unset($lr);
+        foreach ($report['tasks'] as &$tk) $tk['lesson_title'] = $titles[$tk['lesson_id']] ?? '';
+        unset($tk);
         $report['total'] = array_sum(array_map('count', $byLesson));
         $report['at'] = date('Y-m-d H:i');
         echo json_encode(['success' => true, 'report' => $report], JSON_UNESCAPED_UNICODE);
@@ -599,6 +601,15 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
         .form-pick { margin-top: 6px; font-size: 0.8rem; color: var(--text-muted); display: flex; align-items: center; gap: 6px; }
         .form-pick select { width: auto; max-width: 100%; padding: 3px 6px; font-size: 0.8rem; }
         .form-pick select.none { opacity: 0.6; }
+        .tasks { display: grid; gap: 8px; margin-top: 6px; }
+        .task { border: 1px solid var(--border-color); border-radius: 6px; padding: 10px 12px; background: var(--light-bg-2); }
+        .task.done { opacity: 0.55; }
+        .task-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-weight: 600; }
+        .task form { margin-top: 8px; display: grid; grid-template-columns: 2fr 70px auto; gap: 6px; }
+        .task form .extra { grid-column: 1 / -1; }
+        .task .row-btns { margin-top: 8px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+        .task .btn { padding: 5px 10px; font-size: 0.82rem; }
+        @media (max-width: 720px) { .task form { grid-template-columns: 1fr 70px; } .task form button { grid-column: 1 / -1; } }
         .empty { text-align: center; color: var(--text-muted); padding: 30px; border: 1px dashed var(--border-color); border-radius: 6px; }
         .more { display: block; margin: 10px auto; }
         .progress-container { display: none; margin-top: 10px; }
@@ -718,6 +729,16 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
                 <button type="button" id="overallBtn" class="btn btn-primary" onclick="runOverall()">請 AI 評估整個句庫</button>
             </div>
             <div id="overallReport" style="display: none;"></div>
+            <template id="lessonOptions">
+                <option value="">選要放進哪一課…</option>
+                <?php foreach ($lessonGroups as $bookTitle => $group): ?>
+                    <optgroup label="<?= $h($bookTitle) ?>">
+                        <?php foreach ($group as $lesson): ?>
+                            <option value="<?= (int)$lesson['id'] ?>"><?= $h(($bookTitle !== '未指定課本' ? $bookTitle . ' ' : '') . $lesson['title']) ?></option>
+                        <?php endforeach; ?>
+                    </optgroup>
+                <?php endforeach; ?>
+            </template>
         </div>
         <?php endif; ?>
         <?php if ($filterLesson): ?>
@@ -1322,14 +1343,18 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
                 const trim = l.verdict === 'trim' && l.trim_estimate ? `，約刪 ${l.trim_estimate} 句` : '';
                 return `<tr><td>${esc(l.title)}<div class="tw">${l.count} 句</div></td><td><span class="chip ${v[0]}">${v[1]}</span></td><td>${esc(l.note)}${trim}</td><td><a href="audio_manager.php?lesson=${l.lesson_id}&sort=lesson">逐句評估 →</a></td></tr>`;
             }).join('');
-            box.innerHTML = `<details class="report"${open ? ' open' : ''}><summary class="linkish">${open ? '報告' : '展開報告'}</summary>
+            const tasks = r.tasks || [];
+            const left = tasks.filter(t => !t.done).length;
+            box.innerHTML = `<details class="report"${open || left ? ' open' : ''}><summary class="linkish">${open ? '報告' : '展開報告'}</summary>
                 <div><span class="score">${r.overall_score}/10</span>${esc(r.summary)}</div>
+                ${tasks.length ? `<h3>任務（還有 ${left} 項）</h3><div class="tasks" id="taskList"></div>` : ''}
                 ${list('接下來要做的事', r.actions, 'ol')}
                 ${list('主要問題', r.problems)}
                 ${list('還缺的', r.gaps)}
                 ${list('做得好的', r.strengths)}
                 ${rowsHtml ? `<h3>各課狀況</h3><table>${rowsHtml}</table>` : ''}
             </details>`;
+            renderTasks(r);
             box.style.display = '';
             document.getElementById('overallIntro').innerText = `AI 整體評估（${r.at}，共 ${r.total} 句）`;
             document.getElementById('overallBtn').innerText = '重新評估';
@@ -1352,6 +1377,85 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
             }
             btn.disabled = false;
         }
+
+        // ===== 報告任務卡：帶好條件送去內容解析台生成，存入後回到這裡並標成完成 =====
+        const TASK_TYPE = { gap: ['mid', '補缺口'], reinforce: ['bad', '補強'], trim: ['', '精簡'], fix: ['', '修正'] };
+        function saveReport(r) { try { localStorage.setItem(overallKey, JSON.stringify(r)); } catch (e) {} }
+        function renderTasks(r) {
+            const list = document.getElementById('taskList');
+            if (!list) return;
+            list.innerHTML = '';
+            (r.tasks || []).forEach((t, i) => {
+                const ty = TASK_TYPE[t.type] || TASK_TYPE.gap;
+                const card = document.createElement('div');
+                card.className = 'task' + (t.done ? ' done' : '');
+                const detail = [];
+                if (t.patterns && t.patterns.length) detail.push('句型：' + t.patterns.map(esc).join('／'));
+                if (t.words && t.words.length) detail.push('單字：' + t.words.map(esc).join('、'));
+                if (t.instruction) detail.push('指示：' + esc(t.instruction));
+                card.innerHTML = `<div class="task-head">${t.done ? '✓ ' : ''}<span class="chip ${ty[0]}">${ty[1]}</span>${esc(t.title)}${t.lesson_title ? `<span class="chip lesson">${esc(t.lesson_title)}</span>` : ''}</div>
+                    ${t.why ? `<div class="tw">${esc(t.why)}</div>` : ''}
+                    ${detail.length ? `<div class="tw" style="margin-top: 2px;">${detail.join('<br>')}</div>` : ''}`;
+                if (t.type === 'gap' || t.type === 'reinforce') {
+                    const form = document.createElement('form');
+                    form.method = 'POST';
+                    form.action = 'dashboard.php';
+                    form.innerHTML = `<select class="input-control" name="return_lesson">${document.getElementById('lessonOptions').innerHTML}</select>
+                        <input type="number" class="input-control" name="task_count" min="1" max="10" value="${t.count}" title="句數">
+                        <button type="submit" class="btn btn-primary">生成句子</button>
+                        <input type="text" class="input-control extra" name="task_extra" placeholder="補充指示（可空白），例如：天氣主題、句子短一點">`;
+                    form.querySelector('select').value = t.lesson_id || '';
+                    form.onsubmit = e => submitTask(e, form, t, i);
+                    card.appendChild(form);
+                }
+                const btns = document.createElement('div');
+                btns.className = 'row-btns';
+                if ((t.type === 'trim' || t.type === 'fix') && t.lesson_id) {
+                    btns.innerHTML = `<a class="btn btn-primary" style="text-decoration: none;" href="audio_manager.php?lesson=${t.lesson_id}&sort=lesson">去逐句評估${t.type === 'trim' && t.count ? `（約刪 ${t.count} 句）` : ''} →</a>`;
+                }
+                const doneBtn = document.createElement('button');
+                doneBtn.type = 'button';
+                doneBtn.className = 'btn btn-ghost';
+                doneBtn.innerText = t.done ? '標成未完成' : '標成完成';
+                doneBtn.onclick = () => { t.done = !t.done; saveReport(r); renderOverall(r, true); };
+                btns.appendChild(doneBtn);
+                card.appendChild(btns);
+                list.appendChild(card);
+            });
+        }
+        function submitTask(e, form, t, i) {
+            const sel = form.querySelector('select');
+            if (!sel.value) { e.preventDefault(); alert('先選要把句子放進哪一課。'); return; }
+            const count = Math.max(1, Math.min(10, parseInt(form.task_count.value, 10) || t.count));
+            const add = (name, value) => { const inp = document.createElement('input'); inp.type = 'hidden'; inp.name = name; inp.value = value; form.appendChild(inp); };
+            add('action', 'textbook_combo');
+            add('lesson_context', sel.selectedOptions[0].text);
+            add('return_to', 'manager');
+            add('return_task', String(i));
+            const pats = t.patterns || [];
+            if (pats.length) {
+                const per = Math.max(1, Math.ceil(count / pats.length));
+                pats.forEach(p => { add('plan_pattern[]', p); add('plan_count[]', per); });
+            } else {
+                add('generate_count', count);
+            }
+            (t.words || []).forEach(w => add('vocab_words[]', w));
+            const extra = form.task_extra.value.trim();
+            add('custom_prompt', [t.why ? '目的：' + t.why : '', t.instruction, extra].filter(Boolean).join('\n'));
+        }
+        // 從內容解析台存完回來：把那張任務卡標成完成
+        (function () {
+            const url = new URL(location.href);
+            const k = url.searchParams.get('task_done');
+            if (k === null) return;
+            try {
+                const r = JSON.parse(localStorage.getItem(overallKey) || 'null');
+                if (r && r.tasks && r.tasks[k]) { r.tasks[k].done = true; saveReport(r); }
+            } catch (e) {}
+            url.searchParams.delete('task_done');
+            history.replaceState(null, '', url.toString());
+        })();
+
         if (!LESSON) {
             try { renderOverall(JSON.parse(localStorage.getItem(overallKey) || 'null')); } catch (e) {}
         }
