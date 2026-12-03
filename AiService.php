@@ -625,9 +625,14 @@ PROMPT;
         return $result;
     }
 
-    /**
-     * 底層共用的 API 呼叫方法 (處理純文字 prompt)
-     */
+    // 句庫相關 AI 功能共用：依目前語言（日文／英文）給提示用的說法
+    private function libLang() {
+        $isEn = (defined('CURRENT_LANG') ? CURRENT_LANG : 'ja') === 'en';
+        return $isEn
+            ? ['en' => true, 'name' => '英文', 'native' => '母語人士', 'learner' => '想提升英文聽說能力的台灣大學生', 'exam' => '日常會話與英文檢定（例如多益）', 'book' => '']
+            : ['en' => false, 'name' => '日文', 'native' => '日本人', 'learner' => '準備 JLPT 的台灣大學生', 'exam' => 'JLPT（預計 2027 年 12 月考）', 'book' => '課本是《大學的日本語》，「未指定課本」的課是以前自己建的舊課程。'];
+    }
+
     /**
      * 句庫健檢：請 AI 判斷每一句用到課本單字表的哪些單字（動詞、形容詞變化後也算）
      * $sentences: [句子id => 日文]，$vocab: [單字id => "單字（讀音）意思"]
@@ -646,12 +651,13 @@ PROMPT;
         $sText = implode("\n", $sLines);
         $info = $lessonInfo !== '' ? "【這一課的單字和句型】\n{$lessonInfo}\n" : '';
         $count = count($sentences);
+        $L = $this->libLang();
         $prompt = <<<PROMPT
-你是日文老師，學生是準備 JLPT 的台灣大學生，正在用跟讀和複習卡片練習下面這一課（{$lessonTitle}）的句子。
+你是{$L['name']}老師，學生是{$L['learner']}，正在用跟讀和複習卡片練習下面這一課（{$lessonTitle}）的句子。
 請評估每一句「拿來反覆練習」的效益，幫學生把浪費時間的句子挑出來。
 
 {$info}
-【句子】(編號: 日文｜中文｜已複習次數)
+【句子】(編號: {$L['name']}｜中文｜已複習次數)
 {$sText}
 
 評分（score 1–5）：
@@ -661,8 +667,8 @@ PROMPT;
 
 verdict 只能是：
 - "keep"：留著
-- "fix"：值得留但有問題（日文不自然或錯誤、中文翻譯不對），reason 寫要怎麼改
-- "delete"：建議刪除，例如：太短太簡單沒有練習點（只有一個單字、打招呼）、日文明顯錯誤難以修、跟這一課無關又太難、和另一句幾乎一樣（只換了一個名詞、句型和用字都相同）
+- "fix"：值得留但有問題（{$L['name']}不自然或錯誤、中文翻譯不對），reason 寫要怎麼改
+- "delete"：建議刪除，例如：太短太簡單沒有練習點（只有一個單字、打招呼）、{$L['name']}明顯錯誤難以修、跟這一課無關又太難、和另一句幾乎一樣（只換了一個名詞、句型和用字都相同）
 
 重複的判斷：
 - 兩句意思和句型幾乎相同時，只建議刪掉其中一句，dup_of 填保留的那句編號
@@ -696,12 +702,13 @@ PROMPT;
      */
     public function evaluateWholeLibrary($libraryText, $lessonIds) {
         if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $L = $this->libLang();
         $prompt = <<<PROMPT
-你是日文老師，學生是準備 JLPT（預計 2027 年 12 月考）的台灣大學生，用跟讀和間隔複習卡片練習下面這個句庫。
-課本是《大學的日本語》，「未指定課本」的課是以前自己建的舊課程。
+你是{$L['name']}老師，學生是{$L['learner']}，目標是{$L['exam']}，用跟讀和間隔複習卡片練習下面這個句庫。
+{$L['book']}
 請看完整個句庫，寫一份整體評估，幫學生決定接下來怎麼整理句庫、補什麼、刪什麼。
 
-每句格式：日文｜複習次數｜平均評分（1=困難 2=勉強 3=流利 4=太簡單，沒練過是 -）
+每句格式：{$L['name']}｜複習次數｜平均評分（1=困難 2=勉強 3=流利 4=太簡單，沒練過是 -）
 
 {$libraryText}
 
@@ -709,7 +716,7 @@ PROMPT;
 - 整體品質：句子自然、實用嗎？難度跟課本進度搭不搭？
 - 分配：哪些課句子太多（重複、太簡單、浪費複習時間），哪些課太少或缺少課本重點
 - 複習狀況：哪些課一直練不起來（評分低），哪些已經熟到可以減少
-- 缺口：對 JLPT 來說還缺哪些常用文法、句型或主題
+- 缺口：對{$L['exam']}來說還缺哪些常用文法、句型或主題
 - 具體要做的事，依優先順序
 
 只回傳 JSON，用繁體中文，不要說明：
@@ -753,6 +760,43 @@ PROMPT;
      */
     public function fixSentence($jpPlain, $tw, $reason, $lessonTitle = '') {
         if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $L = $this->libLang();
+        if ($L['en']) {
+            $lesson = $lessonTitle !== '' ? "這句是「{$lessonTitle}」的練習句，修改後盡量保留原本練習的句型和單字。\n" : '';
+            $prompt = <<<PROMPT
+你是英文老師。下面這句是學生拿來跟讀練習的英文句子，評估時被標為需要修改。
+{$lesson}
+原本英文：{$jpPlain}
+原本中文：{$tw}
+評估時寫的問題：{$reason}
+
+步驟：
+1. 先自己仔細檢查整句：文法、時態、介系詞、冠詞、搭配詞、用字是否自然、中文翻譯是否準確。評估寫的問題只是參考，以你檢查的結果為準。
+2. 寫出真正的問題（problem）。
+3. 改成母語人士會說的自然句子，必須真的解決問題；原句其實沒問題就原樣回傳並在 problem 說明。
+4. 句子長度和難度跟原本差不多，保留原本要練的句型和單字。
+
+格式：
+- jp_html：修改後的英文句子，不要用任何 HTML 標籤。
+- jp_plain：跟 jp_html 一樣的純文字。
+- tw：修改後句子的中文翻譯。
+- problem、note 用繁體中文；note 20 字以內，說明改了什麼。
+
+只回傳 JSON：
+{"problem": "...", "jp_html": "...", "jp_plain": "...", "tw": "...", "note": "..."}
+PROMPT;
+            $res = $this->callGeminiApi($prompt);
+            $plain = trim(strip_tags((string)($res['jp_plain'] ?? $res['jp_html'] ?? '')));
+            if ($plain === '') throw new Exception('AI 沒有回傳修改後的句子');
+            return [
+                'jp_html' => htmlspecialchars($plain, ENT_QUOTES, 'UTF-8'),
+                'jp_plain' => $plain,
+                'tw' => trim((string)($res['tw'] ?? $tw)),
+                'note' => mb_substr(trim((string)($res['note'] ?? '')), 0, 60),
+                'problem' => mb_substr(trim((string)($res['problem'] ?? '')), 0, 120),
+                'ruby_ok' => true,
+            ];
+        }
         $lesson = $lessonTitle !== '' ? "這句是「{$lessonTitle}」的練習句，修改後盡量保留原本練習的句型和單字。\n" : '';
         $prompt = <<<PROMPT
 你是日文老師。下面這句是學生拿來跟讀練習的句子，評估時被標為需要修改。
@@ -871,15 +915,15 @@ PROMPT;
         foreach ($sentences as $id => $t) $sLines[] = "{$id}: {$t}";
         $vText = implode("\n", $vLines);
         $sText = implode("\n", $sLines);
+        $L = $this->libLang();
+        $rules = $L['en']
+            ? "1. 動詞、名詞、形容詞變化後也算用到（例如單字 go，句子裡是 went、going、goes 都算；child 和 children 算同一個）。\n2. 片語要整個片語都出現才算（例如 look after）。\n3. 只是字面上剛好包含、但意思不同的不算（例如單字 car，句子裡的 careful 不算）。"
+            : "1. 動詞、形容詞變化後也算用到（例如單字「書きます」，句子裡是「書いて」「書かない」都算）。\n2. 寫成漢字或假名都算（「季節」和「きせつ」是同一個單字）。\n3. 單字表裡的「-時間」「-か月(間)」這類接尾詞，句子裡有「3時間」「2か月」就算。\n4. 只是字面上剛好包含、但意思不同的不算（例如單字「年」(期間)，句子裡的「去年」不算）。\n5. 助詞、只有一個假名的項目（と、が）照意思判斷。";
         $prompt = <<<PROMPT
-你是日文老師。下面是一課的【單字表】和【句子】，請判斷每一句用到了單字表裡的哪些單字。
+你是{$L['name']}老師。下面是一課的【單字表】和【句子】，請判斷每一句用到了單字表裡的哪些單字。
 
 判斷規則：
-1. 動詞、形容詞變化後也算用到（例如單字「書きます」，句子裡是「書いて」「書かない」都算）。
-2. 寫成漢字或假名都算（「季節」和「きせつ」是同一個單字）。
-3. 單字表裡的「-時間」「-か月(間)」這類接尾詞，句子裡有「3時間」「2か月」就算。
-4. 只是字面上剛好包含、但意思不同的不算（例如單字「年」(期間)，句子裡的「去年」不算）。
-5. 助詞、只有一個假名的項目（と、が）照意思判斷。
+{$rules}
 
 【單字表】(編號: 單字)
 {$vText}

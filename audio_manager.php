@@ -706,7 +706,7 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
                     </select>
                 </div>
                 <div class="search">
-                    <input type="search" id="searchInput" class="input-control" placeholder="搜尋日文、中文或 FSI 提示…" oninput="applyView()">
+                    <input type="search" id="searchInput" class="input-control" placeholder="搜尋<?= $langName ?>、中文或 FSI 提示…" oninput="applyView()">
                 </div>
             </div>
         </form>
@@ -733,7 +733,7 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
             </div>
         </div>
         <?php endif; ?>
-        <?php if ($filterLesson): ?>
+        <?php if ($filterLesson && CURRENT_LANG === 'ja'): ?>
         <div class="panel" id="formPanel">
             <div class="audio-bar">
                 <span id="formSummary">這一課有練動詞變化的句子（〜てください、〜ことができます…）？讓 AI 判斷每句練哪種變化，確認後搬到「<?= $h($VERB_FORM_BOOK) ?>」課本的對應課程。</span>
@@ -785,7 +785,7 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
                         <div class="edit-box">
                             <textarea class="input-control e-jp" rows="2"><?= $h($row['jp_plain']) ?></textarea>
                             <input type="text" class="input-control e-tw" value="<?= $h($row['tw_translation']) ?>" placeholder="中文翻譯">
-                            <div class="edit-note">只改中文不影響假名；改了日文會拿掉原本的假名標注，語音也要重新補。</div>
+                            <div class="edit-note"><?= CURRENT_LANG === 'en' ? '改了英文，語音要重新補。' : '只改中文不影響假名；改了日文會拿掉原本的假名標注，語音也要重新補。' ?></div>
                             <button type="button" class="btn btn-primary" onclick="saveEdit(this)">儲存</button>
                             <button type="button" class="btn btn-ghost" onclick="toggleEdit(this, false)">取消</button>
                         </div>
@@ -1456,7 +1456,7 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
             document.getElementById('formActions').style.display = 'none';
             document.getElementById('formBtn').innerText = 'AI 依動詞變化形分類';
         }
-        if (LESSON) {
+        if (LESSON && document.getElementById('formPanel')) {
             try { const saved = JSON.parse(localStorage.getItem(formKey()) || 'null'); if (saved) { shown = rows.length; renderForms(saved); } } catch (e) {}
         }
 
