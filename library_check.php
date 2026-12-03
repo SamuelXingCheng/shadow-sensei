@@ -291,6 +291,9 @@ $pct = fn($a, $b) => $b ? round($a / $b * 100) : null;
         .sim { font-weight: 700; color: var(--warn-color); font-size: 0.85rem; }
         .lesson-block { margin-top: 18px; }
         .lesson-block h3 { font-size: 0.95rem; margin: 0 0 6px; }
+        .batch { border: 1px solid var(--border-color); background: var(--light-bg-2); border-radius: 6px; padding: 12px 14px; margin-top: 12px; }
+        .batch-head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; margin-bottom: 6px; }
+        .pair-row { margin: 4px 0; line-height: 1.9; }
         .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
         @media (max-width: 700px) {
             .two-col { grid-template-columns: 1fr; }
@@ -376,6 +379,9 @@ $pct = fn($a, $b) => $b ? round($a / $b * 100) : null;
     <?php
     $missWords = array_filter($cov['words'], fn($w) => $w['checkable'] && $w['in'] === 0);
     $missPatterns = array_filter($cov['patterns'], fn($p) => $p['checkable'] && $p['in'] === 0);
+    // 自動分批：待歸檔裡已經有句子的單字先不排
+    $batchWords = array_map(fn($w) => $w['row'], array_filter($missWords, fn($w) => !$w['pending']));
+    $batches = lcPlanBatches($batchWords, array_map(fn($p) => $p['row'], $missPatterns));
     // 一次送太多 AI 會卡住：預設只勾 15 個（句型優先，剩下的給單字）
     $PRESELECT = 15;
     $prePatterns = array_slice(array_map(fn($p) => $p['row']['id'], array_values($missPatterns)), 0, $PRESELECT);
@@ -386,8 +392,53 @@ $pct = fn($a, $b) => $b ? round($a / $b * 100) : null;
     <?php if ($pending): ?>
     <div class="alert ok" style="background: rgba(255, 171, 0, 0.12); color: #ffc400;">待歸檔清單裡還有 <?= count($pending) ?> 句還沒打包進課程。補好的句子要到 <a href="waitlist.php" style="color: inherit; font-weight: 700;">待歸檔清單</a> 按「打包歸檔」放進這一課，這裡才會算到。</div>
     <?php endif; ?>
-    <form method="post" action="dashboard.php" class="card" onsubmit="return checkPicked(this)">
+    <div class="card">
         <h2>還沒有句子的（<?= count($missWords) ?> 個單字、<?= count($missPatterns) ?> 個句型）</h2>
+        <?php if (!$missWords && !$missPatterns): ?>
+            <div class="hint">這一課的單字和句型都至少有一句了。</div>
+        <?php elseif (!$batches): ?>
+            <div class="hint">缺句子的單字都已經在待歸檔清單裡了，打包歸檔後就會算進來。</div>
+        <?php else: ?>
+            <div class="hint">系統已經把單字配給適合的句型（動詞配 V 的句型、形容詞配形容詞句型、名詞配 N 的句型），分成 <?= count($batches) ?> 批，每批 15 個以內。一次送一批，產生後勾選要的句子按「確認存入資料庫」，再到待歸檔清單打包歸檔，回來這頁剩下的就會重新分批。</div>
+            <?php foreach ($batches as $bi => $b):
+                $bWords = []; $planP = []; $planC = []; $pairLines = [];
+                foreach ($b['patterns'] as [$p, $ws]) {
+                    $planP[] = $p['pattern'];
+                    $planC[] = max(2, (int)ceil(count($ws) * 0.8));
+                    foreach ($ws as $w) $bWords[] = $w['word'];
+                    if ($ws) $pairLines[] = "- {$p['pattern']}：" . implode('、', array_map(fn($w) => $w['word'], $ws));
+                }
+                foreach ($b['free'] as $w) $bWords[] = $w['word'];
+                $prompt = $pairLines ? "單字與句型的搭配（請照這個分配，把每個單字用在它搭配的句型句子裡）：\n" . implode("\n", $pairLines) : '';
+                $sentenceN = $planC ? array_sum($planC) : max(3, (int)ceil(count($b['free']) / 2));
+            ?>
+            <form method="post" action="dashboard.php" class="batch" onsubmit="rememberLesson()">
+                <input type="hidden" name="action" value="textbook_combo">
+                <input type="hidden" name="lesson_context" value="<?= $h($lessonName($selLesson)) ?>">
+                <input type="hidden" name="custom_prompt" value="<?= $h($prompt) ?>">
+                <input type="hidden" name="generate_count" value="<?= $sentenceN ?>">
+                <?php foreach ($planP as $k => $pp): ?><input type="hidden" name="plan_pattern[]" value="<?= $h($pp) ?>"><input type="hidden" name="plan_count[]" value="<?= $planC[$k] ?>"><?php endforeach; ?>
+                <?php foreach ($bWords as $bw): ?><input type="hidden" name="vocab_words[]" value="<?= $h($bw) ?>"><?php endforeach; ?>
+                <div class="batch-head">
+                    <b>第 <?= $bi + 1 ?> 批</b>
+                    <span class="hint"><?= count($planP) ?> 個句型、<?= count($bWords) ?> 個單字，約 <?= $sentenceN ?> 句</span>
+                </div>
+                <?php foreach ($b['patterns'] as [$p, $ws]): ?>
+                    <div class="pair-row"><span class="tag ok"><?= $h($p['pattern']) ?></span><?php foreach ($ws as $w): ?><span class="tag"><?= $h($w['word']) ?></span><?php endforeach; ?><?php if (!$ws): ?><span class="hint">只練句型</span><?php endif; ?></div>
+                <?php endforeach; ?>
+                <?php if ($b['free']): ?>
+                    <div class="pair-row"><span class="tag warn">自由造句</span><?php foreach ($b['free'] as $w): ?><span class="tag"><?= $h($w['word']) ?></span><?php endforeach; ?></div>
+                <?php endif; ?>
+                <button class="btn btn-primary" style="margin-top: 8px;">送出這一批</button>
+            </form>
+            <?php endforeach; ?>
+        <?php endif; ?>
+    </div>
+    <?php if ($missWords || $missPatterns): ?>
+    <details class="card" id="manualPick">
+    <summary style="cursor: pointer; font-weight: 600;">自己勾選要補的單字和句型</summary>
+    <form method="post" action="dashboard.php" onsubmit="return checkPicked(this)" style="margin-top: 12px;">
+
         <?php if (!$missWords && !$missPatterns): ?>
             <div class="hint">這一課的單字和句型都至少有一句了。</div>
         <?php else: ?>
@@ -415,6 +466,8 @@ $pct = fn($a, $b) => $b ? round($a / $b * 100) : null;
             <div class="row-actions"><button class="btn btn-primary">送去補句</button><span class="hint" id="pickCount"></span></div>
         <?php endif; ?>
     </form>
+    </details>
+    <?php endif; ?>
 
     <?php if ($heavy): ?>
     <div class="card">
@@ -542,6 +595,9 @@ $pct = fn($a, $b) => $b ? round($a / $b * 100) : null;
 </div>
 <script>
 // 送去補句：勾選的句型轉成 plan_pattern[] / plan_count[]（每個 2 句）
+function rememberLesson() {
+    try { localStorage.setItem('waitlistTargetLesson', '<?= (int)$selLesson ?>'); } catch (e) {}
+}
 function checkPicked(form) {
     // 記住要補哪一課，存進待歸檔清單後歸檔時會預先選好
     try { localStorage.setItem('waitlistTargetLesson', '<?= (int)$selLesson ?>'); } catch (e) {}

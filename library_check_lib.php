@@ -242,3 +242,73 @@ function lcResolveVocabId($tagWord, array $vocabRows) {
     foreach ($vocabRows as $v) if (lcTagMatches($tagWord, $v)) return (int)$v['id'];
     return null;
 }
+
+// ===== 補句自動分批：把缺句子的單字配給適合的句型 =====
+// 句型適合哪一類單字：verb / adj / noun；看不出來的當 any（什麼單字都可以）
+function lcPatternTypes($pattern) {
+    $p = (string)$pattern;
+    $types = [];
+    if (preg_match('/V|動詞|ます形|て形|た形|ない形|辞書形|辭書形/u', $p)) $types[] = 'verb';
+    if (preg_match('/A|い形|な形|形容詞|Aい|Aな/u', $p)) $types[] = 'adj';
+    if (preg_match('/N|名詞|場所|人|もの|時間|數字|数字/u', $p)) $types[] = 'noun';
+    return $types ?: ['any'];
+}
+
+function lcWordType(array $v) {
+    $pos = (string)($v['part_of_speech'] ?? '');
+    if (mb_strpos($pos, '動詞') !== false) return 'verb';
+    if (mb_strpos($pos, '形容詞') !== false) return 'adj';
+    if ($pos === '' || mb_strpos($pos, '名詞') !== false || mb_strpos($pos, '代名詞') !== false) return 'noun';
+    return 'other'; // 副詞、助詞、感嘆詞…放進哪個句型都可以
+}
+
+// $words / $patterns：lesson_vocab / lesson_grammar 的列。回傳 [['patterns' => [[pattern列, [單字列...]], ...], 'free' => [單字列...]], ...]
+// 每批最多 $max 個（句型＋單字），每個句型先分 4 個適合的單字，剩下的再補進還有空位、句型適合的批次，最後沒地方放的單字自己成一批
+function lcPlanBatches(array $words, array $patterns, $max = 15, $patternsPerBatch = 3, $wordsPerPattern = 4) {
+    $left = array_values($words);
+    $fits = function ($w, $types) { $t = lcWordType($w); return $t === 'other' || in_array('any', $types, true) || in_array($t, $types, true); };
+    // 先拿詞性剛好對上的單字，不夠再拿副詞之類放哪都可以的
+    $take = function ($types, $n) use (&$left, $fits) {
+        $got = [];
+        foreach ([true, false] as $exact) {
+            foreach ($left as $i => $w) {
+                if (count($got) >= $n) break 2;
+                $ok = $exact ? in_array(lcWordType($w), $types, true) : $fits($w, $types);
+                if ($ok) { $got[] = $w; unset($left[$i]); }
+            }
+        }
+        $left = array_values($left);
+        return $got;
+    };
+    $batches = [];
+    $cur = null;
+    $size = fn($b) => count($b['patterns']) + array_sum(array_map(fn($x) => count($x[1]), $b['patterns'])) + count($b['free']);
+    // 先處理看得出要配哪類單字的句型，「什麼都可以」的句型最後才分，才不會把動詞先搶走
+    $patterns = array_values($patterns);
+    usort($patterns, fn($a, $b) => (lcPatternTypes($a['pattern']) === ['any']) <=> (lcPatternTypes($b['pattern']) === ['any']));
+    foreach ($patterns as $p) {
+        if (!$cur || count($cur['patterns']) >= $patternsPerBatch || $size($cur) + 1 > $max) {
+            if ($cur) $batches[] = $cur;
+            $cur = ['patterns' => [], 'free' => []];
+        }
+        $room = $max - $size($cur) - 1;
+        $cur['patterns'][] = [$p, $take(lcPatternTypes($p['pattern']), min($wordsPerPattern, max(0, $room)))];
+    }
+    if ($cur) $batches[] = $cur;
+    // 第二輪：剩下的單字輪流補進同批各句型（一次一個，避免全塞給同一個句型）
+    foreach ($batches as &$b) {
+        do {
+            $added = false;
+            foreach ($b['patterns'] as &$pair) {
+                if ($max - $size($b) <= 0) break 2;
+                $got = $take(lcPatternTypes($pair[0]['pattern']), 1);
+                if ($got) { $pair[1][] = $got[0]; $added = true; }
+            }
+            unset($pair);
+        } while ($added);
+    }
+    unset($b, $pair);
+    // 最後：沒有適合句型的單字，每 $max 個一批，讓 AI 自由造句
+    foreach (array_chunk($left, $max) as $chunk) $batches[] = ['patterns' => [], 'free' => $chunk];
+    return $batches;
+}
