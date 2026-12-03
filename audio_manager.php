@@ -97,6 +97,91 @@ if ($action === 'ai_fix' || $action === 'apply_fix') {
     exit;
 }
 
+// 3d. 動詞變化形分類：AI 判斷每句練哪種變化，確認後搬到「動詞變化語感」課本的對應課程
+$VERB_FORM_BOOK = '動詞變化語感';
+$VERB_FORMS = [
+    'te_request' => 'て形・〜てください（請求）',
+    'te_other'   => 'て形・其他（〜ています、〜てもいい、〜てから…）',
+    'dict'       => '辭書形（〜ことができます、〜前に、〜ことです…）',
+    'nai'        => 'ない形（〜ないでください、〜なければ…）',
+    'ta'         => 'た形（〜たことがあります、〜たほうがいい…）',
+    'masu'       => 'ます形（〜ませんか、〜ましょう、〜たいです…）',
+    'volitional' => '意向形（〜よう、〜おうと思います…）',
+    'potential'  => '可能形（〜られます、〜えます…）',
+    'none'       => '不是動詞變化練習（留在原課）',
+];
+if ($action === 'ai_classify_forms' || $action === 'move_by_forms') {
+    header('Content-Type: application/json; charset=utf-8');
+    try {
+        $lid = intval($_POST['lesson_id'] ?? 0);
+        $st = $pdo->prepare("SELECT id FROM lessons WHERE id = ? AND target_lang = ?");
+        $st->execute([$lid, CURRENT_LANG]);
+        if (!$st->fetchColumn()) throw new Exception('找不到這一課');
+
+        if ($action === 'ai_classify_forms') {
+            require_once 'AiService.php';
+            $ss = $pdo->prepare("SELECT id, jp_plain FROM sentences WHERE lesson_id = ? AND target_lang = ? AND jp_plain <> '' ORDER BY sort_order, id");
+            $ss->execute([$lid, CURRENT_LANG]);
+            $smap = [];
+            foreach ($ss->fetchAll(PDO::FETCH_ASSOC) as $r) $smap[(int)$r['id']] = trim($r['jp_plain']);
+            if (!$smap) throw new Exception('這一課還沒有句子');
+            $labels = array_map(fn($l) => preg_replace('/（.*$/u', '', $l) . ' ' . (preg_match('/（(.*)）/u', $l, $m) ? $m[1] : ''), $VERB_FORMS);
+            $ai = new AiService($config);
+            $result = [];
+            foreach (array_chunk($smap, 60, true) as $chunk) {
+                $result += $ai->classifyVerbForms($chunk, $labels);
+                for ($retry = 0; $retry < 2; $retry++) {
+                    $missing = array_diff_key($chunk, $result);
+                    if (!$missing) break;
+                    $result += $ai->classifyVerbForms($missing, $labels);
+                }
+            }
+            echo json_encode(['success' => true, 'lesson' => $lid, 'items' => $result], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+
+        // move_by_forms：forms[句子ID] = 類別代號；none 不搬
+        $forms = (array)($_POST['forms'] ?? []);
+        $pdo->beginTransaction();
+        $bk = $pdo->prepare("SELECT id FROM textbooks WHERE title = ? AND target_lang = ? LIMIT 1");
+        $bk->execute([$VERB_FORM_BOOK, CURRENT_LANG]);
+        $bookId = (int)$bk->fetchColumn();
+        if (!$bookId) {
+            $pdo->prepare("INSERT INTO textbooks (target_lang, title) VALUES (?, ?)")->execute([CURRENT_LANG, $VERB_FORM_BOOK]);
+            $bookId = (int)$pdo->lastInsertId();
+        }
+        $findLesson = $pdo->prepare("SELECT id FROM lessons WHERE textbook_id = ? AND title = ? AND target_lang = ? LIMIT 1");
+        $newLesson = $pdo->prepare("INSERT INTO lessons (target_lang, textbook_id, title, description) VALUES (?, ?, ?, '動詞變化語感練習句')");
+        $maxSort = $pdo->prepare("SELECT COALESCE(MAX(sort_order), 0) FROM sentences WHERE lesson_id = ?");
+        $move = $pdo->prepare("UPDATE sentences SET lesson_id = ?, sort_order = ? WHERE id = ? AND lesson_id = ? AND target_lang = ?");
+        $lessonOf = [];
+        $moved = [];
+        foreach ($forms as $sid => $form) {
+            $form = (string)$form;
+            if (!isset($VERB_FORMS[$form]) || $form === 'none') continue;
+            if (!isset($lessonOf[$form])) {
+                $title = preg_replace('/（.*$/u', '', $VERB_FORMS[$form]);
+                $findLesson->execute([$bookId, $title, CURRENT_LANG]);
+                $toId = (int)$findLesson->fetchColumn();
+                if (!$toId) { $newLesson->execute([CURRENT_LANG, $bookId, $title]); $toId = (int)$pdo->lastInsertId(); }
+                $maxSort->execute([$toId]);
+                $lessonOf[$form] = ['id' => $toId, 'title' => $title, 'sort' => (int)$maxSort->fetchColumn()];
+            }
+            $lessonOf[$form]['sort'] += 10;
+            $move->execute([$lessonOf[$form]['id'], $lessonOf[$form]['sort'], (int)$sid, $lid, CURRENT_LANG]);
+            if ($move->rowCount()) $moved[$lessonOf[$form]['title']] = ($moved[$lessonOf[$form]['title']] ?? 0) + 1;
+        }
+        $pdo->commit();
+        $parts = [];
+        foreach ($moved as $t => $n) $parts[] = "{$t} {$n} 句";
+        echo json_encode(['success' => true, 'total' => array_sum($moved), 'message' => $moved ? '已搬到「' . $VERB_FORM_BOOK . '」：' . implode('、', $parts) . '。' : '沒有搬任何句子。'], JSON_UNESCAPED_UNICODE);
+    } catch (Exception $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        echo json_encode(['success' => false, 'error' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
+    }
+    exit;
+}
+
 // 3b. 請 AI 評估一課的句子值不值得練（AJAX）
 if ($action === 'ai_evaluate') {
     header('Content-Type: application/json; charset=utf-8');
@@ -511,6 +596,9 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
         .report table { width: 100%; border-collapse: collapse; margin-top: 4px; font-size: 0.88rem; }
         .report td { padding: 6px 4px; border-top: 1px solid var(--border-color); vertical-align: top; }
         .report td a { color: var(--primary-color); text-decoration: none; white-space: nowrap; }
+        .form-pick { margin-top: 6px; font-size: 0.8rem; color: var(--text-muted); display: flex; align-items: center; gap: 6px; }
+        .form-pick select { width: auto; max-width: 100%; padding: 3px 6px; font-size: 0.8rem; }
+        .form-pick select.none { opacity: 0.6; }
         .empty { text-align: center; color: var(--text-muted); padding: 30px; border: 1px dashed var(--border-color); border-radius: 6px; }
         .more { display: block; margin: 10px auto; }
         .progress-container { display: none; margin-top: 10px; }
@@ -642,6 +730,19 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
                 <button type="button" class="btn btn-danger" onclick="checkAiDelete()">勾選建議刪除的句子</button>
                 <button type="button" class="btn btn-ghost" id="fixAllBtn" onclick="fixAll()">AI 修改所有建議修改的句子</button>
                 <button type="button" class="btn btn-ghost" id="aiOnlyBtn" onclick="aiOnly = !aiOnly; this.innerText = aiOnly ? '顯示全部句子' : '只看有建議的句子'; applyView()">只看有建議的句子</button>
+            </div>
+        </div>
+        <?php endif; ?>
+        <?php if ($filterLesson): ?>
+        <div class="panel" id="formPanel">
+            <div class="audio-bar">
+                <span id="formSummary">這一課有練動詞變化的句子（〜てください、〜ことができます…）？讓 AI 判斷每句練哪種變化，確認後搬到「<?= $h($VERB_FORM_BOOK) ?>」課本的對應課程。</span>
+                <button type="button" id="formBtn" class="btn btn-ghost" onclick="runClassify()">AI 依動詞變化形分類</button>
+            </div>
+            <div id="formActions" style="display: none; margin-top: 8px;">
+                <div class="tw" style="margin-bottom: 6px;">每句下面的選單可以改分類；選「留在原課」的不會搬。複習進度會跟著句子走，不會不見。</div>
+                <button type="button" class="btn btn-primary" id="moveFormsBtn" onclick="moveByForms()">依分類搬移</button>
+                <button type="button" class="btn btn-ghost" onclick="clearForms()">取消分類</button>
             </div>
         </div>
         <?php endif; ?>
@@ -1253,6 +1354,110 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
         }
         if (!LESSON) {
             try { renderOverall(JSON.parse(localStorage.getItem(overallKey) || 'null')); } catch (e) {}
+        }
+
+
+        // ===== 動詞變化形分類 =====
+        const VERB_FORMS = <?= json_encode($VERB_FORMS, JSON_UNESCAPED_UNICODE) ?>;
+        const formKey = () => 'verbForms:' + LESSON;
+        function renderForms(items) {
+            if (!items) return;
+            rows.forEach(row => {
+                row.querySelector('.form-pick')?.remove();
+                const f = items[row.dataset.id];
+                if (!f) return;
+                const wrap = document.createElement('div');
+                wrap.className = 'form-pick';
+                const sel = document.createElement('select');
+                sel.className = 'input-control';
+                for (const [k, label] of Object.entries(VERB_FORMS)) {
+                    const o = document.createElement('option');
+                    o.value = k; o.textContent = label; if (k === f) o.selected = true;
+                    sel.appendChild(o);
+                }
+                sel.onchange = () => { items[row.dataset.id] = sel.value; saveForms(items); updateFormSummary(items); };
+                wrap.append('變化形：', sel);
+                row.querySelector('.chips').after(wrap);
+            });
+            updateFormSummary(items);
+            document.getElementById('formActions').style.display = '';
+            document.getElementById('formBtn').innerText = '重新分類';
+        }
+        function saveForms(items) { try { localStorage.setItem(formKey(), JSON.stringify(items)); } catch (e) {} }
+        function updateFormSummary(items) {
+            const count = {};
+            rows.forEach(row => {
+                const f = items[row.dataset.id];
+                if (f) count[f] = (count[f] || 0) + 1;
+                row.querySelector('.form-pick select')?.classList.toggle('none', f === 'none');
+            });
+            const move = Object.entries(count).filter(([k]) => k !== 'none');
+            const total = move.reduce((a, [, n]) => a + n, 0);
+            const short = k => VERB_FORMS[k].replace(/（.*$/, '');
+            document.getElementById('formSummary').innerText = move.length
+                ? `分類結果：${move.map(([k, n]) => `${short(k)} ${n} 句`).join('、')}` + (count.none ? `；留在原課 ${count.none} 句` : '')
+                : '沒有要搬的句子（全部留在原課）。';
+            const btn = document.getElementById('moveFormsBtn');
+            btn.innerText = `依分類搬移（${total} 句）`;
+            btn.disabled = total === 0;
+        }
+        async function runClassify() {
+            const btn = document.getElementById('formBtn');
+            btn.disabled = true;
+            btn.innerText = 'AI 分類中…';
+            const fd = new FormData();
+            fd.append('action', 'ai_classify_forms');
+            fd.append('lesson_id', LESSON);
+            try {
+                const res = await fetch('audio_manager.php', { method: 'POST', body: fd });
+                const data = await res.json();
+                if (!data.success) throw new Error(data.error || '未知錯誤');
+                saveForms(data.items);
+                shown = rows.length;
+                applyView();
+                renderForms(data.items);
+            } catch (err) {
+                alert('AI 分類失敗：' + err.message);
+                btn.innerText = 'AI 依動詞變化形分類';
+            }
+            btn.disabled = false;
+        }
+        async function moveByForms() {
+            let items;
+            try { items = JSON.parse(localStorage.getItem(formKey()) || 'null'); } catch (e) {}
+            if (!items) return;
+            const fd = new FormData();
+            fd.append('action', 'move_by_forms');
+            fd.append('lesson_id', LESSON);
+            let n = 0;
+            rows.forEach(row => {
+                const sel = row.querySelector('.form-pick select');
+                if (sel && sel.value !== 'none') { fd.append(`forms[${row.dataset.id}]`, sel.value); n++; }
+            });
+            if (!n || !confirm(`把 ${n} 句搬到「<?= $h($VERB_FORM_BOOK) ?>」課本的對應課程？（沒有的課本和課程會自動建立）`)) return;
+            const btn = document.getElementById('moveFormsBtn');
+            btn.disabled = true;
+            try {
+                const res = await fetch('audio_manager.php', { method: 'POST', body: fd });
+                const data = await res.json();
+                if (!data.success) throw new Error(data.error || '未知錯誤');
+                try { localStorage.removeItem(formKey()); } catch (e) {}
+                const url = new URL(location.href);
+                url.searchParams.set('msg', data.message);
+                location.href = url.toString();
+            } catch (err) {
+                alert('搬移失敗：' + err.message);
+                btn.disabled = false;
+            }
+        }
+        function clearForms() {
+            try { localStorage.removeItem(formKey()); } catch (e) {}
+            rows.forEach(row => row.querySelector('.form-pick')?.remove());
+            document.getElementById('formActions').style.display = 'none';
+            document.getElementById('formBtn').innerText = 'AI 依動詞變化形分類';
+        }
+        if (LESSON) {
+            try { const saved = JSON.parse(localStorage.getItem(formKey()) || 'null'); if (saved) { shown = rows.length; renderForms(saved); } } catch (e) {}
         }
 
         applyView();

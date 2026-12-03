@@ -820,6 +820,49 @@ PROMPT;
         }, (string)$html);
     }
 
+    /**
+     * 判斷每句練的是哪一種動詞變化。$sentences: [id => 日文]；$forms: [key => 說明]
+     * 回傳 [id => form key]
+     */
+    public function classifyVerbForms(array $sentences, array $forms) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $fLines = [];
+        foreach ($forms as $k => $label) $fLines[] = "{$k}: {$label}";
+        $sLines = [];
+        foreach ($sentences as $id => $t) $sLines[] = "{$id}: {$t}";
+        $fText = implode("\n", $fLines);
+        $sText = implode("\n", $sLines);
+        $count = count($sentences);
+        $prompt = <<<PROMPT
+你是日文老師。學生做了一批練「動詞變化語感」的句子，請判斷每一句主要在練哪一種動詞變化，分到下面的類別。
+
+【類別】(代號: 說明)
+{$fText}
+
+判斷規則：
+1. 看句子的「練習重點」，也就是句尾或主要句型用的是哪個變化形。例如「窓を開けてください」是 te_request；「日本語を話すことができます」是 dict；「ここで写真を撮らないでください」是 nai。
+2. 一句有好幾個變化時，選句型重點的那個（通常是句尾）。
+3. 只是一般的「〜ます」「〜ました」陳述句（例如「毎日学校へ行きます」），這是課本本身的句子，選 none；masu 只給「〜ませんか」「〜ましょう」「〜たいです」「〜ながら」這類用ます形接句型的。
+4. 拿不準是不是刻意練變化的，選 none（留在原課比搬錯好）。
+5. 句子裡沒有動詞，或明顯不是在練動詞變化（例如名詞句、形容詞句），選 none。
+
+【句子】(編號: 日文)
+{$sText}
+
+只回傳 JSON：
+{"items": [{"id": 句子編號, "form": "類別代號"}]}
+一共 {$count} 句，items 必須剛好 {$count} 筆，不要漏。
+PROMPT;
+        $res = $this->callGeminiApi($prompt);
+        $out = [];
+        foreach (($res['items'] ?? []) as $row) {
+            $id = (int)($row['id'] ?? 0);
+            $form = (string)($row['form'] ?? '');
+            if (isset($sentences[$id]) && isset($forms[$form])) $out[$id] = $form;
+        }
+        return $out;
+    }
+
     public function tagSentenceVocab(array $sentences, array $vocab) {
         if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
         $vLines = [];
