@@ -347,7 +347,7 @@
 
             <div class="mission-box">
                 <div class="mission-label">
-                    <span>本課進度 (<?= empty($filterLessonIds) ? '全部' : '多課混合' ?>)</span>
+                    <span><?= $modeNameTw ?>進度 (<?= empty($filterLessonIds) ? '全部' : '多課混合' ?>)</span>
                     <span id="lesson-progress-text" style="color: var(--primary-color); font-weight: 700;">
                         <?= $lessonReviewedCount ?? 0 ?> / <?= $lessonTotalCount ?? 0 ?>
                     </span>
@@ -378,11 +378,11 @@
         <div class="stats-panel" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px;">
             <div class="stat-item">
                 <div class="stat-num"><?= $statTotal ?></div>
-                <div class="stat-lbl">總庫存句子</div>
+                <div class="stat-lbl">總庫存句子（含 FSI）</div>
             </div>
             <div class="stat-item">
                 <div class="stat-num"><?= $statHist ?></div>
-                <div class="stat-lbl">歷史已複習</div>
+                <div class="stat-lbl">歷史已複習（全部模式）</div>
             </div>
             <div class="stat-item">
                 <div class="stat-num" id="stat-today-l"><?= $statTodayL ?></div>
