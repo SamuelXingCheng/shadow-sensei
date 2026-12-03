@@ -830,10 +830,15 @@ function finalizeRating(score, reasons, weakWords) {
     formData.append('weak_words', weakWords.join('、'));
     formData.append('is_relearn', s._relearnCount ? 1 : 0);
 
-    fetch('srs_api.php', { method: 'POST', body: formData }).catch(e => console.error(e));
+    // 口說模式只選「聽不懂」(跟讀順)：口說照流利排程，這句改排進聽力模式 (srs_api.php 處理)
+    const routeToListening = AppConfig.currentMode === 'speaking' && score <= 2 && reasons.length === 1 && reasons[0] === 'listening';
+    fetch('srs_api.php', { method: 'POST', body: formData })
+        .then(r => r.json())
+        .then(j => { if (j && j.routed_listening) showArchiveToast('口說照流利排程，這句已排進聽力模式，今天去聽力練聽懂它', false); })
+        .catch(e => console.error(e));
 
     // 按「困難」的句子排到這一輪最後再考一次 (最多 MAX_RELEARN 次)，當場鞏固
-    if (score === 1 && (s._relearnCount || 0) < MAX_RELEARN) {
+    if (score === 1 && !routeToListening && (s._relearnCount || 0) < MAX_RELEARN) {
         AppConfig.sentences.push(Object.assign({}, s, { _relearnCount: (s._relearnCount || 0) + 1 }));
     }
 

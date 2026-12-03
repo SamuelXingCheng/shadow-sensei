@@ -83,21 +83,25 @@ try {
     
     writeLog("讀取進度成功 - 難度: $easeFactor, 間隔: $intervalDays, 次數: $repetitions");
 
+    // 口說模式「聽不懂、但跟讀順」：口說本身沒問題，照流利排程；聽不懂的部分改排進聽力模式，今天就出現
+    $routeToListening = $mode === 'speaking' && $score <= 2 && $reasons === ['listening'];
+    $schedScore = $routeToListening ? 3 : $score;
+
     // SM-2 演算法計算
-    if ($score === 1) { 
+    if ($schedScore === 1) { 
         $repetitions = 0;
         $intervalDays = 0; 
         $easeFactor -= 0.2;
-    } elseif ($score === 2) { 
+    } elseif ($schedScore === 2) { 
         // 勉強：間隔小幅拉長，難度係數只微降 (原本扣 0.15，按幾次勉強就會變成每天都出現)
         $intervalDays = $intervalDays > 0 ? (int)ceil($intervalDays * 1.2) : 1;
         $easeFactor -= 0.05;
-    } elseif ($score === 3) { 
+    } elseif ($schedScore === 3) { 
         if ($repetitions === 0) $intervalDays = 1;
         elseif ($repetitions === 1) $intervalDays = 3;
         else $intervalDays = (int)ceil($intervalDays * $easeFactor);
         $repetitions++;
-    } elseif ($score === 4) { 
+    } elseif ($schedScore === 4) { 
         if ($repetitions === 0) $intervalDays = 4;
         else $intervalDays = (int)ceil($intervalDays * $easeFactor * 1.3);
         $repetitions++;
@@ -128,6 +132,19 @@ try {
         $insertStmt->execute([$userId, $sentenceId, $mode, $easeFactor, $intervalDays, $repetitions, $nextReviewTime, $dictationPassed]);
     }
 
+    if ($routeToListening) {
+        $lp = $pdo->prepare("SELECT id FROM user_progress WHERE sentence_id = ? AND review_mode = 'listening' AND user_id = ?");
+        $lp->execute([$sentenceId, $userId]);
+        $lpId = $lp->fetchColumn();
+        if ($lpId) {
+            // 已經在聽力模式：拉回今天複習，間隔重新累積
+            $pdo->prepare("UPDATE user_progress SET next_review_time = NOW(), interval_days = 0, repetitions = 0 WHERE id = ?")->execute([$lpId]);
+        } else {
+            $pdo->prepare("INSERT INTO user_progress (user_id, sentence_id, review_mode, ease_factor, interval_days, repetitions, next_review_time, last_reviewed_at, dictation_passed) VALUES (?, ?, 'listening', 2.5, 0, 0, NOW(), NULL, 1)")->execute([$userId, $sentenceId]);
+        }
+        writeLog("聽不懂但跟讀順：句子 {$sentenceId} 排進聽力模式");
+    }
+
     // 作答紀錄 (之後弱點分析用)；還沒建表時略過，不影響評分
     try {
         $logStmt = $pdo->prepare("
@@ -142,6 +159,7 @@ try {
     echo json_encode([
         'success' => true, 
         'new_interval' => $intervalDays,
+        'routed_listening' => $routeToListening,
         'next_review' => $nextReviewTime
     ]);
     
