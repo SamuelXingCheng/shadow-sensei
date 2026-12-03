@@ -71,7 +71,8 @@ try {
     $rows = $pdo->query("
         SELECT l.id,
             (SELECT COUNT(*) FROM lesson_vocab v WHERE v.lesson_id = l.id) AS vc,
-            (SELECT COUNT(*) FROM lesson_grammar g WHERE g.lesson_id = l.id) AS gc
+            (SELECT COUNT(*) FROM lesson_grammar g WHERE g.lesson_id = l.id) AS gc,
+            (SELECT COUNT(*) FROM sentences s WHERE s.lesson_id = l.id) AS sc
         FROM lessons l
     ")->fetchAll();
     foreach ($rows as $r) $lessonCounts[(int)$r['id']] = $r;
@@ -193,7 +194,11 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
                     <option value=""><?= $bookLessons ? '-- 請選擇課程 --' : '-- 這本課本還沒有課程 --' ?></option>
                     <?php foreach ($bookLessons as $l):
                         $c = $lessonCounts[(int)$l['id']] ?? null;
-                        $countText = ($c && ($c['vc'] || $c['gc'])) ? "（單字 {$c['vc']}、句型 {$c['gc']}）" : '';
+                        $countParts = [];
+                        if ($c && $c['vc']) $countParts[] = "單字 {$c['vc']}";
+                        if ($c && $c['gc']) $countParts[] = "句型 {$c['gc']}";
+                        $countParts[] = '句子 ' . (int)($c['sc'] ?? 0);
+                        $countText = '（' . implode('、', $countParts) . '）';
                     ?>
                         <option value="<?= (int)$l['id'] ?>" <?= $currentLesson && (int)$l['id'] === $lessonId ? 'selected' : '' ?>><?= h($l['title']) . $countText ?></option>
                     <?php endforeach; ?>
@@ -201,6 +206,9 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
                 <?php if ($currentLesson): ?><button type="button" class="btn btn-secondary" onclick="renameLesson()">改名</button><button type="button" class="btn btn-secondary" style="color: #ff8f73;" onclick="deleteLesson()">刪除</button><?php endif; ?>
                 <button type="button" class="btn btn-secondary" onclick="createLesson()">＋ 在這本新增課程</button>
             </div>
+            <?php if ($currentLesson): ?>
+            <div class="hint" style="margin: 12px 0 0;">這一課有 <?= (int)($lessonCounts[$lessonId]['sc'] ?? 0) ?> 句。<a href="audio_manager.php?lesson=<?= (int)$lessonId ?>&amp;sort=lesson" style="color: var(--primary-color);">在句子管理查看、搬移 →</a></div>
+            <?php endif; ?>
             <?php if ($currentLesson && !$dbError): ?>
             <div class="flex-row hint" style="margin: 12px 0 0;">
                 <span>這一課屬於：</span>
