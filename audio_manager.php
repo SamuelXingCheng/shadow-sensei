@@ -219,18 +219,19 @@ if ($action === 'ai_evaluate') {
             if ($patterns) $info .= '句型：' . implode('／', $patterns);
         } catch (PDOException $e) {}
 
+        $focus = mb_substr(trim((string)($_POST['focus'] ?? '')), 0, 300);
         $ai = new AiService($config);
         $result = [];
         // 句子多時分批，每批 40 句（重複只會在同一批裡比對）。AI 有時會漏回幾句，漏掉的再問一次，最多補 2 次
         foreach (array_chunk($smap, 40, true) as $chunk) {
-            $result += $ai->evaluateLessonSentences($chunk, $title, trim($info));
+            $result += $ai->evaluateLessonSentences($chunk, $title, trim($info), $focus);
             for ($retry = 0; $retry < 2; $retry++) {
                 $missing = array_diff_key($chunk, $result);
                 if (!$missing) break;
-                $result += $ai->evaluateLessonSentences($missing, $title, trim($info));
+                $result += $ai->evaluateLessonSentences($missing, $title, trim($info), $focus);
             }
         }
-        echo json_encode(['success' => true, 'lesson' => $lid, 'total' => count($smap), 'items' => $result, 'at' => date('Y-m-d H:i')], JSON_UNESCAPED_UNICODE);
+        echo json_encode(['success' => true, 'lesson' => $lid, 'total' => count($smap), 'items' => $result, 'focus' => $focus, 'at' => date('Y-m-d H:i')], JSON_UNESCAPED_UNICODE);
     } catch (Exception $e) {
         echo json_encode(['success' => false, 'error' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
     }
@@ -1212,17 +1213,18 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
                 }
             });
             const missing = rows.filter(r => !data.items[r.dataset.id]).length;
-            document.getElementById('aiSummary').innerText = `AI 評估（${data.at}）：建議刪除 ${del} 句、建議修改 ${fix} 句、${keep} 句可以留著。` + (missing ? `另有 ${missing} 句沒有評估結果（評估後才新增的句子，或 AI 漏掉），按「重新評估」補上。` : '');
+            document.getElementById('aiSummary').innerText = (data.focus ? `針對「${data.focus}」` : '') + `AI 評估（${data.at}）：建議刪除 ${del} 句、建議修改 ${fix} 句、${keep} 句可以留著。` + (missing ? `另有 ${missing} 句沒有評估結果（評估後才新增的句子，或 AI 漏掉），按「重新評估」補上。` : '');
             document.getElementById('aiBtn').innerText = '重新評估';
             document.getElementById('aiActions').style.display = (del || fix) ? 'flex' : 'none';
         }
-        async function runAiEval() {
+        async function runAiEval(focus = '') {
             const btn = document.getElementById('aiBtn');
             btn.disabled = true;
             btn.innerText = 'AI 評估中…（句子多要等一下）';
             const fd = new FormData();
             fd.append('action', 'ai_evaluate');
             fd.append('lesson_id', LESSON);
+            if (focus) fd.append('focus', focus);
             try {
                 const res = await fetch('audio_manager.php', { method: 'POST', body: fd });
                 const data = await res.json();
@@ -1325,6 +1327,20 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
         }
         if (LESSON) {
             try { renderAi(JSON.parse(localStorage.getItem(aiKey()) || 'null')); } catch (e) {}
+            // 從 AI 報告的任務卡點進來：自動依任務的指示跑逐句評估，跑完勾好建議刪除的句子
+            const url = new URL(location.href);
+            if (url.searchParams.get('auto_eval') && document.getElementById('aiBtn')) {
+                const focus = url.searchParams.get('ai_focus') || '';
+                url.searchParams.delete('auto_eval'); url.searchParams.delete('ai_focus');
+                history.replaceState(null, '', url.toString());
+                runAiEval(focus).then(() => {
+                    if (aiData && Object.values(aiData.items).some(it => it.verdict === 'delete' || it.verdict === 'fix')) {
+                        aiOnly = true;
+                        document.getElementById('aiOnlyBtn').innerText = '顯示全部句子';
+                        applyView();
+                    }
+                });
+            }
         }
 
 
@@ -1411,7 +1427,8 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
                 const btns = document.createElement('div');
                 btns.className = 'row-btns';
                 if ((t.type === 'trim' || t.type === 'fix') && t.lesson_id) {
-                    btns.innerHTML = `<a class="btn btn-primary" style="text-decoration: none;" href="audio_manager.php?lesson=${t.lesson_id}&sort=lesson">去逐句評估${t.type === 'trim' && t.count ? `（約刪 ${t.count} 句）` : ''} →</a>`;
+                    const focus = encodeURIComponent([t.title, t.why, t.instruction].filter(Boolean).join('。'));
+                    btns.innerHTML = `<a class="btn btn-primary" style="text-decoration: none;" href="audio_manager.php?lesson=${t.lesson_id}&sort=lesson&auto_eval=1&ai_focus=${focus}">去逐句評估${t.type === 'trim' && t.count ? `（約刪 ${t.count} 句）` : ''} →</a>`;
                 }
                 const doneBtn = document.createElement('button');
                 doneBtn.type = 'button';

@@ -644,7 +644,7 @@ PROMPT;
      * $lessonInfo: 這一課的單字和句型（文字），可以是空字串
      * 回傳 [id => ['score' => 1-5, 'verdict' => keep|fix|delete, 'reason' => 理由, 'dup_of' => 重複的句子編號或 0]]
      */
-    public function evaluateLessonSentences(array $sentences, $lessonTitle, $lessonInfo = '') {
+    public function evaluateLessonSentences(array $sentences, $lessonTitle, $lessonInfo = '', $focus = '') {
         if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
         $sLines = [];
         foreach ($sentences as $id => $s) $sLines[] = "{$id}: {$s['jp']}｜{$s['tw']}｜已複習 {$s['reviews']} 次";
@@ -652,10 +652,11 @@ PROMPT;
         $info = $lessonInfo !== '' ? "【這一課的單字和句型】\n{$lessonInfo}\n" : '';
         $count = count($sentences);
         $L = $this->libLang();
+        $focusText = trim((string)$focus) !== '' ? "\n這次特別要處理：" . trim($focus) . "\n符合這個要處理的問題的句子請標 delete（或 fix），不要手軟；但同一類句子要留下 1–2 句代表句。\n" : '';
         $prompt = <<<PROMPT
 你是{$L['name']}老師，學生是{$L['learner']}，正在用跟讀和複習卡片練習下面這一課（{$lessonTitle}）的句子。
 請評估每一句「拿來反覆練習」的效益，幫學生把浪費時間的句子挑出來。
-
+{$focusText}
 {$info}
 【句子】(編號: {$L['name']}｜中文｜已複習次數)
 {$sText}
