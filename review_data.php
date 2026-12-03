@@ -182,6 +182,43 @@ try {
     $progressPercent = min(100, round(($overallTotalSeconds / $targetSeconds) * 100, 2));
     $remainingHours = max(0, number_format($targetHours - $overallTotalHoursRaw, 1));
 
+    // 時數圖表：各模式總秒數、最近 26 週每天每模式秒數、近 30 天平均與達標預估
+    $chartModes = ['listening' => '聽力', 'speaking' => '口說', 'output' => '輸出', 'fsi' => 'FSI', 'drill' => '特訓'];
+    $modeSeconds = array_fill_keys(array_keys($chartModes), 0);
+    $stmtModeSum = $pdo->prepare("SELECT study_mode, SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND user_id = ? GROUP BY study_mode");
+    $stmtModeSum->execute([CURRENT_LANG, CURRENT_USER_ID]);
+    foreach ($stmtModeSum->fetchAll(PDO::FETCH_NUM) as [$m, $sec]) {
+        if (isset($modeSeconds[$m])) $modeSeconds[$m] = (int)$sec;
+    }
+    $chartDays = 26 * 7;
+    $stmtDaily = $pdo->prepare("SELECT DATE(created_at) d, study_mode, SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND user_id = ? AND created_at >= CURDATE() - INTERVAL {$chartDays} DAY GROUP BY d, study_mode");
+    $stmtDaily->execute([CURRENT_LANG, CURRENT_USER_ID]);
+    $dailyByMode = [];
+    foreach ($stmtDaily->fetchAll(PDO::FETCH_NUM) as [$d, $m, $sec]) {
+        $dailyByMode[$d][$m] = ($dailyByMode[$d][$m] ?? 0) + (int)$sec;
+    }
+    $last30 = 0;
+    for ($i = 0; $i < 30; $i++) {
+        $d = date('Y-m-d', strtotime("-{$i} day"));
+        $last30 += array_sum($dailyByMode[$d] ?? []);
+    }
+    $avgDailyMin = round($last30 / 30 / 60);
+    $examDate = '2027-12-05'; // JLPT 12 月第一個星期日
+    $daysToExam = max(0, (int)floor((strtotime($examDate) - strtotime(date('Y-m-d'))) / 86400));
+    $hoursByExam = round($overallTotalHoursRaw + $last30 / 30 * $daysToExam / 3600);
+    $etaDate = null;
+    if ($last30 > 0 && $overallTotalSeconds < $targetSeconds) {
+        $etaDate = date('Y-m', strtotime('+' . ceil(($targetSeconds - $overallTotalSeconds) / ($last30 / 30)) . ' day'));
+    }
+    $studyChart = [
+        'modes' => $chartModes,
+        'modeSeconds' => $modeSeconds,
+        'daily' => $dailyByMode,
+        'days' => $chartDays,
+        'today' => date('Y-m-d'),
+        'target' => $targetHours,
+    ];
+
     // 🚀 備註：下方 $stmtTotal (總庫存句子) 屬於全系統共用資產，請「維持原本狀態」，不要加上 user_id 條件喔！
     $stmtTotal = $pdo->prepare("SELECT COUNT(*) FROM sentences WHERE target_lang = ?");
     $stmtTotal->execute([CURRENT_LANG]);

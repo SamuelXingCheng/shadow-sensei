@@ -1,0 +1,138 @@
+// 智能複習：600 小時計畫圖表（各模式堆疊條、半年熱力圖、最近 14 天長條）
+(function () {
+    const C = window.STUDY_CHART;
+    if (!C) return;
+    const COLORS = { listening: '#338ced', speaking: '#e76624', output: '#00a888', fsi: '#d28e05', drill: '#9887ef' };
+    const modes = Object.keys(C.modes);
+    const tip = document.getElementById('spTip');
+    const pad = n => String(n).padStart(2, '0');
+    const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    const parse = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+    const fmtMin = sec => {
+        const m = Math.round(sec / 60);
+        return m >= 60 ? `${Math.floor(m / 60)} 小時 ${m % 60} 分` : `${m} 分`;
+    };
+    const dayTotal = d => Object.values(C.daily[d] || {}).reduce((a, b) => a + b, 0);
+    const WEEK = ['日', '一', '二', '三', '四', '五', '六'];
+
+    function showTip(el, html) {
+        tip.innerHTML = html;
+        tip.hidden = false;
+        const panel = document.getElementById('studyPanel').getBoundingClientRect();
+        const r = el.getBoundingClientRect();
+        const w = tip.offsetWidth;
+        let left = r.left - panel.left + r.width / 2 - w / 2;
+        left = Math.max(8, Math.min(left, panel.width - w - 8));
+        tip.style.left = left + 'px';
+        tip.style.top = (r.top - panel.top - tip.offsetHeight - 8) + 'px';
+    }
+    function hideTip() { tip.hidden = true; }
+    function bindTip(el, html) {
+        el.addEventListener('mouseenter', () => showTip(el, html));
+        el.addEventListener('mouseleave', hideTip);
+        el.addEventListener('click', e => { e.stopPropagation(); showTip(el, html); });
+    }
+    document.addEventListener('click', hideTip);
+    function breakdown(byMode) {
+        return modes.filter(m => (byMode[m] || 0) > 0)
+            .map(m => `<div class="sp-tip-row"><i style="background:${COLORS[m]}"></i>${C.modes[m]}<b>${fmtMin(byMode[m])}</b></div>`).join('');
+    }
+
+    // 1. 各模式堆疊條（以 600 小時為全長，每 100 小時一個刻度）
+    const stack = document.getElementById('spStack');
+    const targetSec = C.target * 3600;
+    modes.forEach(m => {
+        const sec = C.modeSeconds[m] || 0;
+        if (!sec) return;
+        const seg = document.createElement('div');
+        seg.className = 'sp-seg';
+        seg.style.width = Math.max(0.4, sec / targetSec * 100) + '%';
+        seg.style.background = COLORS[m];
+        stack.appendChild(seg);
+        bindTip(seg, `<div class="sp-tip-row"><i style="background:${COLORS[m]}"></i>${C.modes[m]}<b>${(sec / 3600).toFixed(1)} 小時</b></div>`);
+    });
+    for (let h = 100; h < C.target; h += 100) {
+        const t = document.createElement('span');
+        t.className = 'sp-tick';
+        t.style.left = (h / C.target * 100) + '%';
+        stack.appendChild(t);
+    }
+    document.getElementById('spLegend').innerHTML = modes.map(m =>
+        `<span><i style="background:${COLORS[m]}"></i>${C.modes[m]} <b>${((C.modeSeconds[m] || 0) / 3600).toFixed(1)}h</b></span>`).join('');
+
+    // 2. 熱力圖：26 週 × 7 天（星期一在最上面）
+    const today = parse(C.today);
+    const dow = (today.getDay() + 6) % 7; // 0 = 星期一
+    const start = new Date(today); start.setDate(today.getDate() - dow - 25 * 7);
+    const heat = document.getElementById('spHeat');
+    let lastMonth = -1;
+    for (let w = 0; w < 26; w++) {
+        const col = document.createElement('div');
+        col.className = 'sp-col';
+        const first = new Date(start); first.setDate(start.getDate() + w * 7);
+        const label = document.createElement('span');
+        label.className = 'sp-month';
+        if (first.getMonth() !== lastMonth) { label.textContent = (first.getMonth() + 1) + '月'; lastMonth = first.getMonth(); }
+        col.appendChild(label);
+        for (let d = 0; d < 7; d++) {
+            const day = new Date(first); day.setDate(first.getDate() + d);
+            const cell = document.createElement('i');
+            if (day > today) { cell.className = 'future'; col.appendChild(cell); continue; }
+            const key = ymd(day), sec = dayTotal(key), min = sec / 60;
+            cell.className = min <= 0 ? 'h0' : min < 15 ? 'h1' : min < 30 ? 'h2' : min < 60 ? 'h3' : 'h4';
+            if (key === C.today) cell.classList.add('today');
+            col.appendChild(cell);
+            bindTip(cell, `<div class="sp-tip-date">${day.getMonth() + 1}/${day.getDate()}（${WEEK[day.getDay()]}）</div>` +
+                (sec ? `<div class="sp-tip-total">${fmtMin(sec)}</div>${breakdown(C.daily[key])}` : '<div class="sp-tip-total">沒有練習</div>'));
+        }
+        heat.appendChild(col);
+    }
+
+    // 連續天數：今天還沒練就從昨天算起
+    let streak = 0;
+    const cur = new Date(today);
+    if (!dayTotal(C.today)) cur.setDate(cur.getDate() - 1);
+    while (dayTotal(ymd(cur)) > 0) { streak++; cur.setDate(cur.getDate() - 1); }
+    document.getElementById('spStreak').textContent = streak ? `連續 ${streak} 天` : '';
+
+    // 3. 最近 14 天長條（依模式堆疊）
+    const bars = document.getElementById('spBars');
+    const days = [];
+    for (let i = 13; i >= 0; i--) { const d = new Date(today); d.setDate(today.getDate() - i); days.push(d); }
+    const max = Math.max(30 * 60, ...days.map(d => dayTotal(ymd(d))));
+    let thisWeek = 0, lastWeek = 0;
+    days.forEach((d, i) => {
+        const key = ymd(d), sec = dayTotal(key);
+        if (i >= 7) thisWeek += sec; else lastWeek += sec;
+        const col = document.createElement('div');
+        col.className = 'sp-bar';
+        const plot = document.createElement('div');
+        plot.className = 'sp-bar-plot';
+        const fill = document.createElement('div');
+        fill.className = 'sp-bar-fill';
+        fill.style.height = (sec / max * 100) + '%';
+        modes.slice().reverse().forEach(m => {
+            const s = (C.daily[key] || {})[m] || 0;
+            if (!s) return;
+            const seg = document.createElement('div');
+            seg.style.flexGrow = s;
+            seg.style.background = COLORS[m];
+            fill.appendChild(seg);
+        });
+        plot.appendChild(fill);
+        if (sec >= 60) { const v = document.createElement('span'); v.className = 'sp-bar-val'; v.style.bottom = (sec / max * 100) + '%'; v.textContent = Math.round(sec / 60); plot.appendChild(v); }
+        const lbl = document.createElement('span');
+        lbl.className = 'sp-bar-lbl' + (key === C.today ? ' today' : '');
+        lbl.textContent = key === C.today ? '今' : d.getDate();
+        col.append(plot, lbl);
+        bars.appendChild(col);
+        bindTip(col, `<div class="sp-tip-date">${d.getMonth() + 1}/${d.getDate()}（${WEEK[d.getDay()]}）</div>` +
+            (sec ? `<div class="sp-tip-total">${fmtMin(sec)}</div>${breakdown(C.daily[key])}` : '<div class="sp-tip-total">沒有練習</div>'));
+    });
+    let weekText = `最近 7 天 ${fmtMin(thisWeek)}`;
+    if (lastWeek > 0) {
+        const diff = Math.round((thisWeek - lastWeek) / lastWeek * 100);
+        weekText += diff >= 0 ? `，比前 7 天多 ${diff}%` : `，比前 7 天少 ${-diff}%`;
+    }
+    document.getElementById('spWeek').textContent = weekText;
+})();
