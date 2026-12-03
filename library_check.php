@@ -1,0 +1,644 @@
+<?php
+// library_check.php
+// 句庫健檢：
+//   1. 總覽：每一課的句數、課本單字／句型的覆蓋度、相似句數量
+//   2. 覆蓋度：某一課哪些單字、句型還沒有句子，可以直接送去補句；哪些單字用得太多
+//   3. 相似句：幾乎一樣的句子，留一句、刪一句
+//   4. 舊課程整理：以前建立的課程（沒有指定課本）裡的句子，依課本單字句型建議搬到第幾課
+require_once 'db.php';
+require_once 'library_check_lib.php';
+
+$langName = (CURRENT_LANG === 'en') ? '英文' : '日文';
+$message = '';
+$error = '';
+$h = fn($s) => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
+
+// ===== 動作：搬課、刪句 =====
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $action = $_POST['action'] ?? '';
+    try {
+        if ($action === 'apply_moves') {
+            $checked = array_map('intval', (array)($_POST['pick'] ?? []));
+            $targets = (array)($_POST['target'] ?? []);
+            $valid = $pdo->prepare("SELECT id FROM lessons WHERE target_lang = ? AND textbook_id IS NOT NULL");
+            $valid->execute([CURRENT_LANG]);
+            $validIds = array_map('intval', $valid->fetchAll(PDO::FETCH_COLUMN));
+            $upd = $pdo->prepare("UPDATE sentences SET lesson_id = ? WHERE id = ? AND target_lang = ?");
+            $moved = 0;
+            $pdo->beginTransaction();
+            foreach ($checked as $sid) {
+                $to = (int)($targets[$sid] ?? 0);
+                if ($to && in_array($to, $validIds, true)) { $upd->execute([$to, $sid, CURRENT_LANG]); $moved += $upd->rowCount(); }
+            }
+            $pdo->commit();
+            $message = "已搬移 {$moved} 句。複習進度跟著句子走，不會不見。";
+        } elseif ($action === 'ai_check') {
+            // 請 AI 逐句判斷這一課的句子用到這一課單字表的哪些單字
+            require_once 'AiService.php';
+            $lid = (int)($_POST['lesson_id'] ?? 0);
+            $vs = $pdo->prepare("SELECT v.id, v.word, v.reading, v.meaning FROM lesson_vocab v JOIN lessons l ON l.id = v.lesson_id WHERE v.lesson_id = ? AND l.target_lang = ?");
+            $vs->execute([$lid, CURRENT_LANG]);
+            $vmap = [];
+            foreach ($vs->fetchAll() as $v) $vmap[(int)$v['id']] = $v['word'] . ($v['reading'] && $v['reading'] !== $v['word'] ? "（{$v['reading']}）" : '') . ' ' . $v['meaning'];
+            $ss = $pdo->prepare("SELECT id, jp_plain FROM sentences WHERE lesson_id = ? AND target_lang = ? AND jp_plain <> ''");
+            $ss->execute([$lid, CURRENT_LANG]);
+            $smap = [];
+            foreach ($ss->fetchAll() as $r) $smap[(int)$r['id']] = $r['jp_plain'];
+            if (!$vmap) throw new Exception('這一課還沒有單字表。');
+            if (!$smap) throw new Exception('這一課還沒有句子。');
+            $ai = new AiService($config);
+            $wordOf = $pdo->prepare("SELECT word FROM lesson_vocab WHERE id = ?");
+            $del = $pdo->prepare("DELETE FROM sentence_vocab_tags WHERE sentence_id = ? AND (source = 'ai_check' OR word = ?)");
+            $ins = $pdo->prepare("INSERT IGNORE INTO sentence_vocab_tags (sentence_id, word, lesson_vocab_id, source) VALUES (?, ?, ?, 'ai_check')");
+            $words = [];
+            foreach ($vmap as $id => $_) { $wordOf->execute([$id]); $words[$id] = $wordOf->fetchColumn(); }
+            $done = 0;
+            foreach (array_chunk($smap, 60, true) as $chunk) {
+                $result = $ai->tagSentenceVocab($chunk, $vmap);
+                $pdo->beginTransaction();
+                foreach ($chunk as $sid => $_) {
+                    if (!array_key_exists($sid, $result)) continue; // AI 漏回的句子不動
+                    $del->execute([$sid, "__checked__:{$lid}"]);
+                    $ins->execute([$sid, "__checked__:{$lid}", null]);
+                    foreach ($result[$sid] as $vid) $ins->execute([$sid, $words[$vid], $vid]);
+                    $done++;
+                }
+                $pdo->commit();
+            }
+            $message = "AI 檢查完成：{$done} 句已標好用到哪些單字。";
+        } elseif ($action === 'delete_many') {
+            $ids = array_slice(array_filter(array_map('intval', (array)($_POST['sentence_ids'] ?? []))), 0, 200);
+            $del = $pdo->prepare("DELETE FROM sentences WHERE id = ? AND target_lang = ?");
+            $n = 0;
+            $pdo->beginTransaction();
+            foreach ($ids as $sid) { $del->execute([$sid, CURRENT_LANG]); $n += $del->rowCount(); }
+            $pdo->commit();
+            $message = "已刪除 {$n} 句。";
+        } elseif ($action === 'delete_sentence') {
+            $sid = (int)($_POST['sentence_id'] ?? 0);
+            // user_progress、review_logs、封存紀錄、音檔段落都會跟著刪 (ON DELETE CASCADE)
+            $del = $pdo->prepare("DELETE FROM sentences WHERE id = ? AND target_lang = ?");
+            $del->execute([$sid, CURRENT_LANG]);
+            $message = $del->rowCount() ? '已刪除 1 句。' : '找不到這一句，可能已經刪除了。';
+        }
+    } catch (Exception $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        $error = '處理失敗：' . $e->getMessage();
+    }
+}
+
+// ===== 讀資料 =====
+$lessons = []; $books = []; $vocab = []; $grammar = []; $sentences = []; $progress = []; $pending = []; $tagsReady = false;
+try {
+    $s = $pdo->prepare("SELECT id, title FROM textbooks WHERE target_lang = ? ORDER BY id");
+    $s->execute([CURRENT_LANG]);
+    foreach ($s->fetchAll() as $r) $books[(int)$r['id']] = $r['title'];
+
+    $s = $pdo->prepare("SELECT id, title, textbook_id FROM lessons WHERE target_lang = ? ORDER BY textbook_id IS NULL, textbook_id, id");
+    $s->execute([CURRENT_LANG]);
+    foreach ($s->fetchAll() as $r) $lessons[(int)$r['id']] = ['id' => (int)$r['id'], 'title' => $r['title'], 'book' => $r['textbook_id'] ? (int)$r['textbook_id'] : null];
+
+    $s = $pdo->prepare("SELECT v.* FROM lesson_vocab v JOIN lessons l ON l.id = v.lesson_id WHERE l.target_lang = ? AND l.textbook_id IS NOT NULL ORDER BY v.lesson_id, v.sort_order, v.id");
+    $s->execute([CURRENT_LANG]);
+    foreach ($s->fetchAll() as $r) { $r['keys'] = lcVocabKeys($r); $r['rkeys'] = lcReadingKeys($r); $vocab[(int)$r['lesson_id']][] = $r; }
+
+    $s = $pdo->prepare("SELECT g.* FROM lesson_grammar g JOIN lessons l ON l.id = g.lesson_id WHERE l.target_lang = ? AND l.textbook_id IS NOT NULL ORDER BY g.lesson_id, g.sort_order, g.id");
+    $s->execute([CURRENT_LANG]);
+    foreach ($s->fetchAll() as $r) { $r['keys'] = lcGrammarKeys($r['pattern']); $grammar[(int)$r['lesson_id']][] = $r; }
+
+    $s = $pdo->prepare("SELECT id, lesson_id, jp_plain, jp_html, tw_translation, is_drill, base_sentence FROM sentences WHERE target_lang = ? ORDER BY lesson_id, sort_order, id");
+    $s->execute([CURRENT_LANG]);
+    foreach ($s->fetchAll() as $r) {
+        $r['text'] = trim((string)$r['jp_plain']);
+        $r['kana'] = lcKanaText($r['jp_html'], $r['text']);
+        unset($r['jp_html']);
+        if ($r['text'] === '') continue;
+        $sentences[(int)$r['id']] = $r;
+    }
+
+    // AI 標的「這句用到哪些課本單字」（還沒執行 migration 時略過）
+    try {
+        foreach ($pdo->query("SELECT sentence_id, word, lesson_vocab_id FROM sentence_vocab_tags")->fetchAll() as $t) {
+            $sid = (int)$t['sentence_id'];
+            if (!isset($sentences[$sid])) continue;
+            if (strpos($t['word'], '__checked__:') === 0) { $sentences[$sid]['checked'][] = (int)substr($t['word'], 12); continue; }
+            $sentences[$sid]['tags'][] = ['word' => $t['word'], 'vid' => $t['lesson_vocab_id'] !== null ? (int)$t['lesson_vocab_id'] : null];
+        }
+        $tagsReady = true;
+    } catch (PDOException $e) {
+        $tagsReady = false;
+    }
+
+    // 待歸檔清單裡還沒打包進課程的句子（補句後要先打包，才會算進課程）
+    $s = $pdo->prepare("SELECT original_input, translated_jp_plain, translated_jp_html, practice_sentences FROM waitlist WHERE status = 0 AND target_lang = ?");
+    $s->execute([CURRENT_LANG]);
+    foreach ($s->fetchAll() as $w) {
+        if (strpos((string)$w['original_input'], '單字壓縮特訓') === false && trim((string)$w['translated_jp_plain']) !== '') {
+            $pending[] = ['text' => $w['translated_jp_plain'], 'kana' => lcKanaText($w['translated_jp_html'], $w['translated_jp_plain'])];
+        }
+        foreach ((array)json_decode((string)$w['practice_sentences'], true) as $ps) {
+            if (empty($ps['jp_plain'])) continue;
+            $tags = array_map(fn($x) => ['word' => (string)$x, 'vid' => null], (array)($ps['words'] ?? $ps['batch_words'] ?? []));
+            $pending[] = ['text' => $ps['jp_plain'], 'kana' => lcKanaText($ps['jp_html'] ?? '', $ps['jp_plain']), 'tags' => $tags];
+        }
+    }
+
+    // 兩個人的複習紀錄數，用來決定相似句要留哪一句
+    $s = $pdo->query("SELECT sentence_id, COUNT(*) AS n, MAX(repetitions) AS reps FROM user_progress GROUP BY sentence_id");
+    foreach ($s->fetchAll() as $r) $progress[(int)$r['sentence_id']] = ['n' => (int)$r['n'], 'reps' => (int)$r['reps']];
+} catch (PDOException $e) {
+    $error = '讀取資料失敗，請確認已執行 migrations/2026-12-02_add_textbook_library.sql。(' . $e->getMessage() . ')';
+}
+
+$bookLessons = array_filter($lessons, fn($l) => $l['book'] !== null);
+$oldLessons = array_filter($lessons, fn($l) => $l['book'] === null);
+$byLesson = [];
+foreach ($sentences as $id => $st) $byLesson[(int)$st['lesson_id']][] = $id;
+$lessonName = function ($lid) use ($lessons, $books) {
+    $l = $lessons[$lid] ?? null;
+    if (!$l) return '（已刪除的課程）';
+    return ($l['book'] ? ($books[$l['book']] ?? '') . ' ' : '') . $l['title'];
+};
+
+// 每一課的單字、句型分別出現在哪些句子
+function coverageOf($lid, $vocab, $grammar, $byLesson, $sentences, $pending = []) {
+    $ids = $byLesson[$lid] ?? [];
+    $pendingCount = function ($v) use ($pending) { $n = 0; foreach ($pending as $p) if (lcHasVocab($p, $v)) $n++; return $n; };
+    $words = []; $patterns = [];
+    foreach ($vocab[$lid] ?? [] as $v) {
+        $in = 0; $other = 0;
+        foreach ($sentences as $sid => $st) {
+            if (!lcHasVocab($st, $v)) continue;
+            if ((int)$st['lesson_id'] === $lid) $in++; else $other++;
+        }
+        $words[] = ['row' => $v, 'in' => $in, 'other' => $other, 'checkable' => (bool)($v['keys'] || $v['rkeys']), 'pending' => $pendingCount($v)];
+    }
+    foreach ($grammar[$lid] ?? [] as $g) {
+        $in = 0;
+        foreach ($ids as $sid) if (lcContainsAll($sentences[$sid]['text'], $g['keys'])) $in++;
+        $patterns[] = ['row' => $g, 'in' => $in, 'checkable' => (bool)$g['keys']];
+    }
+    return ['words' => $words, 'patterns' => $patterns, 'count' => count($ids)];
+}
+
+// 相似句（全部句子一起比）
+$pairs = $sentences ? lcSimilarPairs(array_map(fn($s) => $s['text'], $sentences), 0.7, 5000) : [];
+// FSI 變形題本來就是同一句母句的刻意變化：同一個母句家族（母句和它的變形題、同母句的變形題）不算重複，除非幾乎一模一樣
+$familyOf = fn($st) => !empty($st['is_drill']) && trim((string)($st['base_sentence'] ?? '')) !== '' ? trim($st['base_sentence']) : trim((string)$st['jp_plain']);
+$pairs = array_values(array_filter($pairs, fn($p) => $p[2] >= 0.95 || $familyOf($sentences[$p[0]]) !== $familyOf($sentences[$p[1]])));
+$groups = lcGroupPairs($pairs);
+// 每一課有幾句「跟別句很像」
+$pairCountByLesson = [];
+foreach ($groups as $g) foreach ($g['ids'] as $sid) {
+    $l = (int)$sentences[$sid]['lesson_id'];
+    $pairCountByLesson[$l] = ($pairCountByLesson[$l] ?? 0) + 1;
+}
+// 建議保留：兩個人複習過比較多的那句，一樣就留最早的
+$keepScore = fn($sid) => ($progress[$sid]['n'] ?? 0) * 100 + ($progress[$sid]['reps'] ?? 0);
+
+$tab = $_GET['tab'] ?? 'overview';
+if (!in_array($tab, ['overview', 'coverage', 'similar', 'old'], true)) $tab = 'overview';
+$selLesson = (int)($_GET['lesson'] ?? 0);
+if (!isset($bookLessons[$selLesson])) $selLesson = $bookLessons ? array_key_first($bookLessons) : 0;
+
+// 舊課程整理：每一句跟課本每一課比對
+$oldRows = [];
+if ($tab === 'old') {
+    $bookSentenceTexts = [];
+    foreach ($sentences as $sid => $st) if (isset($bookLessons[(int)$st['lesson_id']])) $bookSentenceTexts[$sid] = $st['text'];
+    $dupOf = [];
+    foreach ($pairs as [$a, $b, $sim]) {
+        if ($sim < 0.8) continue;
+        foreach ([[$a, $b], [$b, $a]] as [$x, $y]) {
+            if (isset($oldLessons[(int)$sentences[$x]['lesson_id']]) && isset($bookSentenceTexts[$y]) && !isset($dupOf[$x])) $dupOf[$x] = [$y, $sim];
+        }
+    }
+    foreach ($oldLessons as $lid => $l) {
+        foreach ($byLesson[$lid] ?? [] as $sid) {
+            $text = $sentences[$sid]['text'];
+            $best = null; $bestScore = 0; $bestHits = [];
+            foreach ($bookLessons as $blid => $bl) {
+                $score = 0; $hits = [];
+                foreach ($vocab[$blid] ?? [] as $v) if (lcHasVocab($sentences[$sid], $v)) { $score += 1; $hits[] = $v['word']; }
+                foreach ($grammar[$blid] ?? [] as $g) if (lcContainsAll($text, $g['keys'])) { $score += 2; $hits[] = $g['pattern']; }
+                if ($score > 0 && $score >= $bestScore) { $best = $blid; $bestScore = $score; $bestHits = $hits; } // 同分選後面的課
+            }
+            $oldRows[$lid][] = ['id' => $sid, 'best' => $best, 'score' => $bestScore, 'hits' => $bestHits, 'dup' => $dupOf[$sid] ?? null];
+        }
+    }
+}
+
+$cov = ($tab === 'coverage' && $selLesson) ? coverageOf($selLesson, $vocab, $grammar, $byLesson, $sentences, $pending) : null;
+$overview = [];
+if ($tab === 'overview') {
+    foreach ($bookLessons as $lid => $l) {
+        $c = coverageOf($lid, $vocab, $grammar, $byLesson, $sentences);
+        $wc = array_filter($c['words'], fn($w) => $w['checkable']);
+        $pc = array_filter($c['patterns'], fn($p) => $p['checkable']);
+        $overview[$lid] = [
+            'count' => $c['count'],
+            'words' => count($c['words']), 'wordsOk' => count(array_filter($wc, fn($w) => $w['in'] > 0)), 'wordsCheckable' => count($wc),
+            'patterns' => count($c['patterns']), 'patternsOk' => count(array_filter($pc, fn($p) => $p['in'] > 0)), 'patternsCheckable' => count($pc),
+        ];
+    }
+}
+$oldCount = 0;
+foreach ($oldLessons as $lid => $_) $oldCount += count($byLesson[$lid] ?? []);
+$pct = fn($a, $b) => $b ? round($a / $b * 100) : null;
+?>
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>句庫健檢 - 語言加強中心</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; margin: 0; line-height: 1.5; }
+        .container { max-width: 900px; margin: 24px auto; padding: 0 16px; }
+        .card { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 6px; padding: 20px; margin-bottom: 16px; }
+        h1 { font-size: 1.3rem; margin: 0 0 4px; }
+        h2 { font-size: 1.05rem; margin: 0 0 10px; }
+        .hint { font-size: 0.85rem; color: var(--text-muted); }
+        .alert { padding: 12px 14px; border-radius: 6px; margin-bottom: 16px; }
+        .alert.ok { background: rgba(54, 179, 126, 0.15); color: #57d9a3; }
+        .alert.ng { background: rgba(255, 86, 48, 0.15); color: #ff8f73; }
+        .tabs { display: flex; gap: 6px; margin: 16px 0; flex-wrap: wrap; }
+        .tabs a { padding: 8px 14px; border: 1px solid var(--border-color); border-radius: 18px; text-decoration: none; color: var(--text-muted); font-size: 0.9rem; background: var(--card-bg); }
+        .tabs a.on { color: var(--primary-color); border-color: var(--primary-color); background: var(--badge-bg); font-weight: 600; }
+        .tabs .n { font-size: 0.75rem; margin-left: 4px; }
+        table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+        th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--border-color); vertical-align: top; }
+        th { color: var(--text-muted); font-weight: 600; font-size: 0.8rem; }
+        .num { text-align: right; white-space: nowrap; }
+        .bar { height: 6px; background: var(--light-bg-1); border-radius: 3px; overflow: hidden; margin-top: 4px; min-width: 60px; }
+        .bar > div { height: 100%; background: var(--success-color); }
+        .bar.low > div { background: var(--warn-color); }
+        .tag { display: inline-block; font-size: 0.75rem; padding: 1px 8px; border-radius: 10px; background: var(--light-bg-1); color: var(--text-muted); margin: 1px 2px 1px 0; }
+        .tag.miss { background: rgba(255, 86, 48, 0.15); color: #ff8f73; }
+        .tag.ok { background: rgba(54, 179, 126, 0.15); color: #57d9a3; }
+        .tag.warn { background: rgba(255, 171, 0, 0.15); color: #ffc400; }
+        .muted { color: var(--text-muted); }
+        .jp { font-size: 1rem; }
+        .tw { font-size: 0.82rem; color: var(--text-muted); }
+        .btn { padding: 9px 16px; border: none; border-radius: 6px; font-weight: 600; font-size: 0.9rem; cursor: pointer; text-decoration: none; display: inline-block; }
+        .btn-primary { background: var(--primary-color); color: #121212; }
+        .btn-ghost { background: transparent; border: 1px solid var(--border-color); color: var(--text-main); }
+        .btn-danger { background: transparent; border: 1px solid var(--danger-color); color: #ff8f73; padding: 5px 10px; font-size: 0.8rem; }
+        .row-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+        select { padding: 6px 8px; border-radius: 4px; border: 1px solid var(--border-color); font-size: 0.9rem; max-width: 100%; }
+        .group { padding: 14px 0; border-bottom: 1px solid var(--border-color); }
+        .g-row { display: flex; justify-content: space-between; gap: 10px; align-items: center; background: var(--light-bg-2); border: 1px solid var(--border-color); border-radius: 6px; padding: 8px 12px; margin-top: 6px; }
+        .g-row.keep { border-color: var(--success-color); }
+        .g-act { flex-shrink: 0; }
+        .pair-head { font-size: 0.78rem; color: var(--text-muted); margin-top: 2px; }
+        .sim { font-weight: 700; color: var(--warn-color); font-size: 0.85rem; }
+        .lesson-block { margin-top: 18px; }
+        .lesson-block h3 { font-size: 0.95rem; margin: 0 0 6px; }
+        .batch { border: 1px solid var(--border-color); background: var(--light-bg-2); border-radius: 6px; padding: 12px 14px; margin-top: 12px; }
+        .batch-head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; margin-bottom: 6px; }
+        .pair-row { margin: 4px 0; line-height: 1.9; }
+        .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+        @media (max-width: 700px) {
+            .two-col { grid-template-columns: 1fr; }
+            .hide-m { display: none; }
+            .old-table tr:first-child { display: none; }
+            .old-table tr { display: grid; grid-template-columns: 28px 1fr; border-bottom: 1px solid var(--border-color); padding: 6px 0; }
+            .old-table td { border: none; padding: 3px 4px; }
+            .old-table td:nth-child(3) { grid-column: 2; min-width: 0 !important; }
+            th, td { padding: 7px 4px; }
+        }
+    </style>
+    <link rel="stylesheet" href="theme.css">
+</head>
+<body>
+<?php include 'nav.php'; ?>
+<div class="container">
+    <h1>句庫健檢</h1>
+    <div class="hint">對照課本資料庫的單字和句型，找出還沒有句子的、重複太多的，並把以前建立的課程整理進現在的課本。比對是用文字找，動詞會變化，結果可能不完全準，搬移或刪除前請看一下句子。</div>
+
+    <?php if ($message): ?><div class="alert ok" style="margin-top: 14px;"><?= $h($message) ?></div><?php endif; ?>
+    <?php if ($error): ?><div class="alert ng" style="margin-top: 14px;"><?= $h($error) ?></div><?php endif; ?>
+
+    <div class="tabs">
+        <a href="?tab=overview" class="<?= $tab === 'overview' ? 'on' : '' ?>">總覽</a>
+        <a href="?tab=coverage&lesson=<?= $selLesson ?>" class="<?= $tab === 'coverage' ? 'on' : '' ?>">各課覆蓋度</a>
+        <a href="?tab=similar" class="<?= $tab === 'similar' ? 'on' : '' ?>">相似句<span class="n"><?= count($groups) ?></span></a>
+        <a href="?tab=old" class="<?= $tab === 'old' ? 'on' : '' ?>">舊課程整理<span class="n"><?= $oldCount ?></span></a>
+    </div>
+
+<?php if (!$bookLessons): ?>
+    <div class="card">還沒有課本課程。先到 <a href="textbook.php">課本資料庫</a> 新增課本、拍單字頁和句型頁。</div>
+
+<?php elseif ($tab === 'overview'): ?>
+    <div class="card">
+        <h2>每一課的狀況</h2>
+        <table>
+            <tr><th>課程</th><th class="num">句數</th><th>單字有句子</th><th>句型有句子</th><th class="num hide-m">重複的句子</th></tr>
+            <?php foreach ($bookLessons as $lid => $l): $o = $overview[$lid]; $wp = $pct($o['wordsOk'], $o['wordsCheckable']); $gp = $pct($o['patternsOk'], $o['patternsCheckable']); ?>
+            <tr>
+                <td><a href="?tab=coverage&lesson=<?= $lid ?>"><?= $h($lessonName($lid)) ?></a></td>
+                <td class="num"><?= $o['count'] ?></td>
+                <td><?php if ($o['words']): ?><?= $o['wordsOk'] ?> / <?= $o['wordsCheckable'] ?><div class="bar <?= $wp < 70 ? 'low' : '' ?>"><div style="width: <?= (int)$wp ?>%"></div></div><?php else: ?><span class="muted">還沒拍單字頁</span><?php endif; ?></td>
+                <td><?php if ($o['patterns']): ?><?= $o['patternsOk'] ?> / <?= $o['patternsCheckable'] ?><div class="bar <?= $gp < 70 ? 'low' : '' ?>"><div style="width: <?= (int)$gp ?>%"></div></div><?php else: ?><span class="muted">還沒拍句型頁</span><?php endif; ?></td>
+                <td class="num hide-m"><?= $pairCountByLesson[$lid] ?? 0 ?></td>
+            </tr>
+            <?php endforeach; ?>
+        </table>
+        <div class="hint" style="margin-top: 10px;">點課程名稱看哪些單字、句型還沒有句子。</div>
+    </div>
+    <?php if ($oldCount): ?>
+    <div class="card">
+        <h2>以前建立的課程</h2>
+        <div class="hint">還有 <?= $oldCount ?> 句放在沒有指定課本的舊課程裡（<?= $h(implode('、', array_map(fn($l) => $l['title'], $oldLessons))) ?>）。到「舊課程整理」可以依課本單字句型搬到對應的課。</div>
+    </div>
+    <?php endif; ?>
+
+<?php elseif ($tab === 'coverage'): ?>
+    <div class="card">
+        <form method="get" style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+            <input type="hidden" name="tab" value="coverage">
+            <select name="lesson" onchange="this.form.submit()">
+                <?php foreach ($bookLessons as $lid => $l): ?><option value="<?= $lid ?>" <?= $lid === $selLesson ? 'selected' : '' ?>><?= $h($lessonName($lid)) ?></option><?php endforeach; ?>
+            </select>
+            <span class="hint">這一課有 <?= $cov['count'] ?> 句</span>
+        </form>
+        <?php
+        $checkedN = 0;
+        foreach ($byLesson[$selLesson] ?? [] as $sid) if (in_array($selLesson, $sentences[$sid]['checked'] ?? [], true)) $checkedN++;
+        ?>
+        <div style="margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-color);">
+        <?php if (!$tagsReady): ?>
+            <div class="hint">想讓比對更準：到 phpMyAdmin 執行 <code>migrations/2026-12-03_add_sentence_vocab_tags.sql</code>，之後產生的句子會記住 AI 標的單字，也可以請 AI 檢查整課。</div>
+        <?php else: ?>
+            <form method="post" action="?tab=coverage&lesson=<?= $selLesson ?>" onsubmit="this.querySelector('button').disabled = true; this.querySelector('button').innerText = 'AI 檢查中…';" style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+                <input type="hidden" name="action" value="ai_check"><input type="hidden" name="lesson_id" value="<?= $selLesson ?>">
+                <button class="btn btn-ghost">請 AI 檢查這一課</button>
+                <span class="hint">AI 已檢查 <?= $checkedN ?> / <?= $cov['count'] ?> 句。文字比對會漏掉動詞變化、也會把「去年」算成「年」，AI 檢查過的句子改用 AI 的判斷。新產生的句子會自動帶 AI 標記。</span>
+            </form>
+        <?php endif; ?>
+        </div>
+    </div>
+
+    <?php
+    $missWords = array_filter($cov['words'], fn($w) => $w['checkable'] && $w['in'] === 0);
+    $missPatterns = array_filter($cov['patterns'], fn($p) => $p['checkable'] && $p['in'] === 0);
+    // 自動分批：待歸檔裡已經有句子的單字先不排
+    $batchWords = array_map(fn($w) => $w['row'], array_filter($missWords, fn($w) => !$w['pending']));
+    $batches = lcPlanBatches($batchWords, array_map(fn($p) => $p['row'], $missPatterns));
+    // 一次送太多 AI 會卡住：預設只勾 15 個（句型優先，剩下的給單字）
+    $PRESELECT = 15;
+    $prePatterns = array_slice(array_map(fn($p) => $p['row']['id'], array_values($missPatterns)), 0, $PRESELECT);
+    $preLeft = $PRESELECT - count($prePatterns);
+    $heavy = array_filter($cov['words'], fn($w) => $cov['count'] >= 5 && $w['in'] >= max(4, $cov['count'] * 0.3));
+    usort($heavy, fn($a, $b) => $b['in'] - $a['in']);
+    ?>
+    <?php if (!empty($_GET['packed'])): ?>
+    <div class="alert ok">已把 <?= (int)$_GET['packed'] ?> 句放進這一課，下面是剩下的。</div>
+    <?php endif; ?>
+    <?php if ($pending): ?>
+    <div class="alert ok" style="background: rgba(255, 171, 0, 0.12); color: #ffc400;">待歸檔清單裡還有 <?= count($pending) ?> 句還沒打包進課程。這些句子要到 <a href="waitlist.php" style="color: inherit; font-weight: 700;">待歸檔清單</a> 按「打包歸檔」放進這一課，這裡才會算到。</div>
+    <?php endif; ?>
+    <div class="card">
+        <h2>還沒有句子的（<?= count($missWords) ?> 個單字、<?= count($missPatterns) ?> 個句型）</h2>
+        <?php if (!$missWords && !$missPatterns): ?>
+            <div class="hint">這一課的單字和句型都至少有一句了。</div>
+        <?php elseif (!$batches): ?>
+            <div class="hint">缺句子的單字都已經在待歸檔清單裡了，打包歸檔後就會算進來。</div>
+        <?php else: ?>
+            <div class="hint">系統已經把單字配給適合的句型（動詞配 V 的句型、形容詞配形容詞句型、名詞配 N 的句型），分成 <?= count($batches) ?> 批，每批 15 個以內。一次送一批，產生後勾選要的句子按「確認存入這一課」，句子會直接放進這一課並回到這頁，剩下的重新分批。</div>
+            <?php foreach ($batches as $bi => $b):
+                $bWords = []; $planP = []; $planC = []; $pairLines = [];
+                foreach ($b['patterns'] as [$p, $ws]) {
+                    $planP[] = $p['pattern'];
+                    $planC[] = max(2, (int)ceil(count($ws) * 0.8));
+                    foreach ($ws as $w) $bWords[] = $w['word'];
+                    if ($ws) $pairLines[] = "- {$p['pattern']}：" . implode('、', array_map(fn($w) => $w['word'], $ws));
+                }
+                foreach ($b['free'] as $w) $bWords[] = $w['word'];
+                $prompt = $pairLines ? "單字與句型的搭配（請照這個分配，把每個單字用在它搭配的句型句子裡）：\n" . implode("\n", $pairLines) : '';
+                $sentenceN = $planC ? array_sum($planC) : max(3, (int)ceil(count($b['free']) / 2));
+            ?>
+            <form method="post" action="dashboard.php" class="batch" onsubmit="rememberLesson()">
+                <input type="hidden" name="action" value="textbook_combo">
+                <input type="hidden" name="lesson_context" value="<?= $h($lessonName($selLesson)) ?>">
+                <input type="hidden" name="return_lesson" value="<?= (int)$selLesson ?>">
+                <input type="hidden" name="custom_prompt" value="<?= $h($prompt) ?>">
+                <input type="hidden" name="generate_count" value="<?= $sentenceN ?>">
+                <?php foreach ($planP as $k => $pp): ?><input type="hidden" name="plan_pattern[]" value="<?= $h($pp) ?>"><input type="hidden" name="plan_count[]" value="<?= $planC[$k] ?>"><?php endforeach; ?>
+                <?php foreach ($bWords as $bw): ?><input type="hidden" name="vocab_words[]" value="<?= $h($bw) ?>"><?php endforeach; ?>
+                <div class="batch-head">
+                    <b>第 <?= $bi + 1 ?> 批</b>
+                    <span class="hint"><?= count($planP) ?> 個句型、<?= count($bWords) ?> 個單字，約 <?= $sentenceN ?> 句</span>
+                </div>
+                <?php foreach ($b['patterns'] as [$p, $ws]): ?>
+                    <div class="pair-row"><span class="tag ok"><?= $h($p['pattern']) ?></span><?php foreach ($ws as $w): ?><span class="tag"><?= $h($w['word']) ?></span><?php endforeach; ?><?php if (!$ws): ?><span class="hint">只練句型</span><?php endif; ?></div>
+                <?php endforeach; ?>
+                <?php if ($b['free']): ?>
+                    <div class="pair-row"><span class="tag warn">自由造句</span><?php foreach ($b['free'] as $w): ?><span class="tag"><?= $h($w['word']) ?></span><?php endforeach; ?></div>
+                <?php endif; ?>
+                <button class="btn btn-primary" style="margin-top: 8px;">送出這一批</button>
+            </form>
+            <?php endforeach; ?>
+        <?php endif; ?>
+    </div>
+    <?php if ($missWords || $missPatterns): ?>
+    <details class="card" id="manualPick">
+    <summary style="cursor: pointer; font-weight: 600;">自己勾選要補的單字和句型</summary>
+    <form method="post" action="dashboard.php" onsubmit="return checkPicked(this)" style="margin-top: 12px;">
+
+        <?php if (!$missWords && !$missPatterns): ?>
+            <div class="hint">這一課的單字和句型都至少有一句了。</div>
+        <?php else: ?>
+            <div class="hint">預設先勾 15 個（一次送太多 AI 會卡住，送完再回來補下一批）。勾選後按「送去補句」，會用內容解析台產生新句子。在結果頁勾選要的句子按「確認存入資料庫」，句子會先進「待歸檔清單」；到待歸檔清單按「打包歸檔」時，課程會預先選好這一課。</div>
+            <input type="hidden" name="action" value="textbook_combo">
+            <input type="hidden" name="lesson_context" value="<?= $h($lessonName($selLesson)) ?>">
+            <input type="hidden" name="return_lesson" value="<?= (int)$selLesson ?>">
+            <input type="hidden" name="generate_count" id="genCount" value="5">
+            <div class="two-col" style="margin-top: 10px;">
+                <div>
+                    <div class="hint" style="font-weight: 600;">單字</div>
+                    <?php foreach ($missWords as $w): ?>
+                        <label style="display: block; padding: 3px 0;"><input type="checkbox" name="vocab_words[]" value="<?= $h($w['row']['word']) ?>" <?= (!$w['pending'] && $preLeft-- > 0) ? 'checked' : '' ?>> <?= $h($w['row']['word']) ?> <span class="muted"><?= $h($w['row']['reading']) ?>　<?= $h($w['row']['meaning']) ?></span><?php if ($w['pending']): ?> <span class="tag warn">待歸檔有 <?= $w['pending'] ?> 句</span><?php endif; ?><?php if ($w['other']): ?> <span class="tag">別課有 <?= $w['other'] ?> 句</span><?php endif; ?></label>
+                    <?php endforeach; ?>
+                    <?php if (!$missWords): ?><div class="muted">都有了</div><?php endif; ?>
+                </div>
+                <div>
+                    <div class="hint" style="font-weight: 600;">句型（句數依勾選的單字數自動分配）</div>
+                    <?php foreach ($missPatterns as $p): ?>
+                        <label style="display: block; padding: 3px 0;"><input type="checkbox" class="pat" data-pattern="<?= $h($p['row']['pattern']) ?>" <?= in_array($p['row']['id'], $prePatterns) ? 'checked' : '' ?>> <?= $h($p['row']['pattern']) ?> <span class="muted"><?= $h($p['row']['meaning']) ?></span></label>
+                    <?php endforeach; ?>
+                    <?php if (!$missPatterns): ?><div class="muted">都有了</div><?php endif; ?>
+                </div>
+            </div>
+            <div id="planFields"></div>
+            <div class="row-actions"><button class="btn btn-primary">送去補句</button><span class="hint" id="pickCount"></span></div>
+        <?php endif; ?>
+    </form>
+    </details>
+    <?php endif; ?>
+
+    <?php if ($heavy): ?>
+    <div class="card">
+        <h2>用得太多的單字</h2>
+        <div class="hint">這些單字出現在這一課 30% 以上的句子裡，練起來會覺得句子都很像。可以到「相似句」刪掉重複的，或到 <a href="audio_manager.php">句子管理</a> 調整。</div>
+        <div style="margin-top: 8px;"><?php foreach ($heavy as $w): ?><span class="tag warn"><?= $h($w['row']['word']) ?> <?= $w['in'] ?> 句</span><?php endforeach; ?></div>
+    </div>
+    <?php endif; ?>
+
+    <div class="card">
+        <h2>全部單字</h2>
+        <table>
+            <tr><th>單字</th><th class="hide-m">意思</th><th class="num">這課句數</th><th class="num">別課句數</th></tr>
+            <?php foreach ($cov['words'] as $w): ?>
+            <tr>
+                <td><?= $h($w['row']['word']) ?> <span class="muted"><?= $h($w['row']['reading']) ?></span></td>
+                <td class="hide-m muted"><?= $h($w['row']['meaning']) ?></td>
+                <td class="num"><?php if (!$w['checkable']): ?><span class="muted">無法比對</span><?php elseif ($w['in'] === 0): ?><span class="tag miss">0</span><?php if ($w['pending']): ?><div><span class="tag warn">待歸檔 <?= $w['pending'] ?></span></div><?php endif; ?><?php else: ?><?= $w['in'] ?><?php endif; ?></td>
+                <td class="num muted"><?= $w['checkable'] ? $w['other'] : '' ?></td>
+            </tr>
+            <?php endforeach; ?>
+            <?php if (!$cov['words']): ?><tr><td colspan="4" class="muted">這一課還沒拍單字頁。</td></tr><?php endif; ?>
+        </table>
+    </div>
+    <div class="card">
+        <h2>全部句型</h2>
+        <table>
+            <tr><th>句型</th><th class="hide-m">意思</th><th class="num">這課句數</th></tr>
+            <?php foreach ($cov['patterns'] as $p): ?>
+            <tr>
+                <td><?= $h($p['row']['pattern']) ?></td>
+                <td class="hide-m muted"><?= $h($p['row']['meaning']) ?></td>
+                <td class="num"><?php if (!$p['checkable']): ?><span class="muted">無法比對</span><?php elseif ($p['in'] === 0): ?><span class="tag miss">0</span><?php else: ?><?= $p['in'] ?><?php endif; ?></td>
+            </tr>
+            <?php endforeach; ?>
+            <?php if (!$cov['patterns']): ?><tr><td colspan="3" class="muted">這一課還沒拍句型頁。</td></tr><?php endif; ?>
+        </table>
+    </div>
+
+<?php elseif ($tab === 'similar'): ?>
+    <div class="card">
+        <h2>相似句（<?= count($groups) ?> 組）</h2>
+        <div class="hint">文字有 70% 以上一樣的句子放在同一組。建議每組留下複習紀錄比較多的那一句（已標「建議保留」），其他刪掉。刪除後兩個人在那一句的複習紀錄也會一起刪掉。</div>
+        <?php if (!$groups): ?><div style="margin-top: 10px;">沒有找到相似的句子。</div><?php endif; ?>
+        <?php foreach (array_slice($groups, 0, 100) as $gi => $g):
+            $ids = $g['ids'];
+            usort($ids, fn($x, $y) => [$keepScore($y), -$y] <=> [$keepScore($x), -$x]);
+            $keep = $ids[0]; ?>
+        <div class="group">
+            <div class="sim"><?= count($ids) ?> 句很像（最高 <?= (int)round($g['sim'] * 100) ?>%）</div>
+            <?php foreach (array_slice($ids, 0, 30) as $sid): $st = $sentences[$sid]; ?>
+            <div class="g-row<?= $sid === $keep ? ' keep' : '' ?>">
+                <div class="g-text">
+                    <div class="jp"><?= $h($st['text']) ?></div>
+                    <div class="tw"><?= $h($st['tw_translation']) ?></div>
+                    <div class="pair-head"><span><?= $h($lessonName((int)$st['lesson_id'])) ?><?= $st['is_drill'] ? '・FSI' : '' ?>・<?= ($progress[$sid]['n'] ?? 0) ? '複習中' : '未複習' ?></span></div>
+                </div>
+                <div class="g-act">
+                    <?php if ($sid === $keep): ?><span class="tag ok">建議保留</span>
+                    <?php else: ?>
+                    <form method="post" action="?tab=similar" onsubmit="return confirm('確定刪除這一句？')">
+                        <input type="hidden" name="action" value="delete_sentence"><input type="hidden" name="sentence_id" value="<?= $sid ?>">
+                        <button class="btn btn-danger">刪除</button>
+                    </form>
+                    <?php endif; ?>
+                </div>
+            </div>
+            <?php endforeach; ?>
+            <?php if (count($ids) > 30): ?><div class="hint">還有 <?= count($ids) - 30 ?> 句沒列出，刪掉一些後會再出現。</div><?php endif; ?>
+            <?php if (count($ids) > 2): ?>
+            <form method="post" action="?tab=similar" onsubmit="return confirm('確定刪除這一組除了「建議保留」以外的 <?= count($ids) - 1 ?> 句？')" style="margin-top: 8px;">
+                <input type="hidden" name="action" value="delete_many">
+                <?php foreach ($ids as $sid) if ($sid !== $keep): ?><input type="hidden" name="sentence_ids[]" value="<?= $sid ?>"><?php endif; ?>
+                <button class="btn btn-ghost" style="font-size: 0.8rem; padding: 6px 12px;">這組只留建議保留的那句</button>
+            </form>
+            <?php endif; ?>
+        </div>
+        <?php endforeach; ?>
+    </div>
+
+<?php elseif ($tab === 'old'): ?>
+    <form method="post" action="?tab=old" class="card" onsubmit="return confirm('確定搬移勾選的句子？')">
+        <input type="hidden" name="action" value="apply_moves">
+        <h2>舊課程整理（<?= $oldCount ?> 句）</h2>
+        <div class="hint">每一句都跟課本各課的單字、句型比對，建議搬到用到最多的那一課（單字 1 分、句型 2 分，同分選後面的課）。已預先勾選比較有把握的（3 分以上）。跟課本裡的句子幾乎一樣的會標「重複」，建議直接刪除。完全對不到的先留在原課程。</div>
+        <?php if (!$oldCount): ?><div style="margin-top: 10px;">舊課程都整理完了。</div><?php endif; ?>
+        <?php foreach ($oldRows as $lid => $rows): ?>
+        <div class="lesson-block">
+            <h3><?= $h($lessons[$lid]['title']) ?>（<?= count($rows) ?> 句）</h3>
+            <table class="old-table">
+                <tr><th style="width: 28px;"></th><th>句子</th><th>建議</th></tr>
+                <?php foreach ($rows as $r): $st = $sentences[$r['id']]; ?>
+                <tr>
+                    <td><input type="checkbox" name="pick[]" value="<?= $r['id'] ?>" <?= ($r['best'] && $r['score'] >= 3 && !$r['dup']) ? 'checked' : '' ?> <?= $r['best'] ? '' : 'disabled' ?>></td>
+                    <td>
+                        <div class="jp"><?= $h($st['text']) ?></div>
+                        <div class="tw"><?= $h($st['tw_translation']) ?></div>
+                        <?php if ($r['hits']): ?><div><?php foreach (array_slice($r['hits'], 0, 6) as $hit): ?><span class="tag"><?= $h($hit) ?></span><?php endforeach; ?></div><?php endif; ?>
+                    </td>
+                    <td style="min-width: 150px;">
+                        <?php if ($r['dup']): [$dupId, $dupSim] = $r['dup']; ?>
+                            <span class="tag warn">重複</span> <span class="hint">跟「<?= $h($lessonName((int)$sentences[$dupId]['lesson_id'])) ?>」的「<?= $h(mb_strimwidth($sentences[$dupId]['text'], 0, 30, '…')) ?>」<?= (int)round($dupSim * 100) ?>% 相似</span>
+                            <div style="margin-top: 6px;"><button type="submit" form="del<?= $r['id'] ?>" class="btn btn-danger">刪除這句</button></div>
+                        <?php endif; ?>
+                        <?php if ($r['best']): ?>
+                            <select name="target[<?= $r['id'] ?>]" style="margin-top: 4px;">
+                                <?php foreach ($bookLessons as $blid => $bl): ?><option value="<?= $blid ?>" <?= $blid === $r['best'] ? 'selected' : '' ?>><?= $h($lessonName($blid)) ?></option><?php endforeach; ?>
+                            </select>
+                            <div class="hint"><?= $r['score'] ?> 分</div>
+                        <?php else: ?>
+                            <span class="muted">對不到課本，先保留</span>
+                        <?php endif; ?>
+                    </td>
+                </tr>
+                <?php endforeach; ?>
+            </table>
+        </div>
+        <?php endforeach; ?>
+        <?php if ($oldCount): ?><div class="row-actions"><button class="btn btn-primary">搬移勾選的句子</button><span class="hint">複習進度跟著句子走，不會不見。</span></div><?php endif; ?>
+    </form>
+    <?php foreach ($oldRows as $rows) foreach ($rows as $r) if ($r['dup']): ?>
+        <form id="del<?= $r['id'] ?>" method="post" action="?tab=old" onsubmit="return confirm('確定刪除這一句？')" style="display: none;"><input type="hidden" name="action" value="delete_sentence"><input type="hidden" name="sentence_id" value="<?= $r['id'] ?>"></form>
+    <?php endif; ?>
+<?php endif; ?>
+</div>
+<script>
+// 送去補句：勾選的句型轉成 plan_pattern[] / plan_count[]（每個 2 句）
+function rememberLesson() {
+    try { localStorage.setItem('waitlistTargetLesson', '<?= (int)$selLesson ?>'); } catch (e) {}
+}
+function checkPicked(form) {
+    // 記住要補哪一課，存進待歸檔清單後歸檔時會預先選好
+    try { localStorage.setItem('waitlistTargetLesson', '<?= (int)$selLesson ?>'); } catch (e) {}
+    const box = document.getElementById('planFields');
+    box.innerHTML = '';
+    let n = 0;
+    form.querySelectorAll('.pat:checked').forEach(c => {
+        n++;
+        const p = document.createElement('input'); p.type = 'hidden'; p.name = 'plan_pattern[]'; p.value = c.dataset.pattern; box.appendChild(p);
+        const k = document.createElement('input'); k.type = 'hidden'; k.name = 'plan_count[]'; k.className = 'plan-count'; box.appendChild(k);
+    });
+    const words = form.querySelectorAll('input[name="vocab_words[]"]:checked').length;
+    // 有勾句型時，AI 只會產生「句型數 × 每個句型句數」那麼多句；單字多時要加句數，不然單字塞不進去
+    // 句子還要套句型，一句放不下太多單字：句數至少 = 單字數 × 0.8，平均分給每個句型（每個至少 2 句，總共最多 30 句）
+    if (n) {
+        const per = Math.min(Math.floor(30 / n), Math.max(2, Math.ceil(Math.ceil(words * 0.8) / n)));
+        box.querySelectorAll('.plan-count').forEach(k => k.value = per);
+    }
+    document.getElementById('genCount').value = Math.max(3, Math.min(30, Math.ceil(words / 2)));
+    if (!n && !words) { alert('請至少勾選一個單字或句型。'); return false; }
+    if (n > 15) { alert('句型最多勾 15 個（總句數上限 30 句）。'); return false; }
+    return true;
+}
+// 顯示勾了幾個，超過 15 個提醒可能會卡住
+function updatePickCount() {
+    const el = document.getElementById('pickCount');
+    if (!el) return;
+    const n = document.querySelectorAll('input[name="vocab_words[]"]:checked, .pat:checked').length;
+    el.innerText = `已勾選 ${n} 個` + (n > 15 ? '（超過 15 個，AI 可能會卡住，建議分批送）' : '（一次 15 個以內比較順）');
+    el.style.color = n > 15 ? 'var(--warn-color)' : '';
+}
+document.querySelectorAll('input[name="vocab_words[]"], .pat').forEach(c => c.addEventListener('change', updatePickCount));
+updatePickCount();
+</script>
+</body>
+</html>

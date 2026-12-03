@@ -1,0 +1,285 @@
+<?php
+// analysis_lib.php
+// 弱點分析用的計算：句型掌握度（依級數）、各模式掌握、最近的評分與卡在哪、主題特訓正確率
+require_once __DIR__ . '/library_check_lib.php';
+
+const AN_MATURE_DAYS = 21;          // 複習間隔到這個天數算「掌握」
+const AN_PATTERN_MIN_MASTERED = 2;  // 一個句型有幾句掌握就算會（句子比這少時，全部掌握才算）
+const AN_MODES = ['listening' => '聽力', 'speaking' => '口說', 'output' => '輸出'];
+const AN_REASONS = ['vocab' => '單字不熟', 'listening' => '聽不懂', 'shadowing' => '跟讀卡卡', 'recall' => '想不出來', 'grammar' => '文法／變化不會'];
+const AN_DRILL_TOPICS = ['verb' => '動詞變化', 'adj' => '形容詞變化', 'number' => '數字・價錢・量詞', 'date' => '日期・時間', 'family' => '家族稱謂', 'reltime' => '時間詞', 'period' => '期間與頻率', 'kosoado' => 'こそあど・位置詞'];
+
+/**
+ * 600 小時的能力階段：日文參考舊制 JLPT 學習時數（4級 150h、3級 300h、2級 600h，含上課）；這裡只算系統內練習，所以是保守的參考
+ */
+function anStages($lang) {
+    return $lang === 'ja' ? [
+        ['h' => 0,   'name' => '起步',     'level' => '入門', 'can' => ['聽得出課本句子的每個音', '能跟著慢速音檔跟讀短句', '會用ます形說出背過的句子']],
+        ['h' => 50,  'name' => '基礎句型', 'level' => '往 N5', 'can' => ['聽懂自我介紹、數字、時間、價錢', '能用基本句型回答「什麼、哪裡、幾點」', '跟讀不再一個字一個字斷開']],
+        ['h' => 150, 'name' => '生活會話', 'level' => '約 N5–N4', 'can' => ['聽懂購物、問路、點餐等慢速對話', '能即時把動詞變成て形、ない形、た形', '能用兩三句話講自己的一天']],
+        ['h' => 300, 'name' => '日常溝通', 'level' => '約 N4–N3', 'can' => ['日常話題的對話聽得懂大意', '能說明理由、描述經驗（〜たことがある）', '跟讀接近原速，語調自然']],
+        ['h' => 450, 'name' => '自然速度', 'level' => '約 N3', 'can' => ['接近自然速度的會話大多聽得懂', '能比較、提出建議、表達感受', '看到中文能很快說出日文']],
+        ['h' => 600, 'name' => '流暢表達', 'level' => '往 N2', 'can' => ['聽懂簡單新聞、校園廣播與課堂說明', '能連續說一段話表達自己的意見', '聽到不會的詞也能從上下文猜意思']],
+    ] : [
+        ['h' => 0,   'name' => '起步',     'level' => '', 'can' => ['習慣英文的節奏和連音', '能跟著慢速音檔跟讀短句']],
+        ['h' => 50,  'name' => '基礎句型', 'level' => '', 'can' => ['聽懂慢速的日常問答', '能用基本句型即時回答簡單問題']],
+        ['h' => 150, 'name' => '生活會話', 'level' => '', 'can' => ['聽懂購物、問路、點餐等日常對話', '能用幾句話描述自己的一天']],
+        ['h' => 300, 'name' => '日常溝通', 'level' => '', 'can' => ['正常語速的日常對話聽得懂大意', '能說明理由、描述經驗']],
+        ['h' => 450, 'name' => '自然速度', 'level' => '', 'can' => ['影集、Podcast 的生活對話大多聽得懂', '能比較、提出建議、表達感受']],
+        ['h' => 600, 'name' => '流暢表達', 'level' => '', 'can' => ['聽懂新聞與職場會議的重點', '能連續說一段話表達自己的意見']],
+    ];
+}
+
+function anLevels($lang) {
+    return $lang === 'en' ? ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'] : ['N5', 'N4', 'N3', 'N2', 'N1'];
+}
+
+function anTableExists(PDO $pdo, $table) {
+    try { $pdo->query("SELECT 1 FROM `{$table}` LIMIT 1"); return true; } catch (Exception $e) { return false; }
+}
+
+function anColumnExists(PDO $pdo, $table, $col) {
+    try { $pdo->query("SELECT `{$col}` FROM `{$table}` LIMIT 1"); return true; } catch (Exception $e) { return false; }
+}
+
+/**
+ * 算出弱點分析頁要的所有數據
+ */
+function anCompute(PDO $pdo, $lang, $userId) {
+    $out = [
+        'levels' => anLevels($lang),
+        'hasLevel' => anColumnExists($pdo, 'lesson_grammar', 'level'),
+        'hasLogs' => anTableExists($pdo, 'review_logs'),
+        'hasDrill' => anTableExists($pdo, 'drill_logs'),
+    ];
+
+    // 句子（同語言）
+    $s = $pdo->prepare("SELECT id, lesson_id, jp_plain FROM sentences WHERE target_lang = ?");
+    $s->execute([$lang]);
+    $sentences = [];
+    $byLesson = [];
+    foreach ($s->fetchAll() as $r) {
+        $sentences[(int)$r['id']] = ['lesson' => (int)$r['lesson_id'], 'text' => lcNormalize($r['jp_plain'])];
+        $byLesson[(int)$r['lesson_id']][] = (int)$r['id'];
+    }
+
+    // 每句每模式的複習間隔
+    $s = $pdo->prepare("SELECT u.sentence_id, u.review_mode, u.interval_days FROM user_progress u JOIN sentences s ON s.id = u.sentence_id WHERE u.user_id = ? AND s.target_lang = ?");
+    $s->execute([$userId, $lang]);
+    $prog = [];
+    $modeCards = [];
+    foreach (['listening', 'speaking', 'output', 'fsi'] as $m) $modeCards[$m] = ['learned' => 0, 'mature' => 0];
+    foreach ($s->fetchAll() as $r) {
+        $m = $r['review_mode'];
+        $iv = (int)$r['interval_days'];
+        $prog[(int)$r['sentence_id']][$m] = $iv;
+        if (!isset($modeCards[$m])) continue;
+        $modeCards[$m]['learned']++;
+        if ($iv >= AN_MATURE_DAYS) $modeCards[$m]['mature']++;
+    }
+    $out['modeCards'] = $modeCards;
+    $out['totalSentences'] = count($sentences);
+
+    // 課程名稱
+    $s = $pdo->prepare("SELECT l.id, l.title, t.title book FROM lessons l LEFT JOIN textbooks t ON t.id = l.textbook_id WHERE l.target_lang = ?");
+    $s->execute([$lang]);
+    $lessons = [];
+    foreach ($s->fetchAll() as $r) $lessons[(int)$r['id']] = $r['book'] ? "{$r['book']}・{$r['title']}" : $r['title'];
+    $out['lessons'] = $lessons;
+
+    // 句型 → 句子 → 掌握
+    $levelCol = $out['hasLevel'] ? 'g.level' : 'NULL';
+    $s = $pdo->prepare("SELECT g.id, g.lesson_id, g.pattern, g.meaning, {$levelCol} AS level FROM lesson_grammar g JOIN lessons l ON l.id = g.lesson_id WHERE l.target_lang = ? ORDER BY g.lesson_id, g.sort_order, g.id");
+    $s->execute([$lang]);
+    $patterns = [];
+    $sentPatterns = []; // 句子 id => [句型 id]
+    foreach ($s->fetchAll() as $g) {
+        $keys = lcGrammarKeys($g['pattern']);
+        $ids = [];
+        if ($keys) {
+            foreach ($sentences as $sid => $st) if (lcContainsAll($st['text'], $keys)) $ids[] = $sid;
+        } else {
+            $ids = $byLesson[(int)$g['lesson_id']] ?? [];
+        }
+        $p = [
+            'id' => (int)$g['id'], 'lesson' => (int)$g['lesson_id'], 'pattern' => $g['pattern'], 'meaning' => (string)$g['meaning'],
+            'level' => $g['level'] ?: null, 'sentences' => count($ids), 'mastered' => [], 'learning' => [],
+        ];
+        foreach (AN_MODES as $m => $_) {
+            $mat = 0; $seen = 0;
+            foreach ($ids as $sid) {
+                if (!isset($prog[$sid][$m])) continue;
+                $seen++;
+                if ($prog[$sid][$m] >= AN_MATURE_DAYS) $mat++;
+            }
+            $need = min(AN_PATTERN_MIN_MASTERED, count($ids));
+            $p['mastered'][$m] = $need > 0 && $mat >= $need;
+            $p['learning'][$m] = !$p['mastered'][$m] && $seen > 0;
+        }
+        $patterns[$p['id']] = $p;
+        foreach ($ids as $sid) $sentPatterns[$sid][] = $p['id'];
+    }
+    $out['patterns'] = $patterns;
+
+    // 依級數統計：每個模式 掌握／學習中／未開始（沒有句子的句型另外算）
+    $byLevel = [];
+    $untagged = 0;
+    foreach ($out['levels'] as $lv) $byLevel[$lv] = ['total' => 0, 'noSentence' => 0, 'modes' => []];
+    foreach ($patterns as $p) {
+        if (!$p['level'] || !isset($byLevel[$p['level']])) { $untagged++; continue; }
+        $b = &$byLevel[$p['level']];
+        if ($p['sentences'] === 0) { $b['noSentence']++; unset($b); continue; }
+        $b['total']++;
+        foreach (AN_MODES as $m => $_) {
+            $b['modes'][$m]['mastered'] = ($b['modes'][$m]['mastered'] ?? 0) + ($p['mastered'][$m] ? 1 : 0);
+            $b['modes'][$m]['learning'] = ($b['modes'][$m]['learning'] ?? 0) + ($p['learning'][$m] ? 1 : 0);
+        }
+        unset($b);
+    }
+    $out['byLevel'] = $byLevel;
+    $out['untagged'] = $untagged;
+    $out['estimate'] = anEstimate($byLevel, $out['levels']);
+
+    // 最近 30 天評分
+    $out['recent'] = ['modes' => [], 'reasons' => [], 'words' => [], 'lessons' => [], 'patterns' => [], 'total' => 0];
+    if ($out['hasLogs']) {
+        $s = $pdo->prepare("SELECT r.sentence_id, r.review_mode, r.score, r.reasons, r.weak_words FROM review_logs r JOIN sentences s ON s.id = r.sentence_id WHERE r.user_id = ? AND s.target_lang = ? AND r.created_at >= NOW() - INTERVAL 30 DAY AND r.is_relearn = 0");
+        $s->execute([$userId, $lang]);
+        $modes = []; $reasons = []; $words = []; $lessonStat = []; $patStat = [];
+        foreach ($s->fetchAll() as $r) {
+            $out['recent']['total']++;
+            $m = $r['review_mode'];
+            $sc = (int)$r['score'];
+            $hard = $sc <= 2;
+            $modes[$m]['n'] = ($modes[$m]['n'] ?? 0) + 1;
+            $modes[$m]['s' . $sc] = ($modes[$m]['s' . $sc] ?? 0) + 1;
+            foreach (array_filter(explode(',', (string)$r['reasons'])) as $rs) {
+                $reasons[$rs][$m] = ($reasons[$rs][$m] ?? 0) + 1;
+            }
+            foreach (array_filter(array_map('trim', explode('、', (string)$r['weak_words']))) as $w) {
+                $words[$w] = ($words[$w] ?? 0) + 1;
+            }
+            $sid = (int)$r['sentence_id'];
+            $lid = $sentences[$sid]['lesson'] ?? 0;
+            $lessonStat[$lid]['n'] = ($lessonStat[$lid]['n'] ?? 0) + 1;
+            $lessonStat[$lid]['hard'] = ($lessonStat[$lid]['hard'] ?? 0) + ($hard ? 1 : 0);
+            $lessonStat[$lid]['modes'][$m] = ($lessonStat[$lid]['modes'][$m] ?? 0) + ($hard ? 1 : 0);
+            foreach ($sentPatterns[$sid] ?? [] as $pid) {
+                $patStat[$pid]['n'] = ($patStat[$pid]['n'] ?? 0) + 1;
+                $patStat[$pid]['hard'] = ($patStat[$pid]['hard'] ?? 0) + ($hard ? 1 : 0);
+            }
+        }
+        $out['recent']['modes'] = $modes;
+        uasort($reasons, fn($a, $b) => array_sum($b) - array_sum($a));
+        $out['recent']['reasons'] = $reasons;
+        arsort($words);
+        $out['recent']['words'] = array_slice($words, 0, 15, true);
+
+        $wl = [];
+        foreach ($lessonStat as $lid => $st) {
+            if ($st['n'] < 5 || $st['hard'] / $st['n'] < 0.25) continue;
+            arsort($st['modes']);
+            $wl[] = ['lesson' => $lid, 'title' => $lessons[$lid] ?? '未分類', 'n' => $st['n'], 'hard' => $st['hard'], 'rate' => $st['hard'] / $st['n'], 'mode' => array_key_first($st['modes'])];
+        }
+        usort($wl, fn($a, $b) => $b['rate'] <=> $a['rate'] ?: $b['hard'] - $a['hard']);
+        $out['recent']['lessons'] = array_slice($wl, 0, 6);
+
+        $wp = [];
+        foreach ($patStat as $pid => $st) {
+            if ($st['n'] < 3 || $st['hard'] / $st['n'] < 0.3) continue;
+            $p = $patterns[$pid];
+            $wp[] = ['id' => $pid, 'pattern' => $p['pattern'], 'meaning' => $p['meaning'], 'level' => $p['level'], 'lesson' => $p['lesson'], 'title' => $lessons[$p['lesson']] ?? '', 'n' => $st['n'], 'hard' => $st['hard'], 'rate' => $st['hard'] / $st['n'], 'sentences' => $p['sentences']];
+        }
+        usort($wp, fn($a, $b) => $b['rate'] <=> $a['rate'] ?: $b['hard'] - $a['hard']);
+        $out['recent']['patterns'] = array_slice($wp, 0, 8);
+    }
+
+    // 主題特訓（最近 60 天）
+    $out['drill'] = [];
+    if ($out['hasDrill']) {
+        $s = $pdo->prepare("SELECT topic, COUNT(*) n, SUM(is_correct) ok FROM drill_logs WHERE user_id = ? AND created_at >= NOW() - INTERVAL 60 DAY GROUP BY topic");
+        $s->execute([$userId]);
+        foreach ($s->fetchAll() as $r) {
+            $miss = $pdo->prepare("SELECT prompt, answer, COUNT(*) c FROM drill_logs WHERE user_id = ? AND topic = ? AND is_correct = 0 AND created_at >= NOW() - INTERVAL 60 DAY GROUP BY prompt, answer ORDER BY c DESC LIMIT 3");
+            $miss->execute([$userId, $r['topic']]);
+            $out['drill'][$r['topic']] = ['n' => (int)$r['n'], 'ok' => (int)$r['ok'], 'rate' => $r['n'] ? $r['ok'] / $r['n'] : 0, 'misses' => $miss->fetchAll()];
+        }
+        uasort($out['drill'], fn($a, $b) => $a['rate'] <=> $b['rate']);
+    }
+    return $out;
+}
+
+/**
+ * 依句型掌握度估程度：聽力掌握 ≥60% 且口說 ≥40% 的最高連續級數算「穩固」，下一級有開始學的算「正在學」
+ */
+function anEstimate(array $byLevel, array $levels) {
+    $solid = null; $learning = null;
+    foreach ($levels as $lv) {
+        $b = $byLevel[$lv];
+        if ($b['total'] < 3) break;
+        $pct = fn($m) => ($b['modes'][$m]['mastered'] ?? 0) / $b['total'];
+        if ($pct('listening') >= 0.6 && $pct('speaking') >= 0.4) { $solid = $lv; continue; }
+        break;
+    }
+    foreach ($levels as $lv) {
+        if ($solid !== null && array_search($lv, $levels) <= array_search($solid, $levels)) continue;
+        $b = $byLevel[$lv];
+        $started = 0;
+        foreach (AN_MODES as $m => $_) $started += ($b['modes'][$m]['mastered'] ?? 0) + ($b['modes'][$m]['learning'] ?? 0);
+        if ($started > 0) { $learning = $lv; break; }
+    }
+    return ['solid' => $solid, 'learning' => $learning];
+}
+
+/**
+ * 把數據整理成文字給 AI 診斷
+ */
+function anDataText(array $a, array $extra = []) {
+    $lines = [];
+    foreach ($extra as $k => $v) $lines[] = "{$k}：{$v}";
+    $lines[] = '';
+    $lines[] = '【各模式】學過的句子／已掌握';
+    foreach (AN_MODES + ['fsi' => 'FSI'] as $m => $name) {
+        $c = $a['modeCards'][$m] ?? ['learned' => 0, 'mature' => 0];
+        $lines[] = "{$name}：學過 {$c['learned']} 句，掌握 {$c['mature']} 句";
+    }
+    $lines[] = '';
+    $lines[] = '【句型掌握（依級數）】';
+    foreach ($a['byLevel'] as $lv => $b) {
+        if (!$b['total'] && !$b['noSentence']) continue;
+        $parts = [];
+        foreach (AN_MODES as $m => $name) $parts[] = "{$name} " . ($b['modes'][$m]['mastered'] ?? 0) . '/' . $b['total'];
+        $lines[] = "{$lv}：" . implode('，', $parts) . ($b['noSentence'] ? "（另有 {$b['noSentence']} 個句型還沒有練習句）" : '');
+    }
+    $lines[] = '';
+    $lines[] = '【最近 30 天評分】共 ' . $a['recent']['total'] . ' 次';
+    foreach ($a['recent']['modes'] as $m => $st) {
+        $name = (AN_MODES + ['fsi' => 'FSI'])[$m] ?? $m;
+        $lines[] = "{$name}：{$st['n']} 次，困難 " . ($st['s1'] ?? 0) . '，勉強 ' . ($st['s2'] ?? 0) . '，流利 ' . ($st['s3'] ?? 0) . '，太簡單 ' . ($st['s4'] ?? 0);
+    }
+    if ($a['recent']['reasons']) {
+        $parts = [];
+        foreach ($a['recent']['reasons'] as $r => $ms) $parts[] = (AN_REASONS[$r] ?? $r) . ' ' . array_sum($ms) . ' 次';
+        $lines[] = '卡在哪：' . implode('，', $parts);
+    }
+    if ($a['recent']['words']) {
+        $parts = [];
+        foreach ($a['recent']['words'] as $w => $c) $parts[] = "{$w}({$c})";
+        $lines[] = '常卡的單字：' . implode('、', $parts);
+    }
+    foreach ($a['recent']['lessons'] as $l) {
+        $lines[] = "比較難的課：{$l['title']}，{$l['n']} 次中 {$l['hard']} 次困難或勉強，最常卡在" . ((AN_MODES + ['fsi' => 'FSI'])[$l['mode']] ?? $l['mode']);
+    }
+    foreach ($a['recent']['patterns'] as $p) {
+        $lines[] = "比較難的句型：{$p['pattern']}（{$p['title']}），{$p['n']} 次中 {$p['hard']} 次困難或勉強";
+    }
+    if ($a['drill']) {
+        $lines[] = '';
+        $lines[] = '【主題特訓（最近 60 天）】';
+        foreach ($a['drill'] as $t => $d) {
+            $miss = array_map(fn($x) => "{$x['prompt']}→{$x['answer']}", $d['misses']);
+            $lines[] = (AN_DRILL_TOPICS[$t] ?? $t) . "：{$d['n']} 題，正確率 " . round($d['rate'] * 100) . '%' . ($miss ? '，常錯：' . implode('、', $miss) : '');
+        }
+    }
+    return implode("\n", $lines);
+}

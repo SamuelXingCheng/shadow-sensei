@@ -2,6 +2,7 @@
 // drill_api.php
 // 主題特訓的作答紀錄
 // POST action=log, topic, item_key, prompt, answer, user_answer, is_correct, response_ms
+// POST action=save_time, duration_sec：主題特訓的練習時間計入學習時數 (study_logs, study_mode = drill)
 ob_start();
 require_once 'db.php';
 ob_clean();
@@ -10,6 +11,18 @@ header('Content-Type: application/json; charset=utf-8');
 function respond($data) {
     echo json_encode($data, JSON_UNESCAPED_UNICODE);
     exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save_time') {
+    $sec = (int)($_POST['duration_sec'] ?? 0);
+    if ($sec <= 5 || $sec > 4 * 3600) respond(['success' => false, 'error' => '時間不合理']);
+    try {
+        $pdo->prepare("INSERT INTO study_logs (user_id, target_lang, study_mode, duration_sec) VALUES (?, ?, 'drill', ?)")
+            ->execute([CURRENT_USER_ID, CURRENT_LANG, $sec]);
+        respond(['success' => true]);
+    } catch (PDOException $e) {
+        respond(['success' => false, 'error' => '尚未執行 migrations/2026-12-03_add_drill_study_mode.sql']);
+    }
 }
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST' || ($_POST['action'] ?? '') !== 'log') {

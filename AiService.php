@@ -160,7 +160,7 @@ PROMPT;
 2. 分散配置：如果單字庫中有互斥或同類的詞（例如多個不同的時間點、多種交通工具、多個人物），請務必將它們「分散」到不同的獨立句子中。每句話安插 1~3 個目標單字即可。
 {$countRule}
 4. 單句原則：`practice_sentences` 陣列中的每一筆資料，必須是「單一獨立的句子」，只能包含一個句號（。或 .），嚴禁將兩句以上的話寫在同一個項目中！
-5. 詞彙檢查：請確實核對清單，並在 `usage_analysis` 欄位中分別列出「已成功使用」與「未能涵蓋」的單字。若為了保持語意自然而必須捨棄某些單字，這是允許的。
+5. 詞彙檢查：請確實核對清單，並在 `usage_analysis` 欄位中分別列出「已成功使用」與「未能涵蓋」的單字；每一句的 `words` 欄位也要列出該句用到的清單單字（照清單原寫法）。若為了保持語意自然而必須捨棄某些單字，這是允許的。
 6. 絕對不要在回傳內容中使用任何表情符號。
 7. JSON的 key 必須維持系統要求的原命名（如 jp_html, jp_plain 等），但內容請確實填入【{$langName}】。
 {$extraRule}
@@ -182,7 +182,7 @@ PROMPT;
     "missed_words": ["未用到的單字1"]
   },
   "practice_sentences": [
-    {"jp_html": "含 HTML 的單一{$langName}句子1", "jp_plain": "純文字單一{$langName}句子1", "tw": "中文翻譯1"}
+    {"jp_html": "含 HTML 的單一{$langName}句子1", "jp_plain": "純文字單一{$langName}句子1", "tw": "中文翻譯1", "words": ["這一句用到的清單單字，照單字清單上的原寫法"]}
   ]
 }
 PROMPT;
@@ -382,6 +382,7 @@ PROMPT;
 4. 動詞、形容詞要依句型正確變化 (例如て形、ない形)，並符合母語人士的自然說法。
 5. 每一筆練習句只能是一個獨立的句子，簡短好跟讀。
 6. 每一筆練習句的 pattern 欄位，填上它使用的句型公式 (要和 extracted_patterns 的寫法一致)。
+6-1. 每一筆練習句的 words 欄位，列出這一句用到的單字清單單字，照清單上的原寫法 (動詞變化後也照清單原寫法列)。
 7. 不要使用任何表情符號。JSON 的 key 必須維持下方命名 (jp_html / jp_plain 等)，內容填入{$langName}。
 {$extraRule}
 
@@ -404,12 +405,17 @@ PROMPT;
     "missed_words": ["未用到的單字"]
   },
   "practice_sentences": [
-    {"jp_html": "含 HTML 的句子1", "jp_plain": "純文字句子1", "tw": "中文翻譯1", "pattern": "使用的句型公式"}
+    {"jp_html": "含 HTML 的句子1", "jp_plain": "純文字句子1", "tw": "中文翻譯1", "pattern": "使用的句型公式", "words": ["這一句用到的清單單字，照單字清單上的原寫法"]}
   ]
 }
 PROMPT;
 
-        return $this->callGeminiApi($prompt, $parts);
+        $result = $this->callGeminiApi($prompt, $parts);
+        foreach (($result['practice_sentences'] ?? []) as $i => $ps) {
+            if (isset($ps['jp_html'])) $result['practice_sentences'][$i]['jp_html'] = self::fixKuruReading($ps['jp_html']);
+        }
+        if (isset($result['translated_jp_html'])) $result['translated_jp_html'] = self::fixKuruReading($result['translated_jp_html']);
+        return $result;
     }
 
     /**
@@ -619,9 +625,437 @@ PROMPT;
         return $result;
     }
 
+    // 句庫相關 AI 功能共用：依目前語言（日文／英文）給提示用的說法
+    private function libLang() {
+        $isEn = (defined('CURRENT_LANG') ? CURRENT_LANG : 'ja') === 'en';
+        return $isEn
+            ? ['en' => true, 'name' => '英文', 'native' => '母語人士', 'learner' => '想提升英文聽說能力的台灣大學生', 'exam' => '日常會話與英文檢定（例如多益）', 'book' => '']
+            : ['en' => false, 'name' => '日文', 'native' => '日本人', 'learner' => '準備 JLPT 的台灣大學生', 'exam' => 'JLPT（預計 2027 年 12 月考）', 'book' => '課本是《大學的日本語》，「未指定課本」的課是以前自己建的舊課程。'];
+    }
+
     /**
-     * 底層共用的 API 呼叫方法 (處理純文字 prompt)
+     * 弱點分析：幫課本句型標程度級數（日文 N5–N1，英文 A1–C2）
+     * $patterns: [句型id => "句型（意思）"]，回傳 [句型id => 級數]
      */
+    public function tagGrammarLevels(array $patterns) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $L = $this->libLang();
+        $levels = $L['en'] ? ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'] : ['N5', 'N4', 'N3', 'N2', 'N1'];
+        $scale = $L['en'] ? 'CEFR（A1、A2、B1、B2、C1、C2）' : 'JLPT（N5、N4、N3、N2、N1）';
+        $lines = [];
+        foreach ($patterns as $id => $p) $lines[] = "{$id}: {$p}";
+        $text = implode("\n", $lines);
+        $count = count($patterns);
+        $prompt = <<<PROMPT
+你是{$L['name']}老師。請判斷下面每個課本句型屬於 {$scale} 的哪一級。
+
+判斷規則：
+1. 依這個句型一般在哪一級的考試範圍、教材裡第一次出現來判斷。
+2. 同一個句型有好幾種用法時，依課本寫的意思判斷。
+3. 拿不準時選比較低（比較簡單）的那一級。
+
+【句型】(編號: 句型（意思）)
+{$text}
+
+只回傳 JSON：
+{"items": [{"id": 句型編號, "level": "級數"}]}
+一共 {$count} 個，items 必須剛好 {$count} 筆。
+PROMPT;
+        $res = $this->callGeminiApi($prompt);
+        $out = [];
+        foreach (($res['items'] ?? []) as $row) {
+            $id = (int)($row['id'] ?? 0);
+            $lv = strtoupper(trim((string)($row['level'] ?? '')));
+            if (isset($patterns[$id]) && in_array($lv, $levels, true)) $out[$id] = $lv;
+        }
+        return $out;
+    }
+
+    /**
+     * 弱點分析：看學習數據寫診斷和接下來一週的加強計畫
+     * $dataText: analysis_lib 整理好的數據文字
+     * 回傳 ['summary' => 一段話, 'points' => [['title','why','action']], 'week_plan' => [字串]]
+     */
+    public function diagnoseWeakness($dataText) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $L = $this->libLang();
+        $prompt = <<<PROMPT
+你是{$L['name']}學習教練。學生是{$L['learner']}，目標是{$L['exam']}。他用跟讀系統練習：聽力（聽寫、跟讀）、口說（看中文說出來）、輸出（看提示自己造句）、FSI（句型變換）、主題特訓（動詞變化、數字等選擇題）。
+「掌握」是指複習間隔已經拉到 21 天以上的句子。評分 1=困難、2=勉強、3=流利、4=太簡單。「卡在哪」是學生按困難或勉強時自己選的原因。
+
+下面是他的學習數據：
+{$dataText}
+
+請用繁體中文寫一份簡短的診斷：
+1. summary：2–3 句話說目前的程度和最大的問題，要引用數據（例如「口說的掌握率只有聽力的一半」）。
+2. points：最多 4 個要優先處理的弱點，每個有 title（短標題）、why（數據上的證據）、action（具體做法，要能在這個系統裡做到，例如「這週每天先複習第 3 課口說 15 句」「把〜てもいいです補 6 句練習句」「主題特訓練て形 2 輪」）。
+3. week_plan：接下來 7 天的每日練習安排，3–5 條，每條一句話，總時間要符合他最近的每日平均。
+不要空泛的鼓勵，不要建議系統做不到的事。
+
+只回傳 JSON：
+{"summary": "...", "points": [{"title": "...", "why": "...", "action": "..."}], "week_plan": ["..."]}
+PROMPT;
+        $res = $this->callGeminiApi($prompt);
+        $points = [];
+        foreach (array_slice((array)($res['points'] ?? []), 0, 4) as $p) {
+            if (!is_array($p)) continue;
+            $points[] = ['title' => (string)($p['title'] ?? ''), 'why' => (string)($p['why'] ?? ''), 'action' => (string)($p['action'] ?? '')];
+        }
+        return [
+            'summary' => (string)($res['summary'] ?? ''),
+            'points' => $points,
+            'week_plan' => array_values(array_map('strval', array_slice((array)($res['week_plan'] ?? []), 0, 5))),
+        ];
+    }
+
+    /**
+     * 評估一課的句子拿來練習值不值得：太簡單、不自然、離題、跟別句幾乎一樣的建議刪除。
+     * $sentences: [id => ['jp' => 日文, 'tw' => 中文, 'reviews' => 已複習次數]]
+     * $lessonInfo: 這一課的單字和句型（文字），可以是空字串
+     * 回傳 [id => ['score' => 1-5, 'verdict' => keep|fix|delete, 'reason' => 理由, 'dup_of' => 重複的句子編號或 0]]
+     */
+    public function evaluateLessonSentences(array $sentences, $lessonTitle, $lessonInfo = '', $focus = '') {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $sLines = [];
+        foreach ($sentences as $id => $s) {
+            $fsi = !empty($s['drill']) ? "[FSI 變形題，母句：{$s['base']}，提示：{$s['cue']}] " : '';
+            $sLines[] = "{$id}: {$fsi}{$s['jp']}｜{$s['tw']}｜已複習 {$s['reviews']} 次";
+        }
+        $sText = implode("\n", $sLines);
+        $info = $lessonInfo !== '' ? "【這一課的單字和句型】\n{$lessonInfo}\n" : '';
+        $count = count($sentences);
+        $L = $this->libLang();
+        $focusText = trim((string)$focus) !== '' ? "\n這次特別要處理：" . trim($focus) . "\n符合這個要處理的問題的句子請標 delete（或 fix），不要手軟；但同一類句子要留下 1–2 句代表句。\n" : '';
+        $prompt = <<<PROMPT
+你是{$L['name']}老師，學生是{$L['learner']}，正在用跟讀和複習卡片練習下面這一課（{$lessonTitle}）的句子。
+請評估每一句「拿來反覆練習」的效益，幫學生把浪費時間的句子挑出來。
+{$focusText}
+{$info}
+【句子】(編號: {$L['name']}｜中文｜已複習次數)
+{$sText}
+
+評分（score 1–5）：
+5 = 很值得練：自然、實用，用到這一課的重點單字或句型
+3 = 普通
+1 = 沒什麼練習價值
+
+verdict 只能是：
+- "keep"：留著
+- "fix"：值得留但有問題（{$L['name']}不自然或錯誤、中文翻譯不對），reason 寫要怎麼改
+- "delete"：建議刪除，例如：太短太簡單沒有練習點（只有一個單字、打招呼）、{$L['name']}明顯錯誤難以修、跟這一課無關又太難、和另一句幾乎一樣（只換了一個名詞、句型和用字都相同）
+
+FSI 變形題（標 [FSI 變形題] 的句子）：
+- 它們是同一個母句依提示（過去式、否定、請求…）刻意做的變化，用來練「換一個條件馬上說出來」，本來就跟母句和彼此很像，不算重複，不要因為相似而建議刪除
+- 只判斷：變化後的句子自然正確嗎？提示清楚嗎？如果同一個母句、同一種提示出現兩次以上，才把多的標 delete（dup_of 填保留的那句）
+- 母句和它的變形題之間也不算重複
+
+重複的判斷（一般句子）：
+- 兩句意思和句型幾乎相同時，只建議刪掉其中一句，dup_of 填保留的那句編號
+- 保留已複習次數多、比較自然的那句
+- 同一個句型換不同單字是正常的練習，不算重複；只有連單字和語境都差不多才算
+
+reason 用繁體中文，15 字以內，講重點。
+只回傳 JSON，不要說明：
+{"items": [{"id": 句子編號, "score": 1-5, "verdict": "keep|fix|delete", "reason": "理由", "dup_of": 0}]}
+一共 {$count} 句，items 必須剛好 {$count} 筆，每個編號都要有，不要漏。
+PROMPT;
+        $res = $this->callGeminiApi($prompt);
+        $out = [];
+        foreach (($res['items'] ?? []) as $row) {
+            $id = (int)($row['id'] ?? 0);
+            if (!isset($sentences[$id])) continue;
+            $verdict = in_array($row['verdict'] ?? '', ['keep', 'fix', 'delete'], true) ? $row['verdict'] : 'keep';
+            $dup = (int)($row['dup_of'] ?? 0);
+            $out[$id] = [
+                'score' => max(1, min(5, (int)($row['score'] ?? 3))),
+                'verdict' => $verdict,
+                'reason' => mb_substr(trim((string)($row['reason'] ?? '')), 0, 60),
+                'dup_of' => ($dup !== $id && isset($sentences[$dup])) ? $dup : 0,
+            ];
+        }
+        return $out;
+    }
+
+    /**
+     * 整個句庫的評估報告。$libraryText：依課程整理好的句子與複習狀況（純文字）。
+     */
+    public function evaluateWholeLibrary($libraryText, $lessonIds) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $L = $this->libLang();
+        $prompt = <<<PROMPT
+你是{$L['name']}老師，學生是{$L['learner']}，目標是{$L['exam']}，用跟讀和間隔複習卡片練習下面這個句庫。
+{$L['book']}
+請看完整個句庫，寫一份整體評估，幫學生決定接下來怎麼整理句庫、補什麼、刪什麼。
+
+標 [FSI] 的是 FSI 變形題：同一個母句依提示刻意做的變化，本來就很相似，不要把它們當成重複句或建議精簡，除非同一種變化出現太多次。
+每句格式：{$L['name']}｜複習次數｜平均評分（1=困難 2=勉強 3=流利 4=太簡單，沒練過是 -）
+
+{$libraryText}
+
+請評估：
+- 整體品質：句子自然、實用嗎？難度跟課本進度搭不搭？
+- 分配：哪些課句子太多（重複、太簡單、浪費複習時間），哪些課太少或缺少課本重點
+- 複習狀況：哪些課一直練不起來（評分低），哪些已經熟到可以減少
+- 缺口：對{$L['exam']}來說還缺哪些常用文法、句型或主題
+- 具體要做的事，依優先順序
+
+只回傳 JSON，用繁體中文，不要說明：
+{
+  "overall_score": 1-10,
+  "summary": "兩三句總評",
+  "strengths": ["做得好的地方"],
+  "problems": ["主要問題"],
+  "gaps": ["還缺的文法、句型或主題"],
+  "actions": ["接下來要做的事，最重要的放前面，最多 6 項"],
+  "lessons": [{"lesson_id": 課程編號, "verdict": "good|trim|add|fix", "note": "20 字以內", "trim_estimate": 建議刪掉大約幾句}],
+  "tasks": [{"type": "gap|reinforce|trim|fix", "title": "15 字以內的任務名稱", "why": "為什麼要做，30 字以內", "lesson_id": 課程編號或 0, "patterns": ["要練的句型"], "words": ["要用到的單字"], "count": 句數, "instruction": "給產生句子的 AI 的具體指示"}]
+}
+verdict：good=狀況好、trim=句子太多或重複要精簡、add=句子太少或缺重點要補、fix=品質問題要修。lessons 每一課都要有。
+
+tasks 是學生可以馬上動手的任務，最重要的放前面，最多 8 項：
+- gap：句庫還沒練到的重要文法或句型。patterns 寫句型公式（例如「V-たことがあります」），lesson_id 填最適合放的課（看課本進度），沒有適合的填 0；count 3–8。
+- reinforce：複習評分一直很低的課或句型。patterns 寫卡關的句型，words 寫常出現在低分句的單字，instruction 寫怎麼讓句子更好練（例如更短、更常用的情境），lesson_id 填那一課；count 3–8。
+- trim：要精簡的課，lesson_id 填那一課，patterns、words 給空陣列，count 填建議刪掉的句數。
+- fix：品質問題多的課，lesson_id 填那一課，patterns、words 給空陣列。
+instruction 用繁體中文，具體寫出情境、難度或要避免的事。
+PROMPT;
+        $res = $this->callGeminiApi($prompt);
+        $lessons = [];
+        foreach (($res['lessons'] ?? []) as $row) {
+            $id = (int)($row['lesson_id'] ?? 0);
+            if (!in_array($id, $lessonIds, true)) continue;
+            $lessons[] = [
+                'lesson_id' => $id,
+                'verdict' => in_array($row['verdict'] ?? '', ['good', 'trim', 'add', 'fix'], true) ? $row['verdict'] : 'good',
+                'note' => mb_substr(trim((string)($row['note'] ?? '')), 0, 80),
+                'trim_estimate' => max(0, (int)($row['trim_estimate'] ?? 0)),
+            ];
+        }
+        $list = fn($k) => array_values(array_filter(array_map(fn($x) => mb_substr(trim((string)$x), 0, 200), (array)($res[$k] ?? [])), 'strlen'));
+        $strs = fn($a, $n) => array_slice(array_values(array_filter(array_map(fn($x) => mb_substr(trim((string)$x), 0, 60), (array)$a), 'strlen')), 0, $n);
+        $tasks = [];
+        foreach (array_slice((array)($res['tasks'] ?? []), 0, 8) as $t) {
+            $type = in_array($t['type'] ?? '', ['gap', 'reinforce', 'trim', 'fix'], true) ? $t['type'] : null;
+            if (!$type) continue;
+            $lid = (int)($t['lesson_id'] ?? 0);
+            $tasks[] = [
+                'type' => $type,
+                'title' => mb_substr(trim((string)($t['title'] ?? '')), 0, 40),
+                'why' => mb_substr(trim((string)($t['why'] ?? '')), 0, 120),
+                'lesson_id' => in_array($lid, $lessonIds, true) ? $lid : 0,
+                'patterns' => $strs($t['patterns'] ?? [], 5),
+                'words' => $strs($t['words'] ?? [], 15),
+                'count' => max(1, min(10, (int)($t['count'] ?? 5))),
+                'instruction' => mb_substr(trim((string)($t['instruction'] ?? '')), 0, 300),
+            ];
+        }
+        return [
+            'overall_score' => max(1, min(10, (int)($res['overall_score'] ?? 5))),
+            'summary' => trim((string)($res['summary'] ?? '')),
+            'strengths' => $list('strengths'),
+            'problems' => $list('problems'),
+            'gaps' => $list('gaps'),
+            'actions' => array_slice($list('actions'), 0, 6),
+            'lessons' => $lessons,
+            'tasks' => $tasks,
+        ];
+    }
+
+    /**
+     * 依建議修改一句：回傳 ['jp_html' => 有假名標注的日文, 'jp_plain' => 純日文, 'tw' => 中文, 'note' => 改了什麼]
+     */
+    public function fixSentence($jpPlain, $tw, $reason, $lessonTitle = '') {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $L = $this->libLang();
+        if ($L['en']) {
+            $lesson = $lessonTitle !== '' ? "這句是「{$lessonTitle}」的練習句，修改後盡量保留原本練習的句型和單字。\n" : '';
+            $prompt = <<<PROMPT
+你是英文老師。下面這句是學生拿來跟讀練習的英文句子，評估時被標為需要修改。
+{$lesson}
+原本英文：{$jpPlain}
+原本中文：{$tw}
+評估時寫的問題：{$reason}
+
+步驟：
+1. 先自己仔細檢查整句：文法、時態、介系詞、冠詞、搭配詞、用字是否自然、中文翻譯是否準確。評估寫的問題只是參考，以你檢查的結果為準。
+2. 寫出真正的問題（problem）。
+3. 改成母語人士會說的自然句子，必須真的解決問題；原句其實沒問題就原樣回傳並在 problem 說明。
+4. 句子長度和難度跟原本差不多，保留原本要練的句型和單字。
+
+格式：
+- jp_html：修改後的英文句子，不要用任何 HTML 標籤。
+- jp_plain：跟 jp_html 一樣的純文字。
+- tw：修改後句子的中文翻譯。
+- problem、note 用繁體中文；note 20 字以內，說明改了什麼。
+
+只回傳 JSON：
+{"problem": "...", "jp_html": "...", "jp_plain": "...", "tw": "...", "note": "..."}
+PROMPT;
+            $res = $this->callGeminiApi($prompt);
+            $plain = trim(strip_tags((string)($res['jp_plain'] ?? $res['jp_html'] ?? '')));
+            if ($plain === '') throw new Exception('AI 沒有回傳修改後的句子');
+            return [
+                'jp_html' => htmlspecialchars($plain, ENT_QUOTES, 'UTF-8'),
+                'jp_plain' => $plain,
+                'tw' => trim((string)($res['tw'] ?? $tw)),
+                'note' => mb_substr(trim((string)($res['note'] ?? '')), 0, 60),
+                'problem' => mb_substr(trim((string)($res['problem'] ?? '')), 0, 120),
+                'ruby_ok' => true,
+            ];
+        }
+        $lesson = $lessonTitle !== '' ? "這句是「{$lessonTitle}」的練習句，修改後盡量保留原本練習的句型和單字。\n" : '';
+        $prompt = <<<PROMPT
+你是日文老師。下面這句是學生拿來跟讀練習的句子，評估時被標為需要修改。
+{$lesson}
+原本日文：{$jpPlain}
+原本中文：{$tw}
+評估時寫的問題：{$reason}
+
+步驟：
+1. 先自己仔細檢查整句：文法、助詞、接續（例如「〜ですが、しかし」重複轉折）、用字是否自然、中文翻譯是否準確。評估寫的問題只是參考，可能不完整或不準，以你檢查的結果為準。
+2. 寫出真正的問題（problem）。
+3. 改成日本人會說的自然句子。必須真的解決問題，不能只換標點或幾乎沒改；如果原句其實沒問題，就原樣回傳並在 problem 說明。
+4. 句子長度和難度跟原本差不多，保留原本要練的句型和單字。
+
+格式：
+- jp_html：所有漢字都逐字用 <ruby> 與 <rt> 標註平假名，一個漢字配一個 ruby 標籤，例如 `<ruby>漢<rt>かん</rt></ruby><ruby>字<rt>じ</rt></ruby>`；除了 ruby、rt 不要用其他標籤，標籤之間不要加空白。漢字要照「在這句裡的實際讀音」標，例如「来ます」的来讀き、「来ない」讀こ、「来る」讀く。
+- jp_plain：同一句的純文字，不加標籤，要跟 jp_html 拿掉 rt 後完全一樣。
+- tw：修改後句子的中文翻譯。
+- problem、note 用繁體中文；note 20 字以內，說明改了什麼。
+
+只回傳 JSON：
+{"problem": "...", "jp_html": "...", "jp_plain": "...", "tw": "...", "note": "..."}
+PROMPT;
+        // 以有假名的 jp_html 為準，純文字從它推出來（AI 常把純文字寫成「来ます」、標注寫成「きます」，兩邊對不上）
+        // 拿掉 rp（括號）和其他標籤；標注裡沒有日文就重問一次，還是不行才只存純文字
+        $rubyOk = false;
+        for ($attempt = 1; $attempt <= 2; $attempt++) {
+            $res = $this->callGeminiApi($prompt);
+            $plain = trim((string)($res['jp_plain'] ?? ''));
+            $raw = preg_replace('/<rp>.*?<\/rp>/us', '', (string)($res['jp_html'] ?? ''));
+            $html = preg_replace('/>\s+</u', '><', trim(strip_tags($raw, '<ruby><rt>')));
+            $fromHtml = trim(strip_tags(preg_replace('/<rt>.*?<\/rt>/us', '', $html)));
+            if ($fromHtml !== '' && preg_match('/[\p{Han}\p{Hiragana}\p{Katakana}]/u', $fromHtml)) {
+                $plain = $fromHtml;
+                $rubyOk = true;
+                break;
+            }
+            if ($plain === '') throw new Exception('AI 沒有回傳修改後的句子');
+        }
+        if ($rubyOk) $html = self::fixKuruReading($html);
+        else $html = htmlspecialchars($plain, ENT_QUOTES, 'UTF-8');
+        return [
+            'jp_html' => $html,
+            'jp_plain' => $plain,
+            'tw' => trim((string)($res['tw'] ?? $tw)),
+            'note' => mb_substr(trim((string)($res['note'] ?? '')), 0, 60),
+            'problem' => mb_substr(trim((string)($res['problem'] ?? '')), 0, 120),
+            'ruby_ok' => $rubyOk,
+        ];
+    }
+
+    /**
+     * 修正「来る」變化時的假名：AI 常一律標「く」。依後面接的字改成 き／く／こ。
+     * 只處理單字「来」（来年、来週等複合詞讀「らい」，標注是整個詞或另外標，不會被這裡改到）
+     */
+    public static function fixKuruReading($html) {
+        return preg_replace_callback('/<ruby>来<rt>([^<]*)<\/rt><\/ruby>(\S{0,3})/u', function ($m) {
+            $next = $m[2];
+            if (in_array($m[1], ['らい'], true)) return $m[0];
+            if (preg_match('/^(ます|まし|ませ|て|た|たい|ちゃ|すぎ|なさい|ながら)/u', $next)) $r = 'き';
+            elseif (preg_match('/^(ない|なか|なく|よう|られ|させ|い$|い[。、！？])/u', $next)) $r = 'こ';
+            elseif (preg_match('/^(る|れ)/u', $next)) $r = 'く';
+            else return $m[0];
+            return "<ruby>来<rt>{$r}</rt></ruby>{$next}";
+        }, (string)$html);
+    }
+
+    /**
+     * 判斷每句練的是哪一種動詞變化。$sentences: [id => 日文]；$forms: [key => 說明]
+     * 回傳 [id => form key]
+     */
+    public function classifyVerbForms(array $sentences, array $forms) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $fLines = [];
+        foreach ($forms as $k => $label) $fLines[] = "{$k}: {$label}";
+        $sLines = [];
+        foreach ($sentences as $id => $t) $sLines[] = "{$id}: {$t}";
+        $fText = implode("\n", $fLines);
+        $sText = implode("\n", $sLines);
+        $count = count($sentences);
+        $prompt = <<<PROMPT
+你是日文老師。學生做了一批練「動詞變化語感」的句子，請判斷每一句主要在練哪一種動詞變化，分到下面的類別。
+
+【類別】(代號: 說明)
+{$fText}
+
+判斷規則：
+1. 看句子的「練習重點」，也就是句尾或主要句型用的是哪個變化形。例如「窓を開けてください」是 te_request；「日本語を話すことができます」是 dict；「ここで写真を撮らないでください」是 nai。
+2. 一句有好幾個變化時，選句型重點的那個（通常是句尾）。
+3. 只是一般的「〜ます」「〜ました」陳述句（例如「毎日学校へ行きます」），這是課本本身的句子，選 none；masu 只給「〜ませんか」「〜ましょう」「〜たいです」「〜ながら」這類用ます形接句型的。
+4. 拿不準是不是刻意練變化的，選 none（留在原課比搬錯好）。
+5. 句子裡沒有動詞，或明顯不是在練動詞變化（例如名詞句、形容詞句），選 none。
+
+【句子】(編號: 日文)
+{$sText}
+
+只回傳 JSON：
+{"items": [{"id": 句子編號, "form": "類別代號"}]}
+一共 {$count} 句，items 必須剛好 {$count} 筆，不要漏。
+PROMPT;
+        $res = $this->callGeminiApi($prompt);
+        $out = [];
+        foreach (($res['items'] ?? []) as $row) {
+            $id = (int)($row['id'] ?? 0);
+            $form = (string)($row['form'] ?? '');
+            if (isset($sentences[$id]) && isset($forms[$form])) $out[$id] = $form;
+        }
+        return $out;
+    }
+
+    /**
+     * 句庫健檢：請 AI 判斷每一句用到課本單字表的哪些單字（動詞、形容詞變化後也算）
+     * $sentences: [句子id => 日文]，$vocab: [單字id => "單字（讀音）意思"]
+     * 回傳 [句子id => [單字id, ...]]
+     */
+    public function tagSentenceVocab(array $sentences, array $vocab) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $vLines = [];
+        foreach ($vocab as $id => $w) $vLines[] = "{$id}: {$w}";
+        $sLines = [];
+        foreach ($sentences as $id => $t) $sLines[] = "{$id}: {$t}";
+        $vText = implode("\n", $vLines);
+        $sText = implode("\n", $sLines);
+        $L = $this->libLang();
+        $rules = $L['en']
+            ? "1. 動詞、名詞、形容詞變化後也算用到（例如單字 go，句子裡是 went、going、goes 都算；child 和 children 算同一個）。\n2. 片語要整個片語都出現才算（例如 look after）。\n3. 只是字面上剛好包含、但意思不同的不算（例如單字 car，句子裡的 careful 不算）。"
+            : "1. 動詞、形容詞變化後也算用到（例如單字「書きます」，句子裡是「書いて」「書かない」都算）。\n2. 寫成漢字或假名都算（「季節」和「きせつ」是同一個單字）。\n3. 單字表裡的「-時間」「-か月(間)」這類接尾詞，句子裡有「3時間」「2か月」就算。\n4. 只是字面上剛好包含、但意思不同的不算（例如單字「年」(期間)，句子裡的「去年」不算）。\n5. 助詞、只有一個假名的項目（と、が）照意思判斷。";
+        $prompt = <<<PROMPT
+你是{$L['name']}老師。下面是一課的【單字表】和【句子】，請判斷每一句用到了單字表裡的哪些單字。
+
+判斷規則：
+{$rules}
+
+【單字表】(編號: 單字)
+{$vText}
+
+【句子】(編號: 句子)
+{$sText}
+
+只回傳 JSON，不要說明：
+{"tags": [{"sentence_id": 句子編號, "vocab_ids": [用到的單字編號]}]}
+沒用到任何單字的句子 vocab_ids 給空陣列。
+PROMPT;
+        $res = $this->callGeminiApi($prompt);
+        $out = [];
+        foreach (($res['tags'] ?? []) as $row) {
+            $sid = (int)($row['sentence_id'] ?? 0);
+            if (!isset($sentences[$sid])) continue;
+            $out[$sid] = array_values(array_filter(array_map('intval', (array)($row['vocab_ids'] ?? [])), fn($id) => isset($vocab[$id])));
+        }
+        return $out;
+    }
+
     private function callGeminiApi($prompt, $extraParts = []) {
         $url = "https://generativelanguage.googleapis.com/v1beta/models/{$this->model}:generateContent?key=" . $this->apiKey;
         // $extraParts 可附加圖片等內容 (例如 ["inlineData" => [...]])，排在文字提示之後
@@ -631,50 +1065,66 @@ PROMPT;
             "generationConfig" => ["responseMimeType" => "application/json"]
         ];
 
-        $ch = curl_init($url);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_POST, true);
-        curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
-        curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
-        
-        // 略過 SSL 憑證驗證
-        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-        curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
-        
-        // 設定連線超時 (附圖片時需要較長時間)
-        curl_setopt($ch, CURLOPT_TIMEOUT, empty($extraParts) ? 90 : 150);
-        
-        $response = curl_exec($ch);
-        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        $curlError = curl_error($ch); 
-        curl_close($ch);
+        // AI 偶爾會回傳寫壞的 JSON（例如少了冒號、被截斷），先試著修，修不好就重新呼叫，最多 3 次
+        $lastError = '';
+        for ($attempt = 1; $attempt <= 3; $attempt++) {
+            $ch = curl_init($url);
+            curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+            curl_setopt($ch, CURLOPT_POST, true);
+            curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
+            curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
 
-        if ($response === false) {
-            throw new Exception("伺服器連線中斷 (cURL Error): " . $curlError);
-        }
+            // 略過 SSL 憑證驗證
+            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+            curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
 
-        if ($httpCode === 200) {
-            $responseData = json_decode($response, true);
-            if (isset($responseData['candidates'][0]['content']['parts'][0]['text'])) {
-                
-                $rawJson = $responseData['candidates'][0]['content']['parts'][0]['text'];
-                
-                // 🚀 新增防護罩：用正規表達式強制挖出大括號 {} 包圍的 JSON 區塊
-                if (preg_match('/\[[\s\S]*\]|\{[\s\S]*\}/', $rawJson, $matches)) {
-                    $rawJson = $matches[0];
-                }
+            // 設定連線超時 (附圖片時需要較長時間)
+            curl_setopt($ch, CURLOPT_TIMEOUT, empty($extraParts) ? 90 : 150);
 
-                $result = json_decode($rawJson, true);
-                
-                if (json_last_error() === JSON_ERROR_NONE) {
-                    return $result;
-                }
-                
-                throw new Exception("JSON 格式錯誤：" . json_last_error_msg() . "。AI 回傳內容：" . htmlspecialchars($rawJson));
+            $response = curl_exec($ch);
+            $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $curlError = curl_error($ch);
+            curl_close($ch);
+
+            if ($response === false) {
+                throw new Exception("伺服器連線中斷 (cURL Error): " . $curlError);
             }
+
+            $responseData = $httpCode === 200 ? json_decode($response, true) : null;
+            if (!isset($responseData['candidates'][0]['content']['parts'][0]['text'])) {
+                // 伺服器忙碌（429/5xx）就稍等再試，其他錯誤直接回報
+                if (in_array($httpCode, [429, 500, 502, 503, 504], true) && $attempt < 3) { sleep(2 * $attempt); continue; }
+                throw new Exception("API 呼叫失敗 (HTTP {$httpCode})。伺服器回應：" . $response);
+            }
+
+            $rawJson = $responseData['candidates'][0]['content']['parts'][0]['text'];
+
+            // 用正規表達式挖出大括號 {} 包圍的 JSON 區塊
+            if (preg_match('/\[[\s\S]*\]|\{[\s\S]*\}/', $rawJson, $matches)) {
+                $rawJson = $matches[0];
+            }
+
+            $result = json_decode($rawJson, true);
+            if (json_last_error() === JSON_ERROR_NONE) return $result;
+
+            $repaired = self::repairJson($rawJson);
+            $result = json_decode($repaired, true);
+            if (json_last_error() === JSON_ERROR_NONE) return $result;
+
+            $lastError = json_last_error_msg();
+            $finish = $responseData['candidates'][0]['finishReason'] ?? '';
+            if ($finish === 'MAX_TOKENS') $lastError .= '（回覆太長被截斷，可以減少句數或單字再試）';
         }
-        
-        throw new Exception("API 呼叫失敗 (HTTP {$httpCode})。伺服器回應：" . $response);
+
+        throw new Exception("AI 連續 3 次回傳的格式都有問題（{$lastError}），請再按一次生成。如果一直發生，可以減少這次的句數或單字。");
+    }
+
+    // 修正 AI 常見的 JSON 小錯：鍵後面的冒號寫成 >（"jp_html"><ruby>…）、陣列或物件結尾多一個逗號
+    private static function repairJson($json) {
+        $json = preg_replace('/"(jp_html|jp_plain|tw|pattern|translated_jp_html|translated_jp_plain|translated_tw|original_input|pattern_formula|grammar_point)">\s*(?!")/u', '"$1": "', $json);
+        $json = preg_replace('/"(jp_html|jp_plain|tw|pattern|words|translated_jp_html|translated_jp_plain|translated_tw|original_input|pattern_formula|grammar_point)"\s*(?=["\[])/u', '"$1": ', $json);
+        $json = preg_replace('/,\s*([\]}])/u', '$1', $json);
+        return $json;
     }
 
     /**

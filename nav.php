@@ -19,6 +19,7 @@ $navLinks = [
     'waitlist.php'      => '待歸檔清單',
     'index.php'         => '逐句特訓',
     'review.php'        => '智能複習',
+    'analysis.php'      => '弱點分析',
     'drill.php'         => '主題特訓',
     'reading.php'       => '書籍閱讀',
     'vocab_manager.php' => '單字管理',
@@ -27,7 +28,7 @@ $navLinks = [
     'mock_test.php'     => '模擬考',
 ];
 // 編輯模擬考時，導航列仍標在「模擬考」
-$navActive = $navCurrent === 'mock_editor.php' ? 'mock_test.php' : $navCurrent;
+$navActive = ['mock_editor.php' => 'mock_test.php', 'library_check.php' => 'textbook.php'][$navCurrent] ?? $navCurrent;
 
 // 切換語言時保留目前頁面的網址參數（例如選好的課程）
 $navQuery = $_GET;

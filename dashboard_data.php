@@ -2,7 +2,18 @@
 // dashboard_data.php
 require_once 'db.php';
 $config = require 'config.php';
-require_once 'AiService.php'; 
+require_once 'AiService.php';
+require_once 'library_check_lib.php';
+require_once 'waitlist_pack.php';
+
+// 句庫健檢或句子管理的任務卡送來補句時帶的課程 ID：必須是目前語言的課，否則回傳 0
+function returnLessonId(PDO $pdo, $id) {
+    $id = (int)$id;
+    if ($id <= 0) return 0;
+    $st = $pdo->prepare("SELECT id FROM lessons WHERE id = ? AND target_lang = ?");
+    $st->execute([$id, CURRENT_LANG]);
+    return (int)$st->fetchColumn();
+} 
 
 // 型態安全防護網
 function safeString($value) {
@@ -183,6 +194,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             throw new Exception("請至少保留一句要存入的句子！");
         }
 
+        // 每句沒有自己的 words（舊格式）時，記下這一組 AI 標的已用單字，打包歸檔時用來標記句子用到哪些課本單字
+        $batchUsedWords = safeParseJsonArray($_POST['used_words_json'] ?? '[]');
+        foreach ($finalPracticeArray as &$fp) {
+            if (empty($fp['words']) && $batchUsedWords) $fp['batch_words'] = array_values($batchUsedWords);
+        }
+        unset($fp);
+
         $practiceSentencesJsonToSave = json_encode($finalPracticeArray, JSON_UNESCAPED_UNICODE);
 
         // 1. 儲存至候補清單 (改用處理過的新變數 $mainJpHtml 等)
@@ -193,6 +211,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             $mainTw, $patternFormula, $grammarPoint,
             $practiceSentencesJsonToSave
         ]);
+        $newWaitlistId = (int)$pdo->lastInsertId();
 
         // 2. 更新單字金庫 (Vocabulary Bank) - 雙重打撈
         $usedWords = safeParseJsonArray($_POST['used_words_json'] ?? '[]');
@@ -227,7 +246,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             }
         }
 
+        // 從句庫健檢來的補句：直接打包進那一課，再回句庫健檢補下一批
+        $returnLesson = returnLessonId($pdo, $_POST['return_lesson'] ?? 0);
+        $packed = $returnLesson ? packWaitlistItems($pdo, [$newWaitlistId], $returnLesson) : 0;
+
         $pdo->commit();
+        if ($returnLesson && $packed) {
+            $n = count($finalPracticeArray) + 1;
+            if (($_POST['return_to'] ?? '') === 'analysis') {
+                header('Location: analysis.php?' . http_build_query(['msg' => "已把 {$n} 句放進這一課。"]));
+            } elseif (($_POST['return_to'] ?? '') === 'manager') {
+                // 從句子管理的 AI 報告任務卡來的：回報告，並把這張任務卡標成完成
+                $q = ['msg' => "已把 {$n} 句放進這一課。", 'task_done' => mb_substr((string)($_POST['return_task'] ?? ''), 0, 40)];
+                header('Location: audio_manager.php?' . http_build_query($q));
+            } else {
+                header('Location: library_check.php?tab=coverage&lesson=' . $returnLesson . '&packed=' . $n);
+            }
+            exit;
+        }
         $successMessage = "資料已成功歸檔至候補清單，涵蓋與遺珠單字皆已同步存入金庫。";
     } catch (Exception $e) {
         $pdo->rollBack();
@@ -298,6 +334,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         $resultData['source_plan'] = $plan;
         $resultData['source_vocab_text'] = $vocabText;
         $resultData['source_context'] = $context;
+        $resultData['return_lesson'] = returnLessonId($pdo, $_POST['return_lesson'] ?? 0);
+        $resultData['return_to'] = in_array($_POST['return_to'] ?? '', ['manager', 'analysis'], true) ? $_POST['return_to'] : '';
+        $resultData['return_task'] = mb_substr((string)($_POST['return_task'] ?? ''), 0, 40);
         $resultData['source_count'] = empty($plan) ? $generateCount : array_sum(array_column($plan, 'count'));
     } catch (Exception $e) {
         $errorMessage = "課本一鍵生成失敗：" . $e->getMessage();

@@ -43,6 +43,73 @@
         .goal-stats { font-size: 0.85rem; color: var(--text-muted); font-weight: 600; }
         .goal-progress-track { width: 100%; height: 10px; background: var(--light-bg-1); border-radius: 6px; overflow: hidden; }
         .goal-progress-fill { height: 100%; background: linear-gradient(90deg, var(--primary-color), var(--btn-easy)); border-radius: 6px; transition: width 1s ease-in-out; }
+        /* 600 小時計畫圖表 */
+        .sp-stage-now { margin-top: 12px; padding: 10px 12px; background: var(--light-bg-2); border: 1px solid var(--border-color); border-radius: 6px; font-size: 0.85rem; line-height: 1.6; }
+        .sp-stage-now .lvl { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 4px; background: var(--badge-bg); color: var(--primary-color); font-size: 0.72rem; font-weight: 600; }
+        .sp-stage-now .next { color: var(--text-muted); font-size: 0.8rem; }
+        .sp-sent { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border-color); display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+        .sp-sent span { color: var(--text-muted); font-size: 0.8rem; }
+        .sp-sent a { margin-left: auto; color: var(--primary-color); font-size: 0.8rem; text-decoration: none; font-weight: 600; }
+        .sp-stage-track { position: relative; height: 6px; background: var(--light-bg-1); border-radius: 3px; margin: 8px 0 4px; overflow: hidden; }
+        .sp-stage-track div { height: 100%; background: var(--primary-color); border-radius: 3px; }
+        .sp-stack-wrap { position: relative; }
+        .sp-mark { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--text-muted); border-radius: 1px; pointer-events: none; opacity: 0.6; }
+        .sp-mark.passed { background: var(--text-main); opacity: 0.9; }
+        .sp-stages { margin-top: 12px; font-size: 0.85rem; }
+        .sp-stages summary { cursor: pointer; color: var(--primary-color); font-weight: 600; user-select: none; }
+        #spStages { margin-top: 10px; border-left: 2px solid var(--border-color); margin-left: 6px; }
+        .sp-st { position: relative; padding: 0 0 12px 18px; color: var(--text-muted); }
+        .sp-st::before { content: ''; position: absolute; left: -7px; top: 3px; width: 12px; height: 12px; border-radius: 50%; background: var(--card-bg); border: 2px solid var(--border-color); box-sizing: border-box; }
+        .sp-st.done::before { background: var(--success-color); border-color: var(--success-color); }
+        .sp-st.now::before { background: var(--primary-color); border-color: var(--primary-color); box-shadow: 0 0 0 4px var(--badge-bg); }
+        .sp-st-head { font-weight: 600; color: var(--text-main); }
+        .sp-st.later .sp-st-head { color: var(--text-muted); }
+        .sp-st-head small { font-weight: 500; color: var(--text-muted); margin-left: 6px; }
+        .sp-st ul { margin: 4px 0 0; padding-left: 18px; line-height: 1.6; }
+        .sp-st.done ul, .sp-st.now ul { color: var(--text-main); }
+        .sp-st .tag { display: inline-block; margin-left: 6px; font-size: 0.7rem; padding: 0 6px; border-radius: 4px; font-weight: 600; }
+        .sp-st.now .tag { background: var(--badge-bg); color: var(--primary-color); }
+        .sp-st .tag.exam { background: rgba(255,171,0,0.15); color: var(--warn-color, #ffab00); }
+        .sp-stage-note { font-size: 0.75rem; color: var(--text-muted); line-height: 1.6; margin-top: 4px; }
+        #studyPanel { position: relative; }
+        .sp-hero { display: flex; align-items: baseline; gap: 6px; margin: 2px 0 10px; }
+        .sp-big { font-size: 2rem; font-weight: 800; color: var(--text-main); line-height: 1; font-variant-numeric: tabular-nums; }
+        .sp-unit { font-size: 0.9rem; color: var(--text-muted); font-weight: 600; }
+        .sp-stack { position: relative; display: flex; gap: 2px; height: 14px; background: var(--light-bg-1); border-radius: 4px; overflow: hidden; }
+        .sp-seg { height: 100%; cursor: pointer; }
+        .sp-seg:last-of-type { border-radius: 0 4px 4px 0; }
+        .sp-tick { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--card-bg); opacity: 0.8; pointer-events: none; }
+        .sp-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 8px; font-size: 0.78rem; color: var(--text-muted); }
+        .sp-legend i, .sp-tip-row i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; vertical-align: 0; }
+        .sp-legend b { color: var(--text-main); font-weight: 600; }
+        .sp-pace { margin-top: 10px; font-size: 0.85rem; color: var(--text-muted); line-height: 1.6; }
+        .sp-pace strong { color: var(--text-main); }
+        .sp-section-title { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px; margin: 18px 0 8px; font-size: 0.85rem; font-weight: 600; color: var(--text-main); }
+        .sp-streak, .sp-week { font-size: 0.78rem; color: var(--text-muted); font-weight: 500; }
+        .sp-heat { display: grid; grid-template-columns: repeat(26, minmax(0, 1fr)); gap: 3px; }
+        .sp-col { min-width: 0; display: grid; grid-template-rows: 14px repeat(7, auto); gap: 3px; }
+        .sp-month { width: 0; font-size: 0.65rem; color: var(--text-muted); white-space: nowrap; overflow: visible; line-height: 14px; }
+        .sp-heat i, .sp-heat-scale i { display: block; aspect-ratio: 1; border-radius: 2px; cursor: pointer; }
+        .sp-heat i.future { background: transparent; cursor: default; }
+        .sp-heat i.today { outline: 1px solid var(--text-main); outline-offset: 1px; }
+        .h0 { background: var(--light-bg-1); }
+        .h1 { background: #1757ac; } .h2 { background: #2370cd; } .h3 { background: #519ced; } .h4 { background: #9dc8f7; }
+        .sp-heat-scale { display: flex; align-items: center; justify-content: flex-end; gap: 3px; margin-top: 6px; font-size: 0.7rem; color: var(--text-muted); }
+        .sp-heat-scale i { width: 10px; cursor: default; }
+        .sp-heat-scale span { margin: 0 3px; }
+        .sp-bars { display: grid; grid-template-columns: repeat(14, minmax(0, 1fr)); gap: 4px; height: 110px; padding-top: 14px; }
+        .sp-bar { display: flex; flex-direction: column; cursor: pointer; min-width: 0; }
+        .sp-bar-plot { flex: 1; position: relative; display: flex; align-items: flex-end; border-bottom: 1px solid var(--border-color); }
+        .sp-bar-fill { width: 100%; display: flex; flex-direction: column; gap: 2px; border-radius: 4px 4px 0 0; overflow: hidden; }
+        .sp-bar-fill div { min-height: 2px; }
+        .sp-bar-val { position: absolute; left: 0; right: 0; text-align: center; font-size: 0.62rem; color: var(--text-muted); margin-bottom: 2px; }
+        .sp-bar-lbl { text-align: center; font-size: 0.65rem; color: var(--text-muted); margin-top: 4px; white-space: nowrap; }
+        .sp-bar-lbl.today { color: var(--text-main); font-weight: 700; }
+        .sp-tip { position: absolute; z-index: 20; background: #2c2c2c; border: 1px solid var(--border-color); border-radius: 6px; padding: 8px 10px; font-size: 0.78rem; color: var(--text-main); box-shadow: 0 4px 12px rgba(0,0,0,0.4); pointer-events: none; min-width: 120px; }
+        .sp-tip-date { color: var(--text-muted); margin-bottom: 2px; }
+        .sp-tip-total { font-weight: 700; margin-bottom: 4px; }
+        .sp-tip-row { display: flex; align-items: center; gap: 2px; }
+        .sp-tip-row b { margin-left: auto; padding-left: 12px; font-weight: 600; }
         .mission-panel { display: flex; gap: 12px; margin-bottom: 24px; flex-wrap: wrap; }
         .mission-box { flex: 1; min-width: 150px; background: var(--card-bg); border: 1px solid var(--border-color); padding: 12px 16px; border-radius: 6px; box-shadow: 0 1px 3px rgba(0,0,0,0.03); transition: border-color 0.3s; }
         .mission-label { display: flex; justify-content: space-between; font-size: 0.85rem; font-weight: 600; color: var(--text-muted); margin-bottom: 8px; }
@@ -201,21 +268,50 @@
 
     <div class="container">
         
-        <div class="goal-panel">
+        <div class="goal-panel" id="studyPanel">
             <div class="goal-header">
-                <span class="goal-title">長期目標：語言 600 小時精通計畫</span>
-                <span class="goal-stats"><?= $overallTotalHours ?> / 600.0 小時 (<?= $progressPercent ?>%)</span>
+                <span class="goal-title">600 小時計畫</span>
+                <span class="goal-stats"><?= $progressPercent ?>%</span>
             </div>
-            <div class="goal-progress-track">
-                <div class="goal-progress-fill" style="width: <?= $progressPercent ?>%;"></div>
+            <div class="sp-hero">
+                <span class="sp-big"><?= number_format($overallTotalHoursRaw ?? 0, 1) ?></span>
+                <span class="sp-unit">/ 600 小時</span>
             </div>
-            <div style="display: flex; justify-content: space-between; margin-top: 10px; font-size: 0.8rem; color: var(--text-muted); font-weight: 600; flex-wrap: wrap; gap: 8px;">
-                <span>聽力: <?= $listenTotalHours ?? 0 ?>h</span>
-                <span>口說: <?= $speakTotalHours ?? 0 ?>h</span>
-                <span>輸出: <?= $outputTotalHours ?? 0 ?>h</span>
-                <span>FSI: <?= $fsiTotalHours ?? 0 ?>h</span>
-                <span style="color: var(--primary-color); width: 100%; margin-top: 4px;">距離達標剩餘：<?= $remainingHours ?? 0 ?> 小時</span>
+            <?php if (!empty($studyChart)): ?>
+            <div class="sp-stack-wrap"><div class="sp-stack" id="spStack" role="img" aria-label="各模式時數佔 600 小時的比例"></div></div>
+            <div class="sp-legend" id="spLegend"></div>
+            <div class="sp-stage-now" id="spStageNow"></div>
+            <div class="sp-pace">
+                <?php if ($avgDailyMin > 0): ?>
+                    最近 30 天平均每天 <strong><?= $avgDailyMin ?> 分鐘</strong><?php if ($etaDate): ?>，照這個速度 <strong><?= date('Y 年 n', strtotime($etaDate . '-01')) ?> 月</strong>達標<?php endif; ?>。
+                <?php else: ?>
+                    最近 30 天還沒有學習紀錄，從今天開始累積吧。
+                <?php endif; ?>
             </div>
+
+            <details class="sp-stages">
+                <summary>600 小時的能力階段</summary>
+                <div id="spStages"></div>
+                <div class="sp-stage-note"><?= CURRENT_LANG === 'ja' ? '時數參考舊制 JLPT 的建議學習時數（4 級約 150 小時、3 級約 300 小時、2 級約 600 小時，含上課）。這裡只算系統裡的練習時間，加上學校的課，實際程度通常會比這裡更前面；這是方向，不是測驗結果。' : '階段是依練習時數估的方向，不是測驗結果；實際程度也會受上課和其他輸入影響。' ?></div>
+            </details>
+
+            <div class="sp-section-title">
+                <span>最近半年每天的學習時間</span>
+                <span class="sp-streak" id="spStreak"></span>
+            </div>
+            <div class="sp-heat-wrap">
+                <div class="sp-heat" id="spHeat"></div>
+                <div class="sp-heat-scale"><span>少</span><i class="h0"></i><i class="h1"></i><i class="h2"></i><i class="h3"></i><i class="h4"></i><span>多</span></div>
+            </div>
+
+            <div class="sp-section-title">
+                <span>最近 14 天</span>
+                <span class="sp-week" id="spWeek"></span>
+            </div>
+            <div class="sp-bars" id="spBars"></div>
+            <div class="sp-tip" id="spTip" hidden></div>
+            <script>window.STUDY_CHART = <?= json_encode($studyChart, JSON_UNESCAPED_UNICODE) ?>;</script>
+            <?php endif; ?>
         </div>
 
         <div class="mission-panel">
@@ -532,6 +628,7 @@
         }
     </script>
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <script src="study_chart.js?v=<?= time() ?>"></script>
     <script src="review.js?v=<?= time() ?>"></script>
 </body>
 </html>

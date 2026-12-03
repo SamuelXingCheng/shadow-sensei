@@ -71,7 +71,8 @@ try {
     $rows = $pdo->query("
         SELECT l.id,
             (SELECT COUNT(*) FROM lesson_vocab v WHERE v.lesson_id = l.id) AS vc,
-            (SELECT COUNT(*) FROM lesson_grammar g WHERE g.lesson_id = l.id) AS gc
+            (SELECT COUNT(*) FROM lesson_grammar g WHERE g.lesson_id = l.id) AS gc,
+            (SELECT COUNT(*) FROM sentences s WHERE s.lesson_id = l.id) AS sc
         FROM lessons l
     ")->fetchAll();
     foreach ($rows as $r) $lessonCounts[(int)$r['id']] = $r;
@@ -177,7 +178,7 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
         <?php if ($dbError): ?><div class="alert alert-error"><?= h($dbError) ?></div><?php endif; ?>
 
         <div class="card">
-            <h2 class="card-header">選擇課本與課程</h2>
+            <h2 class="card-header" style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">選擇課本與課程 <a href="library_check.php" style="font-size: 0.85rem; font-weight: 600; color: var(--primary-color); text-decoration: none;">句庫健檢 →</a></h2>
             <div class="flex-row" style="margin-bottom: 10px;">
                 <select class="input-control" style="flex: 1; min-width: 200px;" onchange="location.href = 'textbook.php?book=' + this.value">
                     <?php foreach ($textbooks as $t): ?>
@@ -185,7 +186,7 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
                     <?php endforeach; ?>
                     <option value="0" <?= $bookId === 0 ? 'selected' : '' ?>>未指定課本（以前建立的課程）</option>
                 </select>
-                <?php if ($bookId > 0): ?><button type="button" class="btn btn-secondary" onclick="renameTextbook()">改名</button><?php endif; ?>
+                <?php if ($bookId > 0): ?><button type="button" class="btn btn-secondary" onclick="renameTextbook()">改名</button><button type="button" class="btn btn-secondary" style="color: #ff8f73;" onclick="deleteTextbook()">刪除</button><?php endif; ?>
                 <button type="button" class="btn btn-secondary" onclick="createTextbook()">＋ 新增課本</button>
             </div>
             <div class="flex-row">
@@ -193,14 +194,21 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
                     <option value=""><?= $bookLessons ? '-- 請選擇課程 --' : '-- 這本課本還沒有課程 --' ?></option>
                     <?php foreach ($bookLessons as $l):
                         $c = $lessonCounts[(int)$l['id']] ?? null;
-                        $countText = ($c && ($c['vc'] || $c['gc'])) ? "（單字 {$c['vc']}、句型 {$c['gc']}）" : '';
+                        $countParts = [];
+                        if ($c && $c['vc']) $countParts[] = "單字 {$c['vc']}";
+                        if ($c && $c['gc']) $countParts[] = "句型 {$c['gc']}";
+                        $countParts[] = '句子 ' . (int)($c['sc'] ?? 0);
+                        $countText = '（' . implode('、', $countParts) . '）';
                     ?>
                         <option value="<?= (int)$l['id'] ?>" <?= $currentLesson && (int)$l['id'] === $lessonId ? 'selected' : '' ?>><?= h($l['title']) . $countText ?></option>
                     <?php endforeach; ?>
                 </select>
-                <?php if ($currentLesson): ?><button type="button" class="btn btn-secondary" onclick="renameLesson()">改名</button><?php endif; ?>
+                <?php if ($currentLesson): ?><button type="button" class="btn btn-secondary" onclick="renameLesson()">改名</button><button type="button" class="btn btn-secondary" style="color: #ff8f73;" onclick="deleteLesson()">刪除</button><?php endif; ?>
                 <button type="button" class="btn btn-secondary" onclick="createLesson()">＋ 在這本新增課程</button>
             </div>
+            <?php if ($currentLesson): ?>
+            <div class="hint" style="margin: 12px 0 0;">這一課有 <?= (int)($lessonCounts[$lessonId]['sc'] ?? 0) ?> 句。<a href="audio_manager.php?lesson=<?= (int)$lessonId ?>&amp;sort=lesson" style="color: var(--primary-color);">在句子管理查看、搬移 →</a></div>
+            <?php endif; ?>
             <?php if ($currentLesson && !$dbError): ?>
             <div class="flex-row hint" style="margin: 12px 0 0;">
                 <span>這一課屬於：</span>
@@ -370,6 +378,24 @@ function renameLesson() {
     post({ action: 'rename_lesson', lesson_id: LESSON_ID, title: title.trim() }).then(d => {
         if (!d.success) return alert(d.error);
         location.reload();
+    });
+}
+
+function deleteTextbook() {
+    if (!confirm(`刪除課本「${BOOK_TITLE}」？\n\n裡面的課程和句子都會保留，課程會移到「未指定課本」。`)) return;
+    post({ action: 'delete_textbook', textbook_id: BOOK_ID }).then(d => {
+        if (!d.success) return alert(d.error);
+        alert(`已刪除課本，${d.lessons} 個課程移到「未指定課本」。`);
+        location.href = 'textbook.php?book=0';
+    });
+}
+
+function deleteLesson() {
+    if (!confirm(`刪除課程「${LESSON_TITLE}」？\n\n・這一課的句子不會刪，會搬到「未指定課本」裡的「未分類」課程，複習進度保留\n・這一課的課本單字、句型和照片會一起刪除`)) return;
+    post({ action: 'delete_lesson', lesson_id: LESSON_ID }).then(d => {
+        if (!d.success) return alert(d.error);
+        if (d.moved) alert(`已刪除課程，${d.moved} 句搬到「未分類」。`);
+        location.href = 'textbook.php?book=' + BOOK_ID;
     });
 }
 

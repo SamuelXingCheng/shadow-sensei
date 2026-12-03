@@ -1,5 +1,7 @@
 <?php
 require_once 'db.php';
+require_once 'library_check_lib.php';
+require_once 'waitlist_pack.php';
 
 $successMessage = null;
 $errorMessage = null;
@@ -25,47 +27,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 
             if (!is_numeric($lessonId)) throw new Exception("無效的課程 ID。");
 
-            $sortQuery = $pdo->prepare("SELECT MAX(sort_order) FROM sentences WHERE lesson_id = ?");
-            $sortQuery->execute([$lessonId]);
-            $currentMaxSort = (int)$sortQuery->fetchColumn();
-
-            foreach ($selectedIds as $wid) {
-                $stmt = $pdo->prepare("SELECT * FROM waitlist WHERE id = ? AND status = 0 AND target_lang = ?");
-                $stmt->execute([$wid, CURRENT_LANG]);
-                $waitlistItem = $stmt->fetch();
-
-                if (!$waitlistItem) continue;
-
-                $aiExplanation = "【公式】" . $waitlistItem['pattern_formula'] . "\n" . $waitlistItem['grammar_point'];
-                $insertStmt = $pdo->prepare("INSERT INTO sentences (lesson_id, target_lang, jp_plain, jp_html, tw_translation, ai_explanation, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?)");
-
-                // 核心防護：判斷是否為「單字壓縮特訓」
-                $isVocabCompression = (strpos($waitlistItem['original_input'], '單字壓縮特訓') !== false);
-
-                // 若為一般句型，才將主句寫入資料庫
-                if (!$isVocabCompression) {
-                    $currentMaxSort += 10;
-                    $insertStmt->execute([
-                        $lessonId, CURRENT_LANG, $waitlistItem['translated_jp_plain'], $waitlistItem['translated_jp_html'],
-                        $waitlistItem['translated_tw'], $aiExplanation, $currentMaxSort
-                    ]);
-                }
-
-                // 處理衍生練習句
-                $practiceSentences = json_decode($waitlistItem['practice_sentences'], true);
-                if (is_array($practiceSentences)) {
-                    foreach ($practiceSentences as $ps) {
-                        $currentMaxSort += 10;
-                        $insertStmt->execute([
-                            $lessonId, CURRENT_LANG, $ps['jp_plain'], $ps['jp_html'],
-                            $ps['tw'], $aiExplanation, $currentMaxSort
-                        ]);
-                    }
-                }
-
-                $updateWaitlist = $pdo->prepare("UPDATE waitlist SET status = 1 WHERE id = ?");
-                $updateWaitlist->execute([$wid]);
-            }
+            packWaitlistItems($pdo, $selectedIds, (int)$lessonId);
 
             $pdo->commit();
             $successMessage = "成功打包了 " . count($selectedIds) . " 個句型包進入課程！";
@@ -76,16 +38,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     }
 }
 
-// 2. 撈取資料 (完全隔離)
+// 2. 刪除不要的候補項目（只刪還沒歸檔的）
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'delete') {
+    $ids = array_filter(array_map('intval', (array)($_POST['waitlist_ids'] ?? [])));
+    if (!$ids) {
+        $errorMessage = "請至少選擇一個要刪除的項目。";
+    } else {
+        $del = $pdo->prepare("DELETE FROM waitlist WHERE id = ? AND status = 0 AND target_lang = ?");
+        $n = 0;
+        foreach ($ids as $id) { $del->execute([$id, CURRENT_LANG]); $n += $del->rowCount(); }
+        $successMessage = "已刪除 {$n} 個候補項目。";
+    }
+}
+
+// 3. 撈取資料 (完全隔離)
 $stmtWl = $pdo->prepare("SELECT * FROM waitlist WHERE status = 0 AND target_lang = ? ORDER BY created_at DESC");
 $stmtWl->execute([CURRENT_LANG]);
 $waitlistItems = $stmtWl->fetchAll();
 $waitlistCount = count($waitlistItems);
 
-// 3. 撈取目標課程 (只抓取當前語言的課程)
-$stmtL = $pdo->prepare("SELECT * FROM lessons WHERE status = 1 AND target_lang = ? ORDER BY id ASC");
-$stmtL->execute([CURRENT_LANG]);
+// 4. 撈取目標課程 (只抓取當前語言的課程)
+// 有課本的課程依課本分組顯示，沒指定課本的放最後
+try {
+    $stmtL = $pdo->prepare("SELECT l.*, t.title AS book_title FROM lessons l LEFT JOIN textbooks t ON t.id = l.textbook_id WHERE l.status = 1 AND l.target_lang = ? ORDER BY l.textbook_id IS NULL, l.textbook_id, l.id");
+    $stmtL->execute([CURRENT_LANG]);
+} catch (PDOException $e) { // 還沒建課本資料表
+    $stmtL = $pdo->prepare("SELECT *, NULL AS book_title FROM lessons WHERE status = 1 AND target_lang = ? ORDER BY id ASC");
+    $stmtL->execute([CURRENT_LANG]);
+}
 $lessons = $stmtL->fetchAll();
+$lessonGroups = [];
+foreach ($lessons as $lesson) $lessonGroups[$lesson['book_title'] ?? '未指定課本'][] = $lesson;
 ?>
 <!DOCTYPE html>
 <html lang="zh-TW">
@@ -124,6 +107,8 @@ $lessons = $stmtL->fetchAll();
         .btn { padding: 10px 20px; background: var(--primary-color); color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: 600; transition: background 0.2s; display: inline-flex; align-items: center; justify-content: center; }
         .btn:hover { background: var(--primary-hover); }
         .btn-success { background: var(--success-color); }
+        .btn-danger-outline { background: transparent; color: #ff8f73; border: 1px solid var(--danger-color); }
+        .btn-danger-outline:hover { background: rgba(255, 86, 48, 0.15); }
         
         .waitlist-card { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 6px; padding: 20px; margin-bottom: 16px; display: flex; gap: 16px; transition: border-color 0.2s; }
         .waitlist-card:hover { border-color: var(--primary-color); }
@@ -180,7 +165,7 @@ $lessons = $stmtL->fetchAll();
 
         <?php if ($waitlistCount > 0): ?>
             <form method="POST" id="packForm">
-                <input type="hidden" name="action" value="pack">
+                <input type="hidden" name="action" value="pack" id="packAction">
                 
                 <div class="bulk-action-bar">
                     <div>
@@ -191,15 +176,20 @@ $lessons = $stmtL->fetchAll();
                     <div class="bulk-controls">
                         <select name="lesson_id" id="lessonSelect" required onchange="toggleNewLessonInput()">
                             <option value="">-- 選擇目標課程 --</option>
-                            <?php foreach ($lessons as $lesson): ?>
-                                <option value="<?= $lesson['id'] ?>"><?= htmlspecialchars($lesson['title']) ?></option>
+                            <?php foreach ($lessonGroups as $bookTitle => $group): ?>
+                                <optgroup label="<?= htmlspecialchars($bookTitle) ?>">
+                                <?php foreach ($group as $lesson): ?>
+                                    <option value="<?= $lesson['id'] ?>"><?= htmlspecialchars($lesson['title']) ?></option>
+                                <?php endforeach; ?>
+                                </optgroup>
                             <?php endforeach; ?>
                             <option value="new">+ 建立新課程</option>
                         </select>
                         
                         <input type="text" name="new_lesson_name" id="newLessonInput" placeholder="輸入新課程名稱" style="display: none;">
                         
-                        <button type="submit" class="btn btn-success" onclick="return confirm('確定要將選取的句型打包進課程嗎？');">打包歸檔</button>
+                        <button type="submit" class="btn btn-success" onclick="document.getElementById('packAction').value = 'pack'; return confirm('確定要將選取的句型打包進課程嗎？');">打包歸檔</button>
+                        <button type="submit" class="btn btn-danger-outline" formnovalidate onclick="return confirmDelete();">刪除勾選</button>
                     </div>
                 </div>
 
@@ -248,6 +238,26 @@ $lessons = $stmtL->fetchAll();
                     cb.checked = e.target.checked;
                 });
             });
+        }
+
+        // 從句庫健檢「送去補句」來的，預先選好那一課
+        (function () {
+            let target = null;
+            try { target = localStorage.getItem('waitlistTargetLesson'); } catch (e) {}
+            const select = document.getElementById('lessonSelect');
+            if (select && target && select.querySelector(`option[value="${target}"]`)) select.value = target;
+        })();
+        document.getElementById('lessonSelect')?.closest('form')?.addEventListener('submit', () => {
+            if (document.getElementById('packAction').value !== 'pack') return;
+            try { localStorage.removeItem('waitlistTargetLesson'); } catch (e) {}
+        });
+
+        function confirmDelete() {
+            const n = document.querySelectorAll('.item-checkbox:checked').length;
+            if (!n) { alert('請先勾選要刪除的項目。'); return false; }
+            if (!confirm(`確定刪除勾選的 ${n} 個項目？刪除後無法復原。`)) return false;
+            document.getElementById('packAction').value = 'delete';
+            return true;
         }
 
         function toggleNewLessonInput() {
