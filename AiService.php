@@ -640,6 +640,7 @@ PROMPT;
         foreach ($sentences as $id => $s) $sLines[] = "{$id}: {$s['jp']}｜{$s['tw']}｜已複習 {$s['reviews']} 次";
         $sText = implode("\n", $sLines);
         $info = $lessonInfo !== '' ? "【這一課的單字和句型】\n{$lessonInfo}\n" : '';
+        $count = count($sentences);
         $prompt = <<<PROMPT
 你是日文老師，學生是準備 JLPT 的台灣大學生，正在用跟讀和複習卡片練習下面這一課（{$lessonTitle}）的句子。
 請評估每一句「拿來反覆練習」的效益，幫學生把浪費時間的句子挑出來。
@@ -666,7 +667,7 @@ verdict 只能是：
 reason 用繁體中文，15 字以內，講重點。
 只回傳 JSON，不要說明：
 {"items": [{"id": 句子編號, "score": 1-5, "verdict": "keep|fix|delete", "reason": "理由", "dup_of": 0}]}
-每一句都要回傳。
+一共 {$count} 句，items 必須剛好 {$count} 筆，每個編號都要有，不要漏。
 PROMPT;
         $res = $this->callGeminiApi($prompt);
         $out = [];

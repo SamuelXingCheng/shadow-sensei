@@ -136,9 +136,14 @@ if ($action === 'ai_evaluate') {
 
         $ai = new AiService($config);
         $result = [];
-        // 句子多時分批，每批 80 句（重複只會在同一批裡比對）
-        foreach (array_chunk($smap, 80, true) as $chunk) {
+        // 句子多時分批，每批 40 句（重複只會在同一批裡比對）。AI 有時會漏回幾句，漏掉的再問一次，最多補 2 次
+        foreach (array_chunk($smap, 40, true) as $chunk) {
             $result += $ai->evaluateLessonSentences($chunk, $title, trim($info));
+            for ($retry = 0; $retry < 2; $retry++) {
+                $missing = array_diff_key($chunk, $result);
+                if (!$missing) break;
+                $result += $ai->evaluateLessonSentences($missing, $title, trim($info));
+            }
         }
         echo json_encode(['success' => true, 'lesson' => $lid, 'total' => count($smap), 'items' => $result, 'at' => date('Y-m-d H:i')], JSON_UNESCAPED_UNICODE);
     } catch (Exception $e) {
@@ -1066,7 +1071,8 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
                     row.querySelector('.actions').prepend(b);
                 }
             });
-            document.getElementById('aiSummary').innerText = `AI 評估（${data.at}）：建議刪除 ${del} 句、建議修改 ${fix} 句、${keep} 句可以留著。`;
+            const missing = rows.filter(r => !data.items[r.dataset.id]).length;
+            document.getElementById('aiSummary').innerText = `AI 評估（${data.at}）：建議刪除 ${del} 句、建議修改 ${fix} 句、${keep} 句可以留著。` + (missing ? `另有 ${missing} 句沒有評估結果（評估後才新增的句子，或 AI 漏掉），按「重新評估」補上。` : '');
             document.getElementById('aiBtn').innerText = '重新評估';
             document.getElementById('aiActions').style.display = (del || fix) ? 'flex' : 'none';
         }
