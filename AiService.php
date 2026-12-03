@@ -628,6 +628,63 @@ PROMPT;
      * $sentences: [句子id => 日文]，$vocab: [單字id => "單字（讀音）意思"]
      * 回傳 [句子id => [單字id, ...]]
      */
+    /**
+     * 評估一課的句子拿來練習值不值得：太簡單、不自然、離題、跟別句幾乎一樣的建議刪除。
+     * $sentences: [id => ['jp' => 日文, 'tw' => 中文, 'reviews' => 已複習次數]]
+     * $lessonInfo: 這一課的單字和句型（文字），可以是空字串
+     * 回傳 [id => ['score' => 1-5, 'verdict' => keep|fix|delete, 'reason' => 理由, 'dup_of' => 重複的句子編號或 0]]
+     */
+    public function evaluateLessonSentences(array $sentences, $lessonTitle, $lessonInfo = '') {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $sLines = [];
+        foreach ($sentences as $id => $s) $sLines[] = "{$id}: {$s['jp']}｜{$s['tw']}｜已複習 {$s['reviews']} 次";
+        $sText = implode("\n", $sLines);
+        $info = $lessonInfo !== '' ? "【這一課的單字和句型】\n{$lessonInfo}\n" : '';
+        $prompt = <<<PROMPT
+你是日文老師，學生是準備 JLPT 的台灣大學生，正在用跟讀和複習卡片練習下面這一課（{$lessonTitle}）的句子。
+請評估每一句「拿來反覆練習」的效益，幫學生把浪費時間的句子挑出來。
+
+{$info}
+【句子】(編號: 日文｜中文｜已複習次數)
+{$sText}
+
+評分（score 1–5）：
+5 = 很值得練：自然、實用，用到這一課的重點單字或句型
+3 = 普通
+1 = 沒什麼練習價值
+
+verdict 只能是：
+- "keep"：留著
+- "fix"：值得留但有問題（日文不自然或錯誤、中文翻譯不對），reason 寫要怎麼改
+- "delete"：建議刪除，例如：太短太簡單沒有練習點（只有一個單字、打招呼）、日文明顯錯誤難以修、跟這一課無關又太難、和另一句幾乎一樣（只換了一個名詞、句型和用字都相同）
+
+重複的判斷：
+- 兩句意思和句型幾乎相同時，只建議刪掉其中一句，dup_of 填保留的那句編號
+- 保留已複習次數多、比較自然的那句
+- 同一個句型換不同單字是正常的練習，不算重複；只有連單字和語境都差不多才算
+
+reason 用繁體中文，15 字以內，講重點。
+只回傳 JSON，不要說明：
+{"items": [{"id": 句子編號, "score": 1-5, "verdict": "keep|fix|delete", "reason": "理由", "dup_of": 0}]}
+每一句都要回傳。
+PROMPT;
+        $res = $this->callGeminiApi($prompt);
+        $out = [];
+        foreach (($res['items'] ?? []) as $row) {
+            $id = (int)($row['id'] ?? 0);
+            if (!isset($sentences[$id])) continue;
+            $verdict = in_array($row['verdict'] ?? '', ['keep', 'fix', 'delete'], true) ? $row['verdict'] : 'keep';
+            $dup = (int)($row['dup_of'] ?? 0);
+            $out[$id] = [
+                'score' => max(1, min(5, (int)($row['score'] ?? 3))),
+                'verdict' => $verdict,
+                'reason' => mb_substr(trim((string)($row['reason'] ?? '')), 0, 60),
+                'dup_of' => ($dup !== $id && isset($sentences[$dup])) ? $dup : 0,
+            ];
+        }
+        return $out;
+    }
+
     public function tagSentenceVocab(array $sentences, array $vocab) {
         if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
         $vLines = [];

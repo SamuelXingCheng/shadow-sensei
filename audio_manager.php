@@ -68,6 +68,56 @@ if ($action === 'edit') {
     exit;
 }
 
+// 3b. 請 AI 評估一課的句子值不值得練（AJAX）
+if ($action === 'ai_evaluate') {
+    header('Content-Type: application/json; charset=utf-8');
+    try {
+        require_once 'AiService.php';
+        $lid = intval($_POST['lesson_id'] ?? 0);
+        $st = $pdo->prepare("SELECT title FROM lessons WHERE id = ? AND target_lang = ?");
+        $st->execute([$lid, CURRENT_LANG]);
+        $title = $st->fetchColumn();
+        if ($title === false) throw new Exception('找不到這一課');
+
+        // 已複習次數：有作答紀錄表就用它，沒有就用 user_progress 的連續答對次數
+        $reviewSql = "(SELECT COUNT(*) FROM review_logs rl WHERE rl.sentence_id = s.id AND rl.user_id = ?)";
+        try { $pdo->query("SELECT 1 FROM review_logs LIMIT 1"); }
+        catch (PDOException $e) { $reviewSql = "(SELECT COALESCE(SUM(up.repetitions), 0) FROM user_progress up WHERE up.sentence_id = s.id AND up.user_id = ?)"; }
+        $ss = $pdo->prepare("SELECT s.id, s.jp_plain, s.tw_translation, {$reviewSql} AS reviews
+            FROM sentences s WHERE s.lesson_id = ? AND s.target_lang = ? AND s.jp_plain <> '' ORDER BY s.sort_order, s.id");
+        $ss->execute([CURRENT_USER_ID, $lid, CURRENT_LANG]);
+        $smap = [];
+        foreach ($ss->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $smap[(int)$r['id']] = ['jp' => trim($r['jp_plain']), 'tw' => trim((string)$r['tw_translation']), 'reviews' => (int)$r['reviews']];
+        }
+        if (!$smap) throw new Exception('這一課還沒有句子');
+
+        // 課本單字和句型（沒有課本資料表就略過）
+        $info = '';
+        try {
+            $vs = $pdo->prepare("SELECT word FROM lesson_vocab WHERE lesson_id = ?");
+            $vs->execute([$lid]);
+            $gs = $pdo->prepare("SELECT pattern FROM lesson_grammar WHERE lesson_id = ?");
+            $gs->execute([$lid]);
+            $words = $vs->fetchAll(PDO::FETCH_COLUMN);
+            $patterns = $gs->fetchAll(PDO::FETCH_COLUMN);
+            if ($words) $info .= '單字：' . implode('、', $words) . "\n";
+            if ($patterns) $info .= '句型：' . implode('／', $patterns);
+        } catch (PDOException $e) {}
+
+        $ai = new AiService($config);
+        $result = [];
+        // 句子多時分批，每批 80 句（重複只會在同一批裡比對）
+        foreach (array_chunk($smap, 80, true) as $chunk) {
+            $result += $ai->evaluateLessonSentences($chunk, $title, trim($info));
+        }
+        echo json_encode(['success' => true, 'lesson' => $lid, 'total' => count($smap), 'items' => $result, 'at' => date('Y-m-d H:i')], JSON_UNESCAPED_UNICODE);
+    } catch (Exception $e) {
+        echo json_encode(['success' => false, 'error' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
+    }
+    exit;
+}
+
 // 4. 目前語言的課程（有課本的依課本分組）
 try {
     try {
@@ -323,6 +373,7 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
         .edit-note { font-size: 0.75rem; color: var(--text-muted); margin-bottom: 6px; }
         .segs { font-size: 0.8rem; color: var(--text-muted); margin-top: 4px; }
         .segs summary { cursor: pointer; }
+        .chip.ai { border: 1px solid currentColor; }
         .empty { text-align: center; color: var(--text-muted); padding: 30px; border: 1px dashed var(--border-color); border-radius: 6px; }
         .more { display: block; margin: 10px auto; }
         .progress-container { display: none; margin-top: 10px; }
@@ -431,6 +482,19 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
             </div>
         </form>
 
+        <?php if ($filterLesson): ?>
+        <div class="panel" id="aiPanel">
+            <div class="audio-bar">
+                <span id="aiSummary">讓 AI 看過這一課的句子，挑出太簡單、不自然、離題或跟別句重複，練了效益不高的句子。</span>
+                <button type="button" id="aiBtn" class="btn btn-primary" onclick="runAiEval()">請 AI 評估這一課</button>
+            </div>
+            <div id="aiActions" style="display: none; margin-top: 8px; gap: 8px; flex-wrap: wrap;">
+                <button type="button" class="btn btn-danger" onclick="checkAiDelete()">勾選建議刪除的句子</button>
+                <button type="button" class="btn btn-ghost" id="aiOnlyBtn" onclick="aiOnly = !aiOnly; this.innerText = aiOnly ? '顯示全部句子' : '只看有建議的句子'; applyView()">只看有建議的句子</button>
+            </div>
+        </div>
+        <?php endif; ?>
+
         <div id="fsi-progress-area" class="panel progress-container">
             <div class="progress-meta"><span id="fsi-progress-text" style="color: var(--btn-hard);">FSI 變形題產生中...</span><span id="fsi-progress-percent">0%</span></div>
             <div class="progress-bar"><div id="fsi-progress-fill" class="progress-fill" style="background: var(--btn-hard);"></div></div>
@@ -534,6 +598,8 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
     <script>
         const PAGE = <?= $PAGE ?>;
         let shown = PAGE;
+        let aiOnly = false;
+        const LESSON = <?= (int)$filterLesson ?>;
         const rows = Array.from(document.querySelectorAll('#list .row'));
 
         // 搜尋＋分頁：符合搜尋的前 shown 句才顯示
@@ -541,7 +607,7 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
             const kw = document.getElementById('searchInput').value.trim().toLowerCase();
             let match = 0;
             rows.forEach(row => {
-                const hit = !kw || row.dataset.search.includes(kw);
+                const hit = (!kw || row.dataset.search.includes(kw)) && (!aiOnly || row.dataset.ai === 'delete' || row.dataset.ai === 'fix');
                 if (hit) match++;
                 const visible = hit && match <= shown;
                 row.style.display = visible ? '' : 'none';
@@ -836,6 +902,71 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
             
             setTimeout(() => { window.location.reload(); }, 1500);
         }
+
+        // ===== AI 評估這一課 =====
+        const aiKey = () => 'aiEval:<?= (int)CURRENT_USER_ID ?>:' + LESSON;
+        function renderAi(data) {
+            if (!data || !data.items) return;
+            let del = 0, fix = 0, keep = 0;
+            rows.forEach(row => {
+                row.querySelectorAll('.chip.ai').forEach(c => c.remove());
+                delete row.dataset.ai;
+                const it = data.items[row.dataset.id];
+                if (!it) return;
+                row.dataset.ai = it.verdict;
+                const chip = document.createElement('span');
+                chip.className = 'chip ai';
+                let text;
+                if (it.verdict === 'delete') { del++; chip.classList.add('bad'); text = 'AI 建議刪除：' + it.reason; }
+                else if (it.verdict === 'fix') { fix++; chip.classList.add('mid'); text = 'AI 建議修改：' + it.reason; }
+                else { keep++; if (it.score >= 4) chip.classList.add('good'); text = 'AI ' + '★'.repeat(it.score) + (it.reason ? '　' + it.reason : ''); }
+                if (it.dup_of) {
+                    const other = rows.find(r => r.dataset.id == it.dup_of);
+                    if (other) text += '（跟「' + other.querySelector('.jp').innerText.slice(0, 14) + '」重複）';
+                }
+                chip.innerText = text;
+                chip.title = text;
+                row.querySelector('.chips').prepend(chip);
+            });
+            document.getElementById('aiSummary').innerText = `AI 評估（${data.at}）：建議刪除 ${del} 句、建議修改 ${fix} 句、${keep} 句可以留著。`;
+            document.getElementById('aiBtn').innerText = '重新評估';
+            document.getElementById('aiActions').style.display = (del || fix) ? 'flex' : 'none';
+        }
+        async function runAiEval() {
+            const btn = document.getElementById('aiBtn');
+            btn.disabled = true;
+            btn.innerText = 'AI 評估中…（句子多要等一下）';
+            const fd = new FormData();
+            fd.append('action', 'ai_evaluate');
+            fd.append('lesson_id', LESSON);
+            try {
+                const res = await fetch('audio_manager.php', { method: 'POST', body: fd });
+                const data = await res.json();
+                if (!data.success) throw new Error(data.error || '未知錯誤');
+                try { localStorage.setItem(aiKey(), JSON.stringify(data)); } catch (e) {}
+                renderAi(data);
+            } catch (err) {
+                alert('AI 評估失敗：' + err.message);
+                btn.innerText = '請 AI 評估這一課';
+            }
+            btn.disabled = false;
+        }
+        function checkAiDelete() {
+            shown = rows.length;
+            let n = 0;
+            rows.forEach(row => {
+                if (row.dataset.ai !== 'delete') return;
+                row.querySelector('.item-checkbox').checked = true;
+                row.classList.add('checked');
+                n++;
+            });
+            applyView();
+            if (n) alert(`已勾選 ${n} 句建議刪除的句子。看過一遍、取消想留的，再按底下的「刪除」。`);
+        }
+        if (LESSON) {
+            try { renderAi(JSON.parse(localStorage.getItem(aiKey()) || 'null')); } catch (e) {}
+        }
+
         applyView();
     </script>
 
