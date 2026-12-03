@@ -68,6 +68,35 @@ if ($action === 'edit') {
     exit;
 }
 
+// 3a. AI 依建議修改一句（只回傳預覽，不存）；apply_fix 把預覽存進去
+if ($action === 'ai_fix' || $action === 'apply_fix') {
+    header('Content-Type: application/json; charset=utf-8');
+    try {
+        $id = intval($_POST['sentence_id'] ?? 0);
+        $st = $pdo->prepare("SELECT s.jp_plain, s.tw_translation, l.title FROM sentences s LEFT JOIN lessons l ON l.id = s.lesson_id WHERE s.id = ? AND s.target_lang = ?");
+        $st->execute([$id, CURRENT_LANG]);
+        $row = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$row) throw new Exception('找不到這一句');
+        if ($action === 'ai_fix') {
+            require_once 'AiService.php';
+            $ai = new AiService($config);
+            $fix = $ai->fixSentence(trim($row['jp_plain']), trim((string)$row['tw_translation']), trim($_POST['reason'] ?? '日文不自然或中文翻譯不對'), (string)$row['title']);
+            echo json_encode(['success' => true] + $fix, JSON_UNESCAPED_UNICODE);
+        } else {
+            $plain = trim($_POST['jp_plain'] ?? '');
+            $html = strip_tags((string)($_POST['jp_html'] ?? ''), '<ruby><rt>');
+            $tw = trim($_POST['tw'] ?? '');
+            if ($plain === '') throw new Exception('日文是空的');
+            if ($html === '') $html = htmlspecialchars($plain, ENT_QUOTES, 'UTF-8');
+            $pdo->prepare("UPDATE sentences SET jp_plain = ?, jp_html = ?, tw_translation = ? WHERE id = ?")->execute([$plain, $html, $tw, $id]);
+            echo json_encode(['success' => true, 'jp_html' => $html, 'tw' => $tw], JSON_UNESCAPED_UNICODE);
+        }
+    } catch (Exception $e) {
+        echo json_encode(['success' => false, 'error' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
+    }
+    exit;
+}
+
 // 3b. 請 AI 評估一課的句子值不值得練（AJAX）
 if ($action === 'ai_evaluate') {
     header('Content-Type: application/json; charset=utf-8');
@@ -450,6 +479,10 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
         .segs { font-size: 0.8rem; color: var(--text-muted); margin-top: 4px; }
         .segs summary { cursor: pointer; }
         .chip.ai { border: 1px solid currentColor; }
+        .fix-box { margin-top: 8px; padding: 8px 10px; border: 1px dashed var(--btn-hard); border-radius: 6px; background: rgba(255, 171, 0, 0.06); }
+        .fix-box .label { font-size: 0.75rem; color: #ffc400; font-weight: 700; margin-bottom: 2px; }
+        .fix-box .btns { margin-top: 6px; display: flex; gap: 6px; }
+        .fix-box .btn { padding: 4px 10px; font-size: 0.8rem; }
         .report { margin-top: 10px; font-size: 0.92rem; }
         .report summary { margin-bottom: 6px; }
         .report .score { font-size: 1.6rem; font-weight: 700; color: var(--primary-color); margin-right: 8px; }
@@ -584,6 +617,7 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
             </div>
             <div id="aiActions" style="display: none; margin-top: 8px; gap: 8px; flex-wrap: wrap;">
                 <button type="button" class="btn btn-danger" onclick="checkAiDelete()">勾選建議刪除的句子</button>
+                <button type="button" class="btn btn-ghost" id="fixAllBtn" onclick="fixAll()">AI 修改所有建議修改的句子</button>
                 <button type="button" class="btn btn-ghost" id="aiOnlyBtn" onclick="aiOnly = !aiOnly; this.innerText = aiOnly ? '顯示全部句子' : '只看有建議的句子'; applyView()">只看有建議的句子</button>
             </div>
         </div>
@@ -999,8 +1033,10 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
 
         // ===== AI 評估這一課 =====
         const aiKey = () => 'aiEval:<?= (int)CURRENT_USER_ID ?>:' + LESSON;
+        let aiData = null;
         function renderAi(data) {
             if (!data || !data.items) return;
+            aiData = data;
             let del = 0, fix = 0, keep = 0;
             rows.forEach(row => {
                 row.querySelectorAll('.chip.ai').forEach(c => c.remove());
@@ -1021,6 +1057,14 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
                 chip.innerText = text;
                 chip.title = text;
                 row.querySelector('.chips').prepend(chip);
+                if (it.verdict === 'fix' && !row.querySelector('.fix-btn')) {
+                    const b = document.createElement('button');
+                    b.type = 'button';
+                    b.className = 'btn btn-fsi fix-btn';
+                    b.innerText = 'AI 修改';
+                    b.onclick = () => aiFix(row);
+                    row.querySelector('.actions').prepend(b);
+                }
             });
             document.getElementById('aiSummary').innerText = `AI 評估（${data.at}）：建議刪除 ${del} 句、建議修改 ${fix} 句、${keep} 句可以留著。`;
             document.getElementById('aiBtn').innerText = '重新評估';
@@ -1045,6 +1089,80 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
             }
             btn.disabled = false;
         }
+
+        // ===== AI 依建議修改：先預覽，按「套用」才存 =====
+        async function aiFix(row) {
+            const it = (aiData && aiData.items[row.dataset.id]) || {};
+            const btn = row.querySelector('.fix-btn');
+            if (btn) { btn.disabled = true; btn.innerText = '修改中…'; }
+            row.querySelector('.fix-box')?.remove();
+            const fd = new FormData();
+            fd.append('action', 'ai_fix');
+            fd.append('sentence_id', row.dataset.id);
+            fd.append('reason', it.reason || '');
+            try {
+                const res = await fetch('audio_manager.php', { method: 'POST', body: fd });
+                const data = await res.json();
+                if (!data.success) throw new Error(data.error || '未知錯誤');
+                const box = document.createElement('div');
+                box.className = 'fix-box';
+                box.innerHTML = `<div class="label">AI 修改建議${data.note ? '：' + esc(data.note) : ''}</div>
+                    <div class="jp">${data.jp_html}</div><div class="tw">${esc(data.tw)}</div>
+                    <div class="btns"><button type="button" class="btn btn-primary">套用</button><button type="button" class="btn btn-ghost">不要</button></div>`;
+                box.fix = data;
+                box.querySelector('.btn-primary').onclick = () => applyFix(row, box);
+                box.querySelector('.btn-ghost').onclick = () => box.remove();
+                row.querySelector('.view').after(box);
+            } catch (err) {
+                alert('AI 修改失敗：' + err.message);
+            }
+            if (btn) { btn.disabled = false; btn.innerText = 'AI 修改'; }
+        }
+        async function applyFix(row, box) {
+            const fd = new FormData();
+            fd.append('action', 'apply_fix');
+            fd.append('sentence_id', row.dataset.id);
+            fd.append('jp_html', box.fix.jp_html);
+            fd.append('jp_plain', box.fix.jp_plain);
+            fd.append('tw', box.fix.tw);
+            try {
+                const res = await fetch('audio_manager.php', { method: 'POST', body: fd });
+                const data = await res.json();
+                if (!data.success) throw new Error(data.error || '未知錯誤');
+                row.querySelector('.jp').innerHTML = data.jp_html;
+                row.querySelector('.tw').innerText = data.tw;
+                row.querySelector('.e-jp').value = box.fix.jp_plain;
+                row.querySelector('.e-tw').value = data.tw;
+                row.dataset.search = (box.fix.jp_plain + ' ' + data.tw).toLowerCase();
+                box.remove();
+                // 改好了：標籤換成「已修改」，從建議清單拿掉
+                if (aiData && aiData.items[row.dataset.id]) {
+                    aiData.items[row.dataset.id] = { ...aiData.items[row.dataset.id], verdict: 'keep', reason: '已依建議修改' };
+                    try { localStorage.setItem(aiKey(), JSON.stringify(aiData)); } catch (e) {}
+                }
+                row.querySelector('.fix-btn')?.remove();
+                renderAi(aiData);
+            } catch (err) {
+                alert('套用失敗：' + err.message);
+            }
+        }
+        async function fixAll() {
+            const targets = rows.filter(r => r.dataset.ai === 'fix');
+            if (!targets.length) return;
+            if (!confirm(`讓 AI 一句一句修改 ${targets.length} 句？改好會先顯示預覽，你逐句按「套用」才會存。`)) return;
+            const btn = document.getElementById('fixAllBtn');
+            btn.disabled = true;
+            shown = rows.length; aiOnly = true;
+            document.getElementById('aiOnlyBtn').innerText = '顯示全部句子';
+            applyView();
+            for (let i = 0; i < targets.length; i++) {
+                btn.innerText = `修改中 ${i + 1}/${targets.length}…`;
+                await aiFix(targets[i]);
+            }
+            btn.disabled = false;
+            btn.innerText = 'AI 修改所有建議修改的句子';
+        }
+
         function checkAiDelete() {
             shown = rows.length;
             let n = 0;

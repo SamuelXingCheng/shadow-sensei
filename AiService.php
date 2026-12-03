@@ -742,6 +742,44 @@ PROMPT;
         ];
     }
 
+    /**
+     * 依建議修改一句：回傳 ['jp_html' => 有假名標注的日文, 'jp_plain' => 純日文, 'tw' => 中文, 'note' => 改了什麼]
+     */
+    public function fixSentence($jpPlain, $tw, $reason, $lessonTitle = '') {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $lesson = $lessonTitle !== '' ? "這句是「{$lessonTitle}」的練習句，修改後盡量保留原本練習的句型和單字。\n" : '';
+        $prompt = <<<PROMPT
+你是日文老師。請修改下面這句學生拿來跟讀練習的句子。
+{$lesson}
+原本日文：{$jpPlain}
+原本中文：{$tw}
+要修改的問題：{$reason}
+
+規則：
+1. 只改有問題的地方，讓日文自然正確、中文翻譯準確；沒問題的部分不要動。
+2. 句子長度和難度跟原本差不多。
+3. jp_html 裡所有漢字都要逐字用 <ruby> 與 <rt> 標註平假名，一個漢字配一個 ruby 標籤，例如 `<ruby>漢<rt>かん</rt></ruby><ruby>字<rt>じ</rt></ruby>`；除了 ruby、rt 不要用其他標籤。
+4. jp_plain 是同一句的純文字，不加標籤。
+5. note 用繁體中文，20 字以內，說明改了什麼。
+
+只回傳 JSON：
+{"jp_html": "...", "jp_plain": "...", "tw": "...", "note": "..."}
+PROMPT;
+        $res = $this->callGeminiApi($prompt);
+        $plain = trim((string)($res['jp_plain'] ?? ''));
+        if ($plain === '') throw new Exception('AI 沒有回傳修改後的句子');
+        $html = strip_tags((string)($res['jp_html'] ?? ''), '<ruby><rt>');
+        // 標注文字拿掉 rt 後要跟純文字一致，不一致就不用標注，避免顯示錯的句子
+        $check = preg_replace('/<rt>.*?<\/rt>/u', '', $html);
+        if (trim(strip_tags($check)) !== $plain) $html = htmlspecialchars($plain, ENT_QUOTES, 'UTF-8');
+        return [
+            'jp_html' => $html,
+            'jp_plain' => $plain,
+            'tw' => trim((string)($res['tw'] ?? $tw)),
+            'note' => mb_substr(trim((string)($res['note'] ?? '')), 0, 60),
+        ];
+    }
+
     public function tagSentenceVocab(array $sentences, array $vocab) {
         if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
         $vLines = [];
