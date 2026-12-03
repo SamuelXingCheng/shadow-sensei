@@ -9,6 +9,8 @@
 //   delete_page   id → 刪除一張照片
 //   create_textbook title → 新增課本
 //   create_lesson title, textbook_id → 在某本課本下新增課程 (textbook_id 0 = 未指定課本)
+//   delete_textbook textbook_id → 刪除課本，裡面的課程變成「未指定課本」
+//   delete_lesson lesson_id → 刪除課程（含課本單字、句型、照片），句子搬到「未分類」課程，複習進度保留
 //   rename_textbook textbook_id, title / rename_lesson lesson_id, title → 改名
 //   move_lesson   lesson_id, textbook_id → 把課程歸到某本課本 (0 = 未指定課本)
 ob_start();
@@ -131,6 +133,61 @@ try {
         requireLesson($pdo, $lessonId);
         $pdo->prepare("UPDATE lessons SET textbook_id = ? WHERE id = ?")->execute([$textbookId, $lessonId]);
         respond(['success' => true]);
+    }
+
+    if ($action === 'delete_textbook') {
+        $textbookId = requireTextbook($pdo, (int)($_POST['textbook_id'] ?? 0));
+        if ($textbookId === null) respond(['success' => false, 'error' => '「未指定課本」不能刪除。']);
+        $pdo->beginTransaction();
+        $st = $pdo->prepare("UPDATE lessons SET textbook_id = NULL WHERE textbook_id = ?");
+        $st->execute([$textbookId]);
+        $n = $st->rowCount();
+        $pdo->prepare("DELETE FROM textbooks WHERE id = ?")->execute([$textbookId]);
+        $pdo->commit();
+        respond(['success' => true, 'lessons' => $n]);
+    }
+
+    if ($action === 'delete_lesson') {
+        $lessonId = (int)($_POST['lesson_id'] ?? 0);
+        requireLesson($pdo, $lessonId);
+        $cnt = $pdo->prepare("SELECT COUNT(*) FROM sentences WHERE lesson_id = ?");
+        $cnt->execute([$lessonId]);
+        $sentenceCount = (int)$cnt->fetchColumn();
+
+        $pdo->beginTransaction();
+        $moved = 0;
+        if ($sentenceCount > 0) {
+            // 句子不刪，搬到沒有課本的「未分類」課程（沒有就建立）
+            $find = $pdo->prepare("SELECT id FROM lessons WHERE textbook_id IS NULL AND title = '未分類' AND target_lang = ? LIMIT 1");
+            $find->execute([CURRENT_LANG]);
+            $holdId = (int)$find->fetchColumn();
+            if ($holdId === $lessonId) {
+                $pdo->rollBack();
+                respond(['success' => false, 'error' => '「未分類」裡還有句子，請先把句子搬到別的課再刪除。']);
+            }
+            if (!$holdId) {
+                $pdo->prepare("INSERT INTO lessons (target_lang, textbook_id, title, description) VALUES (?, NULL, '未分類', '刪除課程時留下的句子')")->execute([CURRENT_LANG]);
+                $holdId = (int)$pdo->lastInsertId();
+            }
+            $max = $pdo->prepare("SELECT COALESCE(MAX(sort_order), 0) FROM sentences WHERE lesson_id = ?");
+            $max->execute([$holdId]);
+            $offset = (int)$max->fetchColumn();
+            $mv = $pdo->prepare("UPDATE sentences SET lesson_id = ?, sort_order = sort_order + ? WHERE lesson_id = ?");
+            $mv->execute([$holdId, $offset, $lessonId]);
+            $moved = $mv->rowCount();
+        }
+        // 課本照片檔一起清掉（資料表的單字、句型、照片紀錄靠 ON DELETE CASCADE）
+        $pages = $pdo->prepare("SELECT file_path FROM lesson_pages WHERE lesson_id = ?");
+        $pages->execute([$lessonId]);
+        $files = $pages->fetchAll(PDO::FETCH_COLUMN);
+        $pdo->prepare("DELETE FROM lessons WHERE id = ?")->execute([$lessonId]);
+        $pdo->commit();
+        foreach ($files as $path) {
+            $full = __DIR__ . '/' . $path;
+            if (strpos($path, 'textbook_pages/') === 0 && is_file($full)) @unlink($full);
+        }
+        @rmdir(__DIR__ . "/textbook_pages/{$lessonId}");
+        respond(['success' => true, 'moved' => $moved]);
     }
 
     if ($action === 'extract') {

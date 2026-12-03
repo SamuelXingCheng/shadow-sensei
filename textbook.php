@@ -185,7 +185,7 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
                     <?php endforeach; ?>
                     <option value="0" <?= $bookId === 0 ? 'selected' : '' ?>>未指定課本（以前建立的課程）</option>
                 </select>
-                <?php if ($bookId > 0): ?><button type="button" class="btn btn-secondary" onclick="renameTextbook()">改名</button><?php endif; ?>
+                <?php if ($bookId > 0): ?><button type="button" class="btn btn-secondary" onclick="renameTextbook()">改名</button><button type="button" class="btn btn-secondary" style="color: #ff8f73;" onclick="deleteTextbook()">刪除</button><?php endif; ?>
                 <button type="button" class="btn btn-secondary" onclick="createTextbook()">＋ 新增課本</button>
             </div>
             <div class="flex-row">
@@ -198,7 +198,7 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
                         <option value="<?= (int)$l['id'] ?>" <?= $currentLesson && (int)$l['id'] === $lessonId ? 'selected' : '' ?>><?= h($l['title']) . $countText ?></option>
                     <?php endforeach; ?>
                 </select>
-                <?php if ($currentLesson): ?><button type="button" class="btn btn-secondary" onclick="renameLesson()">改名</button><?php endif; ?>
+                <?php if ($currentLesson): ?><button type="button" class="btn btn-secondary" onclick="renameLesson()">改名</button><button type="button" class="btn btn-secondary" style="color: #ff8f73;" onclick="deleteLesson()">刪除</button><?php endif; ?>
                 <button type="button" class="btn btn-secondary" onclick="createLesson()">＋ 在這本新增課程</button>
             </div>
             <?php if ($currentLesson && !$dbError): ?>
@@ -370,6 +370,24 @@ function renameLesson() {
     post({ action: 'rename_lesson', lesson_id: LESSON_ID, title: title.trim() }).then(d => {
         if (!d.success) return alert(d.error);
         location.reload();
+    });
+}
+
+function deleteTextbook() {
+    if (!confirm(`刪除課本「${BOOK_TITLE}」？\n\n裡面的課程和句子都會保留，課程會移到「未指定課本」。`)) return;
+    post({ action: 'delete_textbook', textbook_id: BOOK_ID }).then(d => {
+        if (!d.success) return alert(d.error);
+        alert(`已刪除課本，${d.lessons} 個課程移到「未指定課本」。`);
+        location.href = 'textbook.php?book=0';
+    });
+}
+
+function deleteLesson() {
+    if (!confirm(`刪除課程「${LESSON_TITLE}」？\n\n・這一課的句子不會刪，會搬到「未指定課本」裡的「未分類」課程，複習進度保留\n・這一課的課本單字、句型和照片會一起刪除`)) return;
+    post({ action: 'delete_lesson', lesson_id: LESSON_ID }).then(d => {
+        if (!d.success) return alert(d.error);
+        if (d.moved) alert(`已刪除課程，${d.moved} 句搬到「未分類」。`);
+        location.href = 'textbook.php?book=' + BOOK_ID;
     });
 }
 
