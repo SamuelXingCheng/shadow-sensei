@@ -771,18 +771,23 @@ PROMPT;
 只回傳 JSON：
 {"problem": "...", "jp_html": "...", "jp_plain": "...", "tw": "...", "note": "..."}
 PROMPT;
-        // 假名標注跟純文字對不起來時再請 AI 重寫一次，還是不行就只存純文字
-        $squash = fn($t) => preg_replace('/[\s　]+/u', '', $t);
+        // 以有假名的 jp_html 為準，純文字從它推出來（AI 常把純文字寫成「来ます」、標注寫成「きます」，兩邊對不上）
+        // 拿掉 rp（括號）和其他標籤；標注裡沒有日文就重問一次，還是不行才只存純文字
+        $rubyOk = false;
         for ($attempt = 1; $attempt <= 2; $attempt++) {
             $res = $this->callGeminiApi($prompt);
             $plain = trim((string)($res['jp_plain'] ?? ''));
+            $raw = preg_replace('/<rp>.*?<\/rp>/us', '', (string)($res['jp_html'] ?? ''));
+            $html = preg_replace('/>\s+</u', '><', trim(strip_tags($raw, '<ruby><rt>')));
+            $fromHtml = trim(strip_tags(preg_replace('/<rt>.*?<\/rt>/us', '', $html)));
+            if ($fromHtml !== '' && preg_match('/[\p{Han}\p{Hiragana}\p{Katakana}]/u', $fromHtml)) {
+                $plain = $fromHtml;
+                $rubyOk = true;
+                break;
+            }
             if ($plain === '') throw new Exception('AI 沒有回傳修改後的句子');
-            $html = strip_tags((string)($res['jp_html'] ?? ''), '<ruby><rt>');
-            $check = strip_tags(preg_replace('/<rt>.*?<\/rt>/us', '', $html));
-            $rubyOk = $html !== '' && $squash($check) === $squash($plain);
-            if ($rubyOk) break;
         }
-        $html = $rubyOk ? preg_replace('/>\s+</u', '><', trim($html)) : htmlspecialchars($plain, ENT_QUOTES, 'UTF-8');
+        if (!$rubyOk) $html = htmlspecialchars($plain, ENT_QUOTES, 'UTF-8');
         return [
             'jp_html' => $html,
             'jp_plain' => $plain,
