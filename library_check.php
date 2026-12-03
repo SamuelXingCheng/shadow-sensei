@@ -404,7 +404,7 @@ $pct = fn($a, $b) => $b ? round($a / $b * 100) : null;
                     <?php if (!$missWords): ?><div class="muted">都有了</div><?php endif; ?>
                 </div>
                 <div>
-                    <div class="hint" style="font-weight: 600;">句型（每個產生 2 句）</div>
+                    <div class="hint" style="font-weight: 600;">句型（句數依勾選的單字數自動分配）</div>
                     <?php foreach ($missPatterns as $p): ?>
                         <label style="display: block; padding: 3px 0;"><input type="checkbox" class="pat" data-pattern="<?= $h($p['row']['pattern']) ?>" <?= in_array($p['row']['id'], $prePatterns) ? 'checked' : '' ?>> <?= $h($p['row']['pattern']) ?> <span class="muted"><?= $h($p['row']['meaning']) ?></span></label>
                     <?php endforeach; ?>
@@ -551,12 +551,18 @@ function checkPicked(form) {
     form.querySelectorAll('.pat:checked').forEach(c => {
         n++;
         const p = document.createElement('input'); p.type = 'hidden'; p.name = 'plan_pattern[]'; p.value = c.dataset.pattern; box.appendChild(p);
-        const k = document.createElement('input'); k.type = 'hidden'; k.name = 'plan_count[]'; k.value = 2; box.appendChild(k);
+        const k = document.createElement('input'); k.type = 'hidden'; k.name = 'plan_count[]'; k.className = 'plan-count'; box.appendChild(k);
     });
     const words = form.querySelectorAll('input[name="vocab_words[]"]:checked').length;
+    // 有勾句型時，AI 只會產生「句型數 × 每個句型句數」那麼多句；單字多時要加句數，不然單字塞不進去
+    // 句子還要套句型，一句放不下太多單字：句數至少 = 單字數 × 0.8，平均分給每個句型（每個至少 2 句，總共最多 30 句）
+    if (n) {
+        const per = Math.min(Math.floor(30 / n), Math.max(2, Math.ceil(Math.ceil(words * 0.8) / n)));
+        box.querySelectorAll('.plan-count').forEach(k => k.value = per);
+    }
     document.getElementById('genCount').value = Math.max(3, Math.min(30, Math.ceil(words / 2)));
     if (!n && !words) { alert('請至少勾選一個單字或句型。'); return false; }
-    if (n * 2 > 30) { alert('句型最多勾 15 個（總句數上限 30 句）。'); return false; }
+    if (n > 15) { alert('句型最多勾 15 個（總句數上限 30 句）。'); return false; }
     return true;
 }
 // 顯示勾了幾個，超過 15 個提醒可能會卡住

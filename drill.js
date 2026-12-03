@@ -6,6 +6,30 @@ let currentTopic = 'verb';
 let queue = [], qIndex = 0, correctCount = 0, answeredCount = 0, wrongItems = [], current = null, shownAt = 0, answered = false;
 const audio = new Audio();
 
+// ===== 學習時數：只算有在作答的時間，兩次操作間隔超過 90 秒的部分不算（離開去做別的事） =====
+const IDLE_CAP_MS = 90 * 1000;
+let activeMs = 0, lastActiveAt = 0, roundMs = 0;
+function touchActive() {
+    const now = Date.now();
+    if (lastActiveAt) { const d = Math.min(now - lastActiveAt, IDLE_CAP_MS); activeMs += d; roundMs += d; }
+    lastActiveAt = now;
+}
+function flushStudyTime() {
+    if (lastActiveAt) touchActive();
+    lastActiveAt = 0;
+    const sec = Math.round(activeMs / 1000);
+    if (sec <= 5) return;
+    activeMs = 0;
+    const fd = new FormData();
+    fd.append('action', 'save_time');
+    fd.append('duration_sec', sec);
+    if (!(navigator.sendBeacon && navigator.sendBeacon('drill_api.php', fd))) fetch('drill_api.php', { method: 'POST', body: fd, keepalive: true }).catch(() => {});
+}
+// 切到別的分頁、關掉頁面時先把時間存起來
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushStudyTime(); });
+window.addEventListener('pagehide', flushStudyTime);
+
+
 const GROUP_NAME = { 1: '第一類', 2: '第二類', 3: '第三類' };
 const TE_RULE = { 'う': 'う・つ・る → って', 'つ': 'う・つ・る → って', 'る': 'う・つ・る → って', 'む': 'む・ぶ・ぬ → んで', 'ぶ': 'む・ぶ・ぬ → んで', 'ぬ': 'む・ぶ・ぬ → んで', 'く': 'く → いて (行く例外：行って)', 'ぐ': 'ぐ → いで', 'す': 'す → して' };
 
@@ -195,6 +219,8 @@ function startDrill(items) {
     }
     queue = items.slice();
     qIndex = 0; correctCount = 0; answeredCount = 0; wrongItems = [];
+    roundMs = 0;
+    lastActiveAt = Date.now();
     document.getElementById('setupScreen').style.display = 'none';
     document.getElementById('endScreen').style.display = 'none';
     document.getElementById('drillScreen').style.display = 'block';
@@ -269,6 +295,7 @@ function topicOfKey(key) {
 
 function record(isCorrect, userAnswer, rightAnswer) {
     const ms = Date.now() - shownAt;
+    touchActive();
     answeredCount++;
     if (isCorrect) correctCount++;
     else if (!wrongItems.some(w => w.key === current.key)) wrongItems.push(current);
@@ -341,11 +368,14 @@ function nextQuestion() {
 }
 
 function finishDrill() {
+    touchActive();
+    const roundMin = Math.max(1, Math.round(roundMs / 60000));
+    flushStudyTime();
     document.getElementById('drillScreen').style.display = 'none';
     document.getElementById('endScreen').style.display = 'block';
     const pct = answeredCount ? Math.round(correctCount / answeredCount * 100) : 0;
     document.getElementById('resultNum').innerText = `${pct}%`;
-    document.getElementById('resultSub').innerText = `答對 ${correctCount} / ${answeredCount} 題（含重考）`;
+    document.getElementById('resultSub').innerText = `答對 ${correctCount} / ${answeredCount} 題（含重考）・練習約 ${roundMin} 分鐘，已計入學習時數`;
     const esc = t => String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     document.getElementById('wrongList').innerHTML = wrongItems.length
         ? wrongItems.map(it => `<div>${esc(it.main)} ${esc(it.cue && it.cue.startsWith('→') ? it.cue : '')}：<b>${esc(it.answer)}</b>${it.answer !== it.kana ? ` <span class="hint">${esc(it.kana)}</span>` : ''}${it.tag ? ` <span class="hint">${esc(it.tag)}</span>` : ''}</div>`).join('')

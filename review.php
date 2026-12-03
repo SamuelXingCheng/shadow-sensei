@@ -214,6 +214,7 @@
                 <span>口說: <?= $speakTotalHours ?? 0 ?>h</span>
                 <span>輸出: <?= $outputTotalHours ?? 0 ?>h</span>
                 <span>FSI: <?= $fsiTotalHours ?? 0 ?>h</span>
+                <span>特訓: <?= $drillTotalHours ?? 0 ?>h</span>
                 <span style="color: var(--primary-color); width: 100%; margin-top: 4px;">距離達標剩餘：<?= $remainingHours ?? 0 ?> 小時</span>
             </div>
         </div>

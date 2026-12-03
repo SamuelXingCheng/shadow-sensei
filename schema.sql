@@ -15,6 +15,7 @@
 -- 2026-12-03 另套用 migrations/2026-12-03_add_review_logs.sql（作答紀錄表，附在檔案最後）。
 -- 2026-12-03 另套用 migrations/2026-12-03_add_drill_logs.sql（主題特訓作答紀錄表，附在檔案最後）。
 -- 2026-12-03 另套用 migrations/2026-12-03_add_sentence_vocab_tags.sql（句子用到哪些課本單字，附在檔案最後）。
+-- 2026-12-03 另套用 migrations/2026-12-03_add_drill_study_mode.sql（study_logs、daily_stats 的 study_mode 加 drill，已反映在下方）。
 --
 -- 之後若在主機上改了資料表結構，請重新匯出覆蓋這份檔案，保持一致。
 -- =====================================================================
@@ -96,7 +97,7 @@ CREATE TABLE `custom_pronunciations` (
 CREATE TABLE `daily_stats` (
   `stat_date` date NOT NULL,
   `target_lang` varchar(10) NOT NULL,
-  `study_mode` enum('listening','speaking','output','fsi') NOT NULL DEFAULT 'listening',
+  `study_mode` enum('listening','speaking','output','fsi','drill') NOT NULL DEFAULT 'listening' COMMENT 'drill=主題特訓 (2026-12-03 新增)',
   `practiced_count` int DEFAULT '0',
   `is_achieved` tinyint(1) DEFAULT '0',
   `user_id` int NOT NULL DEFAULT '1'
@@ -251,7 +252,7 @@ CREATE TABLE `study_logs` (
   `id` int NOT NULL,
   `user_id` int NOT NULL DEFAULT '1',
   `target_lang` varchar(10) NOT NULL,
-  `study_mode` enum('listening','speaking','output','fsi') NOT NULL DEFAULT 'listening',
+  `study_mode` enum('listening','speaking','output','fsi','drill') NOT NULL DEFAULT 'listening' COMMENT 'drill=主題特訓 (2026-12-03 新增)',
   `duration_sec` int NOT NULL DEFAULT '0',
   `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

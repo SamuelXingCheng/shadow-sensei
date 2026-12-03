@@ -172,6 +172,11 @@ try {
     $stmtFsiTime->execute([CURRENT_LANG, CURRENT_USER_ID]);
     $fsiTotalHours = number_format((int)$stmtFsiTime->fetchColumn() / 3600, 1);
 
+    // 主題特訓 (drill.php) 的練習時間
+    $stmtDrillTime = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND study_mode = 'drill' AND user_id = ?");
+    $stmtDrillTime->execute([CURRENT_LANG, CURRENT_USER_ID]);
+    $drillTotalHours = number_format((int)$stmtDrillTime->fetchColumn() / 3600, 1);
+
     $targetHours = 600;
     $targetSeconds = $targetHours * 3600;
     $progressPercent = min(100, round(($overallTotalSeconds / $targetSeconds) * 100, 2));
