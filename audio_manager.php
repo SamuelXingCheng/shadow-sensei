@@ -19,7 +19,7 @@ if ($action === 'delete' || $action === 'delete_many') {
             $st = $pdo->prepare("DELETE FROM sentences WHERE id IN ($in) AND target_lang = ?");
             $st->execute(array_merge($ids, [CURRENT_LANG]));
             $pdo->commit();
-            $successMessage = "已刪除 " . $st->rowCount() . " 句。";
+            $successMessage = "已刪除 " . $st->rowCount() . " 句。如果這些句子練的單字或句型沒有別的句子了，可以到「去補句」重新產生。";
         } catch (Exception $e) {
             $pdo->rollBack();
             $errorMessage = "刪除失敗：" . $e->getMessage();
@@ -530,7 +530,11 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
 
         <div class="page-head">
             <h1><?= $langName ?>句子管理</h1>
-            <a href="library_check.php">句庫健檢：找重複、缺漏 →</a>
+            <?php if ($filterLesson): ?>
+                <a href="library_check.php?tab=coverage&amp;lesson=<?= $filterLesson ?>">這一課還缺哪些單字、句型？去補句 →</a>
+            <?php else: ?>
+                <a href="library_check.php">句庫健檢：找重複、缺漏 →</a>
+            <?php endif; ?>
         </div>
 
         <div class="panel">
