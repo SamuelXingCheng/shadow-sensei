@@ -750,34 +750,46 @@ PROMPT;
         if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
         $lesson = $lessonTitle !== '' ? "這句是「{$lessonTitle}」的練習句，修改後盡量保留原本練習的句型和單字。\n" : '';
         $prompt = <<<PROMPT
-你是日文老師。請修改下面這句學生拿來跟讀練習的句子。
+你是日文老師。下面這句是學生拿來跟讀練習的句子，評估時被標為需要修改。
 {$lesson}
 原本日文：{$jpPlain}
 原本中文：{$tw}
-要修改的問題：{$reason}
+評估時寫的問題：{$reason}
 
-規則：
-1. 只改有問題的地方，讓日文自然正確、中文翻譯準確；沒問題的部分不要動。
-2. 句子長度和難度跟原本差不多。
-3. jp_html 裡所有漢字都要逐字用 <ruby> 與 <rt> 標註平假名，一個漢字配一個 ruby 標籤，例如 `<ruby>漢<rt>かん</rt></ruby><ruby>字<rt>じ</rt></ruby>`；除了 ruby、rt 不要用其他標籤。
-4. jp_plain 是同一句的純文字，不加標籤。
-5. note 用繁體中文，20 字以內，說明改了什麼。
+步驟：
+1. 先自己仔細檢查整句：文法、助詞、接續（例如「〜ですが、しかし」重複轉折）、用字是否自然、中文翻譯是否準確。評估寫的問題只是參考，可能不完整或不準，以你檢查的結果為準。
+2. 寫出真正的問題（problem）。
+3. 改成日本人會說的自然句子。必須真的解決問題，不能只換標點或幾乎沒改；如果原句其實沒問題，就原樣回傳並在 problem 說明。
+4. 句子長度和難度跟原本差不多，保留原本要練的句型和單字。
+
+格式：
+- jp_html：所有漢字都逐字用 <ruby> 與 <rt> 標註平假名，一個漢字配一個 ruby 標籤，例如 `<ruby>漢<rt>かん</rt></ruby><ruby>字<rt>じ</rt></ruby>`；除了 ruby、rt 不要用其他標籤，標籤之間不要加空白。
+- jp_plain：同一句的純文字，不加標籤，要跟 jp_html 拿掉 rt 後完全一樣。
+- tw：修改後句子的中文翻譯。
+- problem、note 用繁體中文；note 20 字以內，說明改了什麼。
 
 只回傳 JSON：
-{"jp_html": "...", "jp_plain": "...", "tw": "...", "note": "..."}
+{"problem": "...", "jp_html": "...", "jp_plain": "...", "tw": "...", "note": "..."}
 PROMPT;
-        $res = $this->callGeminiApi($prompt);
-        $plain = trim((string)($res['jp_plain'] ?? ''));
-        if ($plain === '') throw new Exception('AI 沒有回傳修改後的句子');
-        $html = strip_tags((string)($res['jp_html'] ?? ''), '<ruby><rt>');
-        // 標注文字拿掉 rt 後要跟純文字一致，不一致就不用標注，避免顯示錯的句子
-        $check = preg_replace('/<rt>.*?<\/rt>/u', '', $html);
-        if (trim(strip_tags($check)) !== $plain) $html = htmlspecialchars($plain, ENT_QUOTES, 'UTF-8');
+        // 假名標注跟純文字對不起來時再請 AI 重寫一次，還是不行就只存純文字
+        $squash = fn($t) => preg_replace('/[\s　]+/u', '', $t);
+        for ($attempt = 1; $attempt <= 2; $attempt++) {
+            $res = $this->callGeminiApi($prompt);
+            $plain = trim((string)($res['jp_plain'] ?? ''));
+            if ($plain === '') throw new Exception('AI 沒有回傳修改後的句子');
+            $html = strip_tags((string)($res['jp_html'] ?? ''), '<ruby><rt>');
+            $check = strip_tags(preg_replace('/<rt>.*?<\/rt>/us', '', $html));
+            $rubyOk = $html !== '' && $squash($check) === $squash($plain);
+            if ($rubyOk) break;
+        }
+        $html = $rubyOk ? preg_replace('/>\s+</u', '><', trim($html)) : htmlspecialchars($plain, ENT_QUOTES, 'UTF-8');
         return [
             'jp_html' => $html,
             'jp_plain' => $plain,
             'tw' => trim((string)($res['tw'] ?? $tw)),
             'note' => mb_substr(trim((string)($res['note'] ?? '')), 0, 60),
+            'problem' => mb_substr(trim((string)($res['problem'] ?? '')), 0, 120),
+            'ruby_ok' => $rubyOk,
         ];
     }
 

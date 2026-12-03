@@ -228,6 +228,20 @@ if ($action === 'ai_overall') {
     exit;
 }
 
+// 刪除、移動完導回同一頁（GET），重新整理時才不會重送表單（例如變成「已刪除 0 句」）
+if (in_array($action, ['delete', 'delete_many', 'move_lessons'], true)) {
+    $back = $_SERVER['HTTP_REFERER'] ?? '';
+    $q = parse_url($back, PHP_URL_QUERY) ?: '';
+    parse_str($q, $params);
+    unset($params['msg'], $params['err']);
+    if ($successMessage) $params['msg'] = $successMessage;
+    if ($errorMessage) $params['err'] = $errorMessage;
+    header('Location: audio_manager.php?' . http_build_query($params));
+    exit;
+}
+if (!$successMessage && isset($_GET['msg'])) $successMessage = mb_substr((string)$_GET['msg'], 0, 200);
+if (!$errorMessage && isset($_GET['err'])) $errorMessage = mb_substr((string)$_GET['err'], 0, 200);
+
 // 4. 目前語言的課程（有課本的依課本分組）
 try {
     try {
@@ -1117,6 +1131,8 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
                 const box = document.createElement('div');
                 box.className = 'fix-box';
                 box.innerHTML = `<div class="label">AI 修改建議${data.note ? '：' + esc(data.note) : ''}</div>
+                    ${data.problem ? `<div class="tw">問題：${esc(data.problem)}</div>` : ''}
+                    ${data.ruby_ok === false ? '<div class="tw" style="color:#ff8f73">AI 的假名標注對不上，套用的話這句會沒有假名，可以按「AI 修改」再試一次。</div>' : ''}
                     <div class="jp">${data.jp_html}</div><div class="tw">${esc(data.tw)}</div>
                     <div class="btns"><button type="button" class="btn btn-primary">套用</button><button type="button" class="btn btn-ghost">不要</button></div>`;
                 box.fix = data;
