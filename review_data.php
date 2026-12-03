@@ -360,6 +360,14 @@ try {
     $stmtDue->execute([CURRENT_LANG, $currentMode, CURRENT_USER_ID]);
     $dueReviewCount = (int)$stmtDue->fetchColumn();
 
+    // 封存的句子數 (目前模式、目前選的課程範圍)
+    $archivedCount = 0;
+    try {
+        $stmtArc = $pdo->prepare("SELECT COUNT(DISTINCT s.id) FROM sentences s JOIN sentence_archives sa ON sa.sentence_id = s.id WHERE sa.user_id = ? AND sa.review_mode = ? AND s.target_lang = ? {$lessonFilterSql}");
+        $stmtArc->execute([CURRENT_USER_ID, $currentMode, CURRENT_LANG]);
+        $archivedCount = (int)$stmtArc->fetchColumn();
+    } catch (Exception $e) {}
+
     // 4. 撈取今日累積學習時數 (總和)
     $stmtTodayTime = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND user_id = ? AND DATE(created_at) = CURDATE()");
     $stmtTodayTime->execute([CURRENT_LANG, CURRENT_USER_ID]);
