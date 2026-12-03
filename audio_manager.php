@@ -197,12 +197,13 @@ if ($action === 'ai_evaluate') {
         $reviewSql = "(SELECT COUNT(*) FROM review_logs rl WHERE rl.sentence_id = s.id AND rl.user_id = ?)";
         try { $pdo->query("SELECT 1 FROM review_logs LIMIT 1"); }
         catch (PDOException $e) { $reviewSql = "(SELECT COALESCE(SUM(up.repetitions), 0) FROM user_progress up WHERE up.sentence_id = s.id AND up.user_id = ?)"; }
-        $ss = $pdo->prepare("SELECT s.id, s.jp_plain, s.tw_translation, {$reviewSql} AS reviews
+        $ss = $pdo->prepare("SELECT s.id, s.jp_plain, s.tw_translation, s.is_drill, s.base_sentence, s.drill_cue, {$reviewSql} AS reviews
             FROM sentences s WHERE s.lesson_id = ? AND s.target_lang = ? AND s.jp_plain <> '' ORDER BY s.sort_order, s.id");
         $ss->execute([CURRENT_USER_ID, $lid, CURRENT_LANG]);
         $smap = [];
         foreach ($ss->fetchAll(PDO::FETCH_ASSOC) as $r) {
-            $smap[(int)$r['id']] = ['jp' => trim($r['jp_plain']), 'tw' => trim((string)$r['tw_translation']), 'reviews' => (int)$r['reviews']];
+            $smap[(int)$r['id']] = ['jp' => trim($r['jp_plain']), 'tw' => trim((string)$r['tw_translation']), 'reviews' => (int)$r['reviews'],
+                'drill' => (int)$r['is_drill'] === 1, 'base' => trim((string)$r['base_sentence']), 'cue' => trim((string)$r['drill_cue'])];
         }
         if (!$smap) throw new Exception('這一課還沒有句子');
 

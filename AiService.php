@@ -647,7 +647,10 @@ PROMPT;
     public function evaluateLessonSentences(array $sentences, $lessonTitle, $lessonInfo = '', $focus = '') {
         if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
         $sLines = [];
-        foreach ($sentences as $id => $s) $sLines[] = "{$id}: {$s['jp']}｜{$s['tw']}｜已複習 {$s['reviews']} 次";
+        foreach ($sentences as $id => $s) {
+            $fsi = !empty($s['drill']) ? "[FSI 變形題，母句：{$s['base']}，提示：{$s['cue']}] " : '';
+            $sLines[] = "{$id}: {$fsi}{$s['jp']}｜{$s['tw']}｜已複習 {$s['reviews']} 次";
+        }
         $sText = implode("\n", $sLines);
         $info = $lessonInfo !== '' ? "【這一課的單字和句型】\n{$lessonInfo}\n" : '';
         $count = count($sentences);
@@ -671,7 +674,12 @@ verdict 只能是：
 - "fix"：值得留但有問題（{$L['name']}不自然或錯誤、中文翻譯不對），reason 寫要怎麼改
 - "delete"：建議刪除，例如：太短太簡單沒有練習點（只有一個單字、打招呼）、{$L['name']}明顯錯誤難以修、跟這一課無關又太難、和另一句幾乎一樣（只換了一個名詞、句型和用字都相同）
 
-重複的判斷：
+FSI 變形題（標 [FSI 變形題] 的句子）：
+- 它們是同一個母句依提示（過去式、否定、請求…）刻意做的變化，用來練「換一個條件馬上說出來」，本來就跟母句和彼此很像，不算重複，不要因為相似而建議刪除
+- 只判斷：變化後的句子自然正確嗎？提示清楚嗎？如果同一個母句、同一種提示出現兩次以上，才把多的標 delete（dup_of 填保留的那句）
+- 母句和它的變形題之間也不算重複
+
+重複的判斷（一般句子）：
 - 兩句意思和句型幾乎相同時，只建議刪掉其中一句，dup_of 填保留的那句編號
 - 保留已複習次數多、比較自然的那句
 - 同一個句型換不同單字是正常的練習，不算重複；只有連單字和語境都差不多才算
@@ -709,6 +717,7 @@ PROMPT;
 {$L['book']}
 請看完整個句庫，寫一份整體評估，幫學生決定接下來怎麼整理句庫、補什麼、刪什麼。
 
+標 [FSI] 的是 FSI 變形題：同一個母句依提示刻意做的變化，本來就很相似，不要把它們當成重複句或建議精簡，除非同一種變化出現太多次。
 每句格式：{$L['name']}｜複習次數｜平均評分（1=困難 2=勉強 3=流利 4=太簡單，沒練過是 -）
 
 {$libraryText}

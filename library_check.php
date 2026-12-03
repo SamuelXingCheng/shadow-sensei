@@ -106,7 +106,7 @@ try {
     $s->execute([CURRENT_LANG]);
     foreach ($s->fetchAll() as $r) { $r['keys'] = lcGrammarKeys($r['pattern']); $grammar[(int)$r['lesson_id']][] = $r; }
 
-    $s = $pdo->prepare("SELECT id, lesson_id, jp_plain, jp_html, tw_translation, is_drill FROM sentences WHERE target_lang = ? ORDER BY lesson_id, sort_order, id");
+    $s = $pdo->prepare("SELECT id, lesson_id, jp_plain, jp_html, tw_translation, is_drill, base_sentence FROM sentences WHERE target_lang = ? ORDER BY lesson_id, sort_order, id");
     $s->execute([CURRENT_LANG]);
     foreach ($s->fetchAll() as $r) {
         $r['text'] = trim((string)$r['jp_plain']);
@@ -183,6 +183,9 @@ function coverageOf($lid, $vocab, $grammar, $byLesson, $sentences, $pending = []
 
 // 相似句（全部句子一起比）
 $pairs = $sentences ? lcSimilarPairs(array_map(fn($s) => $s['text'], $sentences), 0.7, 5000) : [];
+// FSI 變形題本來就是同一句母句的刻意變化：同一個母句家族（母句和它的變形題、同母句的變形題）不算重複，除非幾乎一模一樣
+$familyOf = fn($st) => !empty($st['is_drill']) && trim((string)($st['base_sentence'] ?? '')) !== '' ? trim($st['base_sentence']) : trim((string)$st['jp_plain']);
+$pairs = array_values(array_filter($pairs, fn($p) => $p[2] >= 0.95 || $familyOf($sentences[$p[0]]) !== $familyOf($sentences[$p[1]])));
 $groups = lcGroupPairs($pairs);
 // 每一課有幾句「跟別句很像」
 $pairCountByLesson = [];
