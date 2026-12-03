@@ -60,6 +60,41 @@
     document.getElementById('spLegend').innerHTML = modes.map(m =>
         `<span><i style="background:${COLORS[m]}"></i>${C.modes[m]} <b>${((C.modeSeconds[m] || 0) / 3600).toFixed(1)}h</b></span>`).join('');
 
+    // 1b. 能力階段：條上標出階段分界、目前階段卡、完整階段表
+    const stages = C.stages || [];
+    const totalH = Object.values(C.modeSeconds).reduce((a, b) => a + b, 0) / 3600;
+    if (stages.length) {
+        stack.querySelectorAll('.sp-tick').forEach(t => t.remove());
+        const wrap = stack.parentElement;
+        stages.forEach(s => {
+            if (s.h <= 0 || s.h >= C.target) return;
+            const mk = document.createElement('span');
+            mk.className = 'sp-mark' + (totalH >= s.h ? ' passed' : '');
+            mk.style.left = (s.h / C.target * 100) + '%';
+            wrap.appendChild(mk);
+        });
+        let idx = 0;
+        stages.forEach((s, i) => { if (totalH >= s.h) idx = i; });
+        const cur = stages[idx], next = stages[idx + 1];
+        const examIdx = C.hoursByExam != null ? stages.reduce((k, s, i) => (C.hoursByExam >= s.h ? i : k), 0) : -1;
+        let html = `<div>目前階段：<b>${cur.name}</b>${cur.level ? `<span class="lvl">${cur.level}</span>` : ''}</div>`;
+        if (next) {
+            const pct = Math.min(100, (totalH - cur.h) / (next.h - cur.h) * 100);
+            html += `<div class="sp-stage-track"><div style="width:${pct}%"></div></div>` +
+                `<div class="next">再練 <b>${(next.h - totalH).toFixed(1)} 小時</b>進入「${next.name}」：${next.can[0]}</div>`;
+        } else {
+            html += '<div class="next">600 小時達成！</div>';
+        }
+        if (examIdx >= 0) html += `<div class="next">照目前速度，JLPT 前約累積 ${C.hoursByExam} 小時，會到「${stages[examIdx].name}」${stages[examIdx].level ? `（${stages[examIdx].level}）` : ''}。</div>`;
+        document.getElementById('spStageNow').innerHTML = html;
+        document.getElementById('spStages').innerHTML = stages.map((s, i) => {
+            const cls = i < idx ? 'done' : i === idx ? 'now' : 'later';
+            const tags = (i === idx ? '<span class="tag">目前</span>' : '') + (i === examIdx && i !== idx ? '<span class="tag exam">JLPT 前預計</span>' : '');
+            return `<div class="sp-st ${cls}"><div class="sp-st-head">${s.h} 小時・${s.name}${s.level ? `<small>${s.level}</small>` : ''}${tags}</div>` +
+                `<ul>${s.can.map(c => `<li>${c}</li>`).join('')}</ul></div>`;
+        }).join('');
+    }
+
     // 2. 熱力圖：26 週 × 7 天（星期一在最上面）
     const today = parse(C.today);
     const dow = (today.getDay() + 6) % 7; // 0 = 星期一

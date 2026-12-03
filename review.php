@@ -44,6 +44,30 @@
         .goal-progress-track { width: 100%; height: 10px; background: var(--light-bg-1); border-radius: 6px; overflow: hidden; }
         .goal-progress-fill { height: 100%; background: linear-gradient(90deg, var(--primary-color), var(--btn-easy)); border-radius: 6px; transition: width 1s ease-in-out; }
         /* 600 小時計畫圖表 */
+        .sp-stage-now { margin-top: 12px; padding: 10px 12px; background: var(--light-bg-2); border: 1px solid var(--border-color); border-radius: 6px; font-size: 0.85rem; line-height: 1.6; }
+        .sp-stage-now .lvl { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 4px; background: var(--badge-bg); color: var(--primary-color); font-size: 0.72rem; font-weight: 600; }
+        .sp-stage-now .next { color: var(--text-muted); font-size: 0.8rem; }
+        .sp-stage-track { position: relative; height: 6px; background: var(--light-bg-1); border-radius: 3px; margin: 8px 0 4px; overflow: hidden; }
+        .sp-stage-track div { height: 100%; background: var(--primary-color); border-radius: 3px; }
+        .sp-stack-wrap { position: relative; }
+        .sp-mark { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--text-muted); border-radius: 1px; pointer-events: none; opacity: 0.6; }
+        .sp-mark.passed { background: var(--text-main); opacity: 0.9; }
+        .sp-stages { margin-top: 12px; font-size: 0.85rem; }
+        .sp-stages summary { cursor: pointer; color: var(--primary-color); font-weight: 600; user-select: none; }
+        #spStages { margin-top: 10px; border-left: 2px solid var(--border-color); margin-left: 6px; }
+        .sp-st { position: relative; padding: 0 0 12px 18px; color: var(--text-muted); }
+        .sp-st::before { content: ''; position: absolute; left: -7px; top: 3px; width: 12px; height: 12px; border-radius: 50%; background: var(--card-bg); border: 2px solid var(--border-color); box-sizing: border-box; }
+        .sp-st.done::before { background: var(--success-color); border-color: var(--success-color); }
+        .sp-st.now::before { background: var(--primary-color); border-color: var(--primary-color); box-shadow: 0 0 0 4px var(--badge-bg); }
+        .sp-st-head { font-weight: 600; color: var(--text-main); }
+        .sp-st.later .sp-st-head { color: var(--text-muted); }
+        .sp-st-head small { font-weight: 500; color: var(--text-muted); margin-left: 6px; }
+        .sp-st ul { margin: 4px 0 0; padding-left: 18px; line-height: 1.6; }
+        .sp-st.done ul, .sp-st.now ul { color: var(--text-main); }
+        .sp-st .tag { display: inline-block; margin-left: 6px; font-size: 0.7rem; padding: 0 6px; border-radius: 4px; font-weight: 600; }
+        .sp-st.now .tag { background: var(--badge-bg); color: var(--primary-color); }
+        .sp-st .tag.exam { background: rgba(255,171,0,0.15); color: var(--warn-color, #ffab00); }
+        .sp-stage-note { font-size: 0.75rem; color: var(--text-muted); line-height: 1.6; margin-top: 4px; }
         #studyPanel { position: relative; }
         .sp-hero { display: flex; align-items: baseline; gap: 6px; margin: 2px 0 10px; }
         .sp-big { font-size: 2rem; font-weight: 800; color: var(--text-main); line-height: 1; font-variant-numeric: tabular-nums; }
@@ -251,16 +275,22 @@
                 <span class="sp-unit">/ 600 小時</span>
             </div>
             <?php if (!empty($studyChart)): ?>
-            <div class="sp-stack" id="spStack" role="img" aria-label="各模式時數佔 600 小時的比例"></div>
+            <div class="sp-stack-wrap"><div class="sp-stack" id="spStack" role="img" aria-label="各模式時數佔 600 小時的比例"></div></div>
             <div class="sp-legend" id="spLegend"></div>
+            <div class="sp-stage-now" id="spStageNow"></div>
             <div class="sp-pace">
                 <?php if ($avgDailyMin > 0): ?>
                     最近 30 天平均每天 <strong><?= $avgDailyMin ?> 分鐘</strong><?php if ($etaDate): ?>，照這個速度 <strong><?= date('Y 年 n', strtotime($etaDate . '-01')) ?> 月</strong>達標<?php endif; ?>。
-                    <?php if (CURRENT_LANG === 'ja' && $daysToExam > 0): ?><br>到 2027 年 12 月 JLPT 前可累積約 <strong><?= $hoursByExam ?> 小時</strong>。<?php endif; ?>
                 <?php else: ?>
                     最近 30 天還沒有學習紀錄，從今天開始累積吧。
                 <?php endif; ?>
             </div>
+
+            <details class="sp-stages">
+                <summary>600 小時的能力階段</summary>
+                <div id="spStages"></div>
+                <div class="sp-stage-note"><?= CURRENT_LANG === 'ja' ? '時數參考舊制 JLPT 的建議學習時數（4 級約 150 小時、3 級約 300 小時、2 級約 600 小時，含上課）。這裡只算系統裡的練習時間，加上學校的課，實際程度通常會比這裡更前面；這是方向，不是測驗結果。' : '階段是依練習時數估的方向，不是測驗結果；實際程度也會受上課和其他輸入影響。' ?></div>
+            </details>
 
             <div class="sp-section-title">
                 <span>最近半年每天的學習時間</span>
