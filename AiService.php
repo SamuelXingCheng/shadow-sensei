@@ -410,7 +410,12 @@ PROMPT;
 }
 PROMPT;
 
-        return $this->callGeminiApi($prompt, $parts);
+        $result = $this->callGeminiApi($prompt, $parts);
+        foreach (($result['practice_sentences'] ?? []) as $i => $ps) {
+            if (isset($ps['jp_html'])) $result['practice_sentences'][$i]['jp_html'] = self::fixKuruReading($ps['jp_html']);
+        }
+        if (isset($result['translated_jp_html'])) $result['translated_jp_html'] = self::fixKuruReading($result['translated_jp_html']);
+        return $result;
     }
 
     /**
@@ -763,7 +768,7 @@ PROMPT;
 4. 句子長度和難度跟原本差不多，保留原本要練的句型和單字。
 
 格式：
-- jp_html：所有漢字都逐字用 <ruby> 與 <rt> 標註平假名，一個漢字配一個 ruby 標籤，例如 `<ruby>漢<rt>かん</rt></ruby><ruby>字<rt>じ</rt></ruby>`；除了 ruby、rt 不要用其他標籤，標籤之間不要加空白。
+- jp_html：所有漢字都逐字用 <ruby> 與 <rt> 標註平假名，一個漢字配一個 ruby 標籤，例如 `<ruby>漢<rt>かん</rt></ruby><ruby>字<rt>じ</rt></ruby>`；除了 ruby、rt 不要用其他標籤，標籤之間不要加空白。漢字要照「在這句裡的實際讀音」標，例如「来ます」的来讀き、「来ない」讀こ、「来る」讀く。
 - jp_plain：同一句的純文字，不加標籤，要跟 jp_html 拿掉 rt 後完全一樣。
 - tw：修改後句子的中文翻譯。
 - problem、note 用繁體中文；note 20 字以內，說明改了什麼。
@@ -787,7 +792,8 @@ PROMPT;
             }
             if ($plain === '') throw new Exception('AI 沒有回傳修改後的句子');
         }
-        if (!$rubyOk) $html = htmlspecialchars($plain, ENT_QUOTES, 'UTF-8');
+        if ($rubyOk) $html = self::fixKuruReading($html);
+        else $html = htmlspecialchars($plain, ENT_QUOTES, 'UTF-8');
         return [
             'jp_html' => $html,
             'jp_plain' => $plain,
@@ -796,6 +802,22 @@ PROMPT;
             'problem' => mb_substr(trim((string)($res['problem'] ?? '')), 0, 120),
             'ruby_ok' => $rubyOk,
         ];
+    }
+
+    /**
+     * 修正「来る」變化時的假名：AI 常一律標「く」。依後面接的字改成 き／く／こ。
+     * 只處理單字「来」（来年、来週等複合詞讀「らい」，標注是整個詞或另外標，不會被這裡改到）
+     */
+    public static function fixKuruReading($html) {
+        return preg_replace_callback('/<ruby>来<rt>([^<]*)<\/rt><\/ruby>(\S{0,3})/u', function ($m) {
+            $next = $m[2];
+            if (in_array($m[1], ['らい'], true)) return $m[0];
+            if (preg_match('/^(ます|まし|ませ|て|た|たい|ちゃ|すぎ|なさい|ながら)/u', $next)) $r = 'き';
+            elseif (preg_match('/^(ない|なか|なく|よう|られ|させ|い$|い[。、！？])/u', $next)) $r = 'こ';
+            elseif (preg_match('/^(る|れ)/u', $next)) $r = 'く';
+            else return $m[0];
+            return "<ruby>来<rt>{$r}</rt></ruby>{$next}";
+        }, (string)$html);
     }
 
     public function tagSentenceVocab(array $sentences, array $vocab) {
