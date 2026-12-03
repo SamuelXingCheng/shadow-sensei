@@ -685,6 +685,63 @@ PROMPT;
         return $out;
     }
 
+    /**
+     * 整個句庫的評估報告。$libraryText：依課程整理好的句子與複習狀況（純文字）。
+     */
+    public function evaluateWholeLibrary($libraryText, $lessonIds) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $prompt = <<<PROMPT
+你是日文老師，學生是準備 JLPT（預計 2027 年 12 月考）的台灣大學生，用跟讀和間隔複習卡片練習下面這個句庫。
+課本是《大學的日本語》，「未指定課本」的課是以前自己建的舊課程。
+請看完整個句庫，寫一份整體評估，幫學生決定接下來怎麼整理句庫、補什麼、刪什麼。
+
+每句格式：日文｜複習次數｜平均評分（1=困難 2=勉強 3=流利 4=太簡單，沒練過是 -）
+
+{$libraryText}
+
+請評估：
+- 整體品質：句子自然、實用嗎？難度跟課本進度搭不搭？
+- 分配：哪些課句子太多（重複、太簡單、浪費複習時間），哪些課太少或缺少課本重點
+- 複習狀況：哪些課一直練不起來（評分低），哪些已經熟到可以減少
+- 缺口：對 JLPT 來說還缺哪些常用文法、句型或主題
+- 具體要做的事，依優先順序
+
+只回傳 JSON，用繁體中文，不要說明：
+{
+  "overall_score": 1-10,
+  "summary": "兩三句總評",
+  "strengths": ["做得好的地方"],
+  "problems": ["主要問題"],
+  "gaps": ["還缺的文法、句型或主題"],
+  "actions": ["接下來要做的事，最重要的放前面，最多 6 項"],
+  "lessons": [{"lesson_id": 課程編號, "verdict": "good|trim|add|fix", "note": "20 字以內", "trim_estimate": 建議刪掉大約幾句}]
+}
+verdict：good=狀況好、trim=句子太多或重複要精簡、add=句子太少或缺重點要補、fix=品質問題要修。lessons 每一課都要有。
+PROMPT;
+        $res = $this->callGeminiApi($prompt);
+        $lessons = [];
+        foreach (($res['lessons'] ?? []) as $row) {
+            $id = (int)($row['lesson_id'] ?? 0);
+            if (!in_array($id, $lessonIds, true)) continue;
+            $lessons[] = [
+                'lesson_id' => $id,
+                'verdict' => in_array($row['verdict'] ?? '', ['good', 'trim', 'add', 'fix'], true) ? $row['verdict'] : 'good',
+                'note' => mb_substr(trim((string)($row['note'] ?? '')), 0, 80),
+                'trim_estimate' => max(0, (int)($row['trim_estimate'] ?? 0)),
+            ];
+        }
+        $list = fn($k) => array_values(array_filter(array_map(fn($x) => mb_substr(trim((string)$x), 0, 200), (array)($res[$k] ?? [])), 'strlen'));
+        return [
+            'overall_score' => max(1, min(10, (int)($res['overall_score'] ?? 5))),
+            'summary' => trim((string)($res['summary'] ?? '')),
+            'strengths' => $list('strengths'),
+            'problems' => $list('problems'),
+            'gaps' => $list('gaps'),
+            'actions' => array_slice($list('actions'), 0, 6),
+            'lessons' => $lessons,
+        ];
+    }
+
     public function tagSentenceVocab(array $sentences, array $vocab) {
         if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
         $vLines = [];

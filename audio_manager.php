@@ -118,6 +118,82 @@ if ($action === 'ai_evaluate') {
     exit;
 }
 
+// 3c. 請 AI 評估整個句庫（AJAX）
+if ($action === 'ai_overall') {
+    header('Content-Type: application/json; charset=utf-8');
+    try {
+        require_once 'AiService.php';
+        try {
+            $ls = $pdo->prepare("SELECT l.id, l.title, t.title AS book FROM lessons l LEFT JOIN textbooks t ON t.id = l.textbook_id WHERE l.target_lang = ? ORDER BY l.textbook_id IS NULL, l.textbook_id, l.id");
+            $ls->execute([CURRENT_LANG]);
+        } catch (PDOException $e) {
+            $ls = $pdo->prepare("SELECT id, title, NULL AS book FROM lessons WHERE target_lang = ? ORDER BY id");
+            $ls->execute([CURRENT_LANG]);
+        }
+        $lessonRows = $ls->fetchAll(PDO::FETCH_ASSOC);
+
+        // 每句的複習次數與平均評分（有作答紀錄表才有）
+        $stats = [];
+        try {
+            $rs = $pdo->prepare("SELECT rl.sentence_id, COUNT(*) AS n, AVG(rl.score) AS avg FROM review_logs rl JOIN sentences s ON s.id = rl.sentence_id WHERE rl.user_id = ? AND s.target_lang = ? GROUP BY rl.sentence_id");
+            $rs->execute([CURRENT_USER_ID, CURRENT_LANG]);
+            foreach ($rs->fetchAll(PDO::FETCH_ASSOC) as $r) $stats[(int)$r['sentence_id']] = $r;
+        } catch (PDOException $e) {}
+
+        $ss = $pdo->prepare("SELECT id, lesson_id, jp_plain, is_drill FROM sentences WHERE target_lang = ? AND jp_plain <> '' ORDER BY lesson_id, sort_order, id");
+        $ss->execute([CURRENT_LANG]);
+        $byLesson = [];
+        foreach ($ss->fetchAll(PDO::FETCH_ASSOC) as $r) $byLesson[(int)$r['lesson_id']][] = $r;
+        if (!$byLesson) throw new Exception('句庫裡還沒有句子');
+
+        $vocabOf = $grammarOf = null;
+        try {
+            $vocabOf = $pdo->prepare("SELECT word FROM lesson_vocab WHERE lesson_id = ?");
+            $grammarOf = $pdo->prepare("SELECT pattern FROM lesson_grammar WHERE lesson_id = ?");
+            $pdo->query("SELECT 1 FROM lesson_vocab LIMIT 1");
+        } catch (PDOException $e) { $vocabOf = $grammarOf = null; }
+
+        $MAX_PER_LESSON = 80; // 一課太多句時只給 AI 看前 80 句，另外告訴它總數
+        $parts = [];
+        $ids = [];
+        foreach ($lessonRows as $l) {
+            $lid = (int)$l['id'];
+            $rows = $byLesson[$lid] ?? [];
+            if (!$rows) continue;
+            $ids[] = $lid;
+            $head = "## 課程 {$lid}：" . ($l['book'] ? "{$l['book']} " : '未指定課本 ') . $l['title'] . "（共 " . count($rows) . " 句";
+            $practiced = count(array_filter($rows, fn($r) => isset($stats[(int)$r['id']])));
+            $head .= "，練過 {$practiced} 句）";
+            $lines = [$head];
+            if ($vocabOf) {
+                $vocabOf->execute([$lid]); $grammarOf->execute([$lid]);
+                $w = $vocabOf->fetchAll(PDO::FETCH_COLUMN); $g = $grammarOf->fetchAll(PDO::FETCH_COLUMN);
+                if ($w) $lines[] = '課本單字：' . implode('、', $w);
+                if ($g) $lines[] = '課本句型：' . implode('／', $g);
+            }
+            foreach (array_slice($rows, 0, $MAX_PER_LESSON) as $r) {
+                $st = $stats[(int)$r['id']] ?? null;
+                $lines[] = '- ' . ($r['is_drill'] ? '[FSI] ' : '') . trim($r['jp_plain']) . '｜' . ($st ? (int)$st['n'] : 0) . '｜' . ($st ? number_format((float)$st['avg'], 1) : '-');
+            }
+            if (count($rows) > $MAX_PER_LESSON) $lines[] = '（其餘 ' . (count($rows) - $MAX_PER_LESSON) . ' 句省略）';
+            $parts[] = implode("\n", $lines);
+        }
+
+        $ai = new AiService($config);
+        $report = $ai->evaluateWholeLibrary(implode("\n\n", $parts), $ids);
+        $titles = [];
+        foreach ($lessonRows as $l) $titles[(int)$l['id']] = ($l['book'] ? $l['book'] . ' ' : '') . $l['title'];
+        foreach ($report['lessons'] as &$lr) { $lr['title'] = $titles[$lr['lesson_id']] ?? ''; $lr['count'] = count($byLesson[$lr['lesson_id']] ?? []); }
+        unset($lr);
+        $report['total'] = array_sum(array_map('count', $byLesson));
+        $report['at'] = date('Y-m-d H:i');
+        echo json_encode(['success' => true, 'report' => $report], JSON_UNESCAPED_UNICODE);
+    } catch (Exception $e) {
+        echo json_encode(['success' => false, 'error' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
+    }
+    exit;
+}
+
 // 4. 目前語言的課程（有課本的依課本分組）
 try {
     try {
@@ -374,6 +450,15 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
         .segs { font-size: 0.8rem; color: var(--text-muted); margin-top: 4px; }
         .segs summary { cursor: pointer; }
         .chip.ai { border: 1px solid currentColor; }
+        .report { margin-top: 10px; font-size: 0.92rem; }
+        .report summary { margin-bottom: 6px; }
+        .report .score { font-size: 1.6rem; font-weight: 700; color: var(--primary-color); margin-right: 8px; }
+        .report h3 { font-size: 0.95rem; margin: 14px 0 4px; }
+        .report ul, .report ol { margin: 0; padding-left: 20px; }
+        .report li { margin-bottom: 2px; }
+        .report table { width: 100%; border-collapse: collapse; margin-top: 4px; font-size: 0.88rem; }
+        .report td { padding: 6px 4px; border-top: 1px solid var(--border-color); vertical-align: top; }
+        .report td a { color: var(--primary-color); text-decoration: none; white-space: nowrap; }
         .empty { text-align: center; color: var(--text-muted); padding: 30px; border: 1px dashed var(--border-color); border-radius: 6px; }
         .more { display: block; margin: 10px auto; }
         .progress-container { display: none; margin-top: 10px; }
@@ -482,6 +567,15 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
             </div>
         </form>
 
+        <?php if (!$filterLesson): ?>
+        <div class="panel" id="overallPanel">
+            <div class="audio-bar">
+                <span id="overallIntro">讓 AI 看過整個句庫（各課句子和你的複習狀況），寫一份整體評估：哪些課要精簡、哪些要補、還缺什麼。</span>
+                <button type="button" id="overallBtn" class="btn btn-primary" onclick="runOverall()">請 AI 評估整個句庫</button>
+            </div>
+            <div id="overallReport" style="display: none;"></div>
+        </div>
+        <?php endif; ?>
         <?php if ($filterLesson): ?>
         <div class="panel" id="aiPanel">
             <div class="audio-bar">
@@ -965,6 +1059,56 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
         }
         if (LESSON) {
             try { renderAi(JSON.parse(localStorage.getItem(aiKey()) || 'null')); } catch (e) {}
+        }
+
+
+        // ===== AI 評估整個句庫 =====
+        const overallKey = 'aiOverall:<?= (int)CURRENT_USER_ID ?>:<?= CURRENT_LANG ?>';
+        const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+        const VERDICT = { good: ['good', '狀況好'], trim: ['bad', '要精簡'], add: ['mid', '要補句'], fix: ['mid', '要修正'] };
+        function renderOverall(r, open = false) {
+            const box = document.getElementById('overallReport');
+            if (!box || !r) return;
+            const list = (title, arr, tag = 'ul') => arr && arr.length ? `<h3>${title}</h3><${tag}>${arr.map(x => `<li>${esc(x)}</li>`).join('')}</${tag}>` : '';
+            const order = { trim: 0, fix: 1, add: 2, good: 3 };
+            const lessons = (r.lessons || []).slice().sort((a, b) => order[a.verdict] - order[b.verdict]);
+            const rowsHtml = lessons.map(l => {
+                const v = VERDICT[l.verdict] || VERDICT.good;
+                const trim = l.verdict === 'trim' && l.trim_estimate ? `，約刪 ${l.trim_estimate} 句` : '';
+                return `<tr><td>${esc(l.title)}<div class="tw">${l.count} 句</div></td><td><span class="chip ${v[0]}">${v[1]}</span></td><td>${esc(l.note)}${trim}</td><td><a href="audio_manager.php?lesson=${l.lesson_id}&sort=lesson">逐句評估 →</a></td></tr>`;
+            }).join('');
+            box.innerHTML = `<details class="report"${open ? ' open' : ''}><summary class="linkish">${open ? '報告' : '展開報告'}</summary>
+                <div><span class="score">${r.overall_score}/10</span>${esc(r.summary)}</div>
+                ${list('接下來要做的事', r.actions, 'ol')}
+                ${list('主要問題', r.problems)}
+                ${list('還缺的', r.gaps)}
+                ${list('做得好的', r.strengths)}
+                ${rowsHtml ? `<h3>各課狀況</h3><table>${rowsHtml}</table>` : ''}
+            </details>`;
+            box.style.display = '';
+            document.getElementById('overallIntro').innerText = `AI 整體評估（${r.at}，共 ${r.total} 句）`;
+            document.getElementById('overallBtn').innerText = '重新評估';
+        }
+        async function runOverall() {
+            const btn = document.getElementById('overallBtn');
+            btn.disabled = true;
+            btn.innerText = 'AI 評估中…（大約要一分鐘）';
+            const fd = new FormData();
+            fd.append('action', 'ai_overall');
+            try {
+                const res = await fetch('audio_manager.php', { method: 'POST', body: fd });
+                const data = await res.json();
+                if (!data.success) throw new Error(data.error || '未知錯誤');
+                try { localStorage.setItem(overallKey, JSON.stringify(data.report)); } catch (e) {}
+                renderOverall(data.report, true);
+            } catch (err) {
+                alert('AI 評估失敗：' + err.message);
+                btn.innerText = '請 AI 評估整個句庫';
+            }
+            btn.disabled = false;
+        }
+        if (!LESSON) {
+            try { renderOverall(JSON.parse(localStorage.getItem(overallKey) || 'null')); } catch (e) {}
         }
 
         applyView();
