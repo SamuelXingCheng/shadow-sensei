@@ -690,7 +690,7 @@ CREATE TABLE IF NOT EXISTS `review_logs` (
 CREATE TABLE IF NOT EXISTS `drill_logs` (
   `id` int NOT NULL AUTO_INCREMENT,
   `user_id` int NOT NULL COMMENT '作答者 ID (1=老公, 2=老婆)',
-  `topic` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '主題：verb=動詞變化, adj=形容詞變化, number=數字與量詞, date=日期與時間, family=家族稱謂, reltime=時間詞, period=期間與頻率, kosoado=こそあど與位置詞',
+  `topic` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '主題：verb=動詞變化, adj=形容詞變化, number=數字與量詞, date=日期與時間, family=家族稱謂, reltime=時間詞, period=期間與頻率, kosoado=こそあど與位置詞, color=顏色, adjword=形容詞單字, en_irr=不規則動詞, en_cmp=比較級, en_emo=-ed/-ing 形容詞, en_prep=介系詞, en_word=英文顏色與形容詞',
   `item_key` varchar(100) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '題目代號，例如 verb:12:te = 課本資料庫第 12 個單字的て形',
   `prompt` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '題目，例如 書きます → て形',
   `answer` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '正確答案',

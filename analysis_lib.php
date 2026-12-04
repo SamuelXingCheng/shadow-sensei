@@ -9,7 +9,8 @@ const AN_MODES = ['listening' => '聽力', 'speaking' => '口說', 'output' => '
 // 畫面與 AI 診斷顯示的句子模式：聽力改看聽解練習（listening_lib.php），句子聽力紀錄只留在計算裡
 const AN_SHOW_MODES = ['speaking' => '口說', 'output' => '輸出'];
 const AN_REASONS = ['vocab' => '單字不熟', 'listening' => '聽不懂', 'shadowing' => '跟讀卡卡', 'recall' => '想不出來', 'grammar' => '文法／變化不會'];
-const AN_DRILL_TOPICS = ['verb' => '動詞變化', 'adj' => '形容詞變化', 'number' => '數字・價錢・量詞', 'date' => '日期・時間', 'family' => '家族稱謂', 'reltime' => '時間詞', 'period' => '期間與頻率', 'kosoado' => 'こそあど・位置詞'];
+const AN_DRILL_TOPICS = ['verb' => '動詞變化', 'adj' => '形容詞變化', 'number' => '數字・價錢・量詞', 'date' => '日期・時間', 'family' => '家族稱謂', 'reltime' => '時間詞', 'period' => '期間與頻率', 'kosoado' => 'こそあど・位置詞', 'color' => '顏色', 'adjword' => '形容詞單字',
+    'en_irr' => '不規則動詞', 'en_cmp' => '形容詞比較級', 'en_emo' => '-ed／-ing 形容詞', 'en_prep' => '介系詞 in・on・at', 'en_word' => '顏色與形容詞'];
 
 /**
  * 600 小時的能力階段：日文參考舊制 JLPT 學習時數（4級 150h、3級 300h、2級 600h，含上課）；這裡只算系統內練習，所以是保守的參考
@@ -304,6 +305,8 @@ function anCompute(PDO $pdo, $lang, $userId, $withVocab = false) {
         $s = $pdo->prepare("SELECT topic, COUNT(*) n, SUM(is_correct) ok FROM drill_logs WHERE user_id = ? AND created_at >= NOW() - INTERVAL 60 DAY GROUP BY topic");
         $s->execute([$userId]);
         foreach ($s->fetchAll() as $r) {
+            // 英文主題是 en_ 開頭，日文、英文的弱點分析各看各的
+            if ((strpos($r['topic'], 'en_') === 0) !== ($lang === 'en')) continue;
             $miss = $pdo->prepare("SELECT prompt, answer, COUNT(*) c FROM drill_logs WHERE user_id = ? AND topic = ? AND is_correct = 0 AND created_at >= NOW() - INTERVAL 60 DAY GROUP BY prompt, answer ORDER BY c DESC LIMIT 3");
             $miss->execute([$userId, $r['topic']]);
             $out['drill'][$r['topic']] = ['n' => (int)$r['n'], 'ok' => (int)$r['ok'], 'rate' => $r['n'] ? $r['ok'] / $r['n'] : 0, 'misses' => $miss->fetchAll()];

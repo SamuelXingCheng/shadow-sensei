@@ -1,6 +1,6 @@
 <?php
 // drill.php
-// 主題特訓：規則固定、組合很多的主題 (目前是動詞變化)，大量快速出題、立刻對答案
+// 主題特訓：規則固定、組合很多的主題，大量快速出題、立刻對答案；日文、英文各有自己的主題
 require_once 'db.php';
 
 $langName = (CURRENT_LANG === 'en') ? '英文' : '日文';
@@ -93,7 +93,7 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
         .hint { font-size: 0.85rem; color: var(--text-muted); }
         .alert { padding: 14px; border-radius: 4px; margin-bottom: 18px; background: rgba(255, 86, 48, 0.15); color: var(--danger-color); }
 
-        .topics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 18px; }
+        .topics { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 18px; }
         .topic { border: 1px solid var(--border-color); background: var(--card-bg); border-radius: 6px; padding: 10px 6px; text-align: center; font-size: 0.9rem; font-weight: 600; cursor: pointer; color: var(--text-main); font-family: inherit; }
         .topic.on { border-color: var(--primary-color); color: var(--primary-color); background: var(--badge-bg); }
         .topic.soon { color: #a5adba; }
@@ -153,7 +153,14 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
 
         <div id="setupScreen">
             <div class="topics" id="topicTabs">
-                <button type="button" class="topic on" data-topic="verb" onclick="selectTopic('verb')">動詞變化<small>て形・ない形</small></button>
+<?php if (CURRENT_LANG === 'en'): ?>
+                <button type="button" class="topic" data-topic="en_irr" onclick="selectTopic('en_irr')">不規則動詞<small>went・gone</small></button>
+                <button type="button" class="topic" data-topic="en_cmp" onclick="selectTopic('en_cmp')">比較級<small>bigger・best</small></button>
+                <button type="button" class="topic" data-topic="en_emo" onclick="selectTopic('en_emo')">-ed 與 -ing<small>bored・boring</small></button>
+                <button type="button" class="topic" data-topic="en_prep" onclick="selectTopic('en_prep')">介系詞<small>in・on・at</small></button>
+                <button type="button" class="topic" data-topic="en_word" onclick="selectTopic('en_word')">顏色與形容詞<small>意思・反義詞</small></button>
+<?php else: ?>
+                <button type="button" class="topic" data-topic="verb" onclick="selectTopic('verb')">動詞變化<small>て形・ない形</small></button>
                 <button type="button" class="topic" data-topic="adj" onclick="selectTopic('adj')">形容詞變化<small>い・な</small></button>
                 <button type="button" class="topic" data-topic="number" onclick="selectTopic('number')">數字與量詞<small>價錢・量詞</small></button>
                 <button type="button" class="topic" data-topic="date" onclick="selectTopic('date')">日期與時間<small>月日・時刻</small></button>
@@ -161,10 +168,46 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
                 <button type="button" class="topic" data-topic="reltime" onclick="selectTopic('reltime')">時間詞<small>昨日・来週</small></button>
                 <button type="button" class="topic" data-topic="period" onclick="selectTopic('period')">期間與頻率<small>〜時間・〜回</small></button>
                 <button type="button" class="topic" data-topic="kosoado" onclick="selectTopic('kosoado')">こそあど<small>これ・ここ・上下</small></button>
+                <button type="button" class="topic" data-topic="color" onclick="selectTopic('color')">顏色<small>赤い・緑の</small></button>
+                <button type="button" class="topic" data-topic="adjword" onclick="selectTopic('adjword')">形容詞單字<small>意思・反義詞</small></button>
+<?php endif; ?>
             </div>
 
             <div class="card">
-                <div class="topic-panel" data-topic="verb">
+<?php if (CURRENT_LANG === 'en'): ?>
+                <div class="topic-panel" data-topic="en_irr" style="display: none;">
+                    <h2 class="card-header">不規則動詞特訓</h2>
+                    <div class="hint">常用不規則動詞的過去式、過去分詞。go - went - gone、bring - brought 這類要背的，也有 lie／lay 這種容易混的。</div>
+                    <div class="section-label">要練哪一個形</div>
+                    <div class="chips" data-chips="enIrr"></div>
+                </div>
+
+                <div class="topic-panel" data-topic="en_cmp" style="display: none;">
+                    <h2 class="card-header">形容詞比較級・最高級特訓</h2>
+                    <div class="hint">-er／-est、more／most、重複字尾（bigger）、y 改 i（easier），以及 good - better - best 這種不規則的。</div>
+                    <div class="section-label">要練哪一個</div>
+                    <div class="chips" data-chips="enCmp"></div>
+                </div>
+
+                <div class="topic-panel" data-topic="en_emo" style="display: none;">
+                    <h2 class="card-header">-ed 與 -ing 形容詞特訓</h2>
+                    <div class="hint">人覺得用 -ed（I was bored），事情讓人覺得用 -ing（the lecture was boring）。看句子選對的那一個。</div>
+                </div>
+
+                <div class="topic-panel" data-topic="en_prep" style="display: none;">
+                    <h2 class="card-header">介系詞 in・on・at 特訓</h2>
+                    <div class="hint">時間：年月季節用 in、星期日期用 on、時刻用 at。地點：裡面用 in、表面和公車用 on、一個點用 at。</div>
+                </div>
+
+                <div class="topic-panel" data-topic="en_word" style="display: none;">
+                    <h2 class="card-header">顏色與形容詞特訓</h2>
+                    <div class="hint">顏色（navy、beige 這類不常用但會遇到的）、常用形容詞的意思和反義詞（polite ↔ rude、shallow ↔ deep）。</div>
+                    <div class="section-label">要練哪些</div>
+                    <div class="chips" data-chips="enWord"></div>
+                </div>
+
+<?php else: ?>
+                <div class="topic-panel" data-topic="verb" style="display: none;">
                     <h2 class="card-header">動詞變化特訓</h2>
                     <?php if (!$lessonGroups['verb']): ?>
                         <div class="hint">課本資料庫裡還沒有動詞。到 <a href="textbook.php">課本資料庫</a> 拍單字頁，AI 會記下每個動詞是第幾類，這裡就能出題了。</div>
@@ -236,6 +279,21 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
                     <div class="chips" data-chips="positionDirs"></div>
                 </div>
 
+                <div class="topic-panel" data-topic="color" style="display: none;">
+                    <h2 class="card-header">顏色特訓</h2>
+                    <div class="hint">赤・青・白・黒・黄色・茶色 有い形容詞（赤い車、黄色い花）；其他顏色要用「の」（緑の車、ピンクの服）。</div>
+                    <div class="section-label">要練哪些</div>
+                    <div class="chips" data-chips="colorKinds"></div>
+                </div>
+
+                <div class="topic-panel" data-topic="adjword" style="display: none;">
+                    <h2 class="card-header">形容詞單字特訓</h2>
+                    <div class="hint">常用い形容詞、な形容詞的意思和反義詞，還有接名詞時要不要加な（きれいな花、有名な人）。同音的 暑い・熱い・厚い 會放在一起考。形容詞的變化（〜くない、〜かった）在「形容詞變化」。</div>
+                    <div class="section-label">要練哪些</div>
+                    <div class="chips" data-chips="adjWordKinds"></div>
+                </div>
+
+<?php endif; ?>
                 <div class="section-label">題數與作答方式 <span id="statNote" style="font-weight: 400;"></span></div>
                 <div class="chips">
                     <label class="chip"><input type="radio" name="count" value="10">10 題</label>
@@ -257,7 +315,7 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
             <div class="progress"><span id="progText"></span><span id="scoreText"></span></div>
             <div class="bar"><div id="progBar"></div></div>
             <div id="listenBox" style="display: none; text-align: center; margin-bottom: 12px;">
-                <button class="btn btn-secondary" onclick="playCurrent()">🔊 再聽一次</button>
+                <button class="btn btn-secondary" onclick="playCurrent()">再聽一次</button>
             </div>
             <div class="prompt-word" id="promptWord"></div>
             <div class="prompt-reading" id="promptReading"></div>
@@ -294,10 +352,13 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
 <script src="drill_verb.js"></script>
 <script src="drill_topics.js"></script>
 <script src="drill_topics_more.js"></script>
+<script src="drill_topics_vocab.js"></script>
+<script src="drill_en.js"></script>
 <script src="drill.js"></script>
 <script>
 const WORDS = <?= json_encode($verbs, JSON_UNESCAPED_UNICODE) ?>;
 const STATS = <?= json_encode((object)$stats, JSON_UNESCAPED_UNICODE) ?>;
+const DRILL_LANG = <?= json_encode(CURRENT_LANG) ?>;
 initDrill();
 </script>
 </body>
