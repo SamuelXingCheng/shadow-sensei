@@ -89,6 +89,57 @@ function outputRate(kind) {
         if (res.success) { lastArchivedId = s.id; bumpArchived(1); showArchiveToast('已在輸出模式封存，之後不會再出現', true); }
     }).catch(() => {});
 }
+// 我的說法不一樣：打字或錄音，請 AI 判斷（評分照樣用看答案時的秒數）
+let ojRecorder = null, ojChunks = [];
+function resetJudge() {
+    const t = document.getElementById('oj-text'), r = document.getElementById('oj-result');
+    if (t) t.value = '';
+    if (r) r.innerHTML = '';
+    if (ojRecorder && ojRecorder.state === 'recording') { ojRecorder.onstop = null; ojRecorder.stop(); }
+    const b = document.getElementById('oj-rec');
+    if (b) { b.innerText = '錄音判斷'; b.classList.remove('recording'); }
+}
+async function sendJudge(fd) {
+    const s = AppConfig.sentences[currentIndex], c = curItem(s), box = document.getElementById('oj-result');
+    fd.append('action', 'judge'); fd.append('target', c.jp_plain); fd.append('tw', c.tw_translation || '');
+    box.innerHTML = '<span class="m">AI 判斷中…</span>';
+    try {
+        const j = await (await fetch('output_variants.php', { method: 'POST', body: fd })).json();
+        if (!j.success) throw new Error(j.error || '判斷失敗');
+        if (AppConfig.sentences[currentIndex] !== s) return;
+        const label = { correct: '這樣說可以', ok: '意思對，但可以更自然', wrong: '這樣說不對' }[j.verdict];
+        const esc = x => String(x || '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+        box.innerHTML = `<div><span class="v ${j.verdict}">${label}</span></div>
+            <div><span class="m">你說的：</span>${esc(j.heard)}</div>
+            ${j.fixed && j.fixed !== j.heard ? `<div><span class="m">改成：</span>${esc(j.fixed)}</div>` : ''}
+            <div class="m">${esc(j.explain)}</div>`;
+        markSuggestion(j.verdict === 'wrong' ? 1 : 2);
+    } catch (e) { box.innerHTML = `<span class="v wrong">${e.message}</span>`; }
+}
+function judgeOutput() {
+    const t = document.getElementById('oj-text').value.trim();
+    if (!t) { document.getElementById('oj-text').focus(); return; }
+    const fd = new FormData(); fd.append('said', t); sendJudge(fd);
+}
+async function judgeRecord() {
+    const btn = document.getElementById('oj-rec');
+    if (ojRecorder && ojRecorder.state === 'recording') { ojRecorder.stop(); return; }
+    try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        ojChunks = []; ojRecorder = new MediaRecorder(stream);
+        ojRecorder.ondataavailable = e => { if (e.data.size > 0) ojChunks.push(e.data); };
+        ojRecorder.onstop = () => {
+            stream.getTracks().forEach(t => t.stop());
+            btn.innerText = '錄音判斷'; btn.classList.remove('recording');
+            const mime = ojRecorder.mimeType || 'audio/webm';
+            const fd = new FormData();
+            fd.append('audio', new Blob(ojChunks, { type: mime }), 'said');
+            fd.append('audio_mime', mime);
+            sendJudge(fd);
+        };
+        ojRecorder.start(); btn.innerText = '說完按這裡'; btn.classList.add('recording');
+    } catch (e) { alert('麥克風存取失敗。'); }
+}
 function markSuggestion(score) {
     document.querySelectorAll('#srs-panel .srs-btn').forEach((b, i) => b.classList.toggle('sug', i + 1 === score));
 }
@@ -415,6 +466,7 @@ function loadCard(index) {
     markSuggestion(0);
     const outTimer = document.getElementById('out-timer');
     if (outTimer) outTimer.style.display = 'none';
+    resetJudge();
     if (isOutput()) startOutputClock();
     updateUIState();
     
@@ -591,6 +643,7 @@ function updateUIState() {
         const c = curItem(s);
         const orig = document.getElementById('out-orig');
         if (orig) orig.style.display = 'none';
+        if (cardState === 0) { const judge = document.getElementById('out-judge'); if (judge) judge.style.display = 'none'; }
 
         if (cardState === 0) {
             // 階段一：純中文極限檢索（有 AI 換情境的題目就用新題）
@@ -615,6 +668,8 @@ function updateUIState() {
                 uiPlain.innerText = c.jp_plain;
                 uiPlain.style.display = 'block';
             }
+            const judge = document.getElementById('out-judge');
+            if (judge) judge.style.display = 'block';
             if (orig && c.isVariant) {
                 orig.innerText = (c.focus ? `練習：${c.focus}　` : '') + `原句：${s.jp_plain}`;
                 orig.style.display = 'block';

@@ -153,6 +153,15 @@
         .out-timer { display: none; text-align: center; font-size: 1.6rem; font-weight: 700; color: var(--text-muted); margin: 10px 0 4px; font-variant-numeric: tabular-nums; }
         .out-timer.slow { color: var(--btn-hard); }
         .out-timer small { display: block; font-size: 0.85rem; font-weight: 500; color: var(--text-muted); margin-top: 2px; }
+        .out-judge { display: none; margin: 12px auto 0; max-width: 560px; text-align: left; }
+        .oj-row { display: flex; gap: 6px; flex-wrap: wrap; }
+        .oj-row input { flex: 1 1 200px; min-width: 0; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--light-bg-1); color: var(--text-main); font-size: 0.9rem; font-family: inherit; }
+        .oj-btn { padding: 8px 12px; border-radius: 6px; border: 1px solid var(--border-color); background: transparent; color: var(--text-main); font-size: 0.85rem; cursor: pointer; white-space: nowrap; font-family: inherit; }
+        .oj-btn.recording { border-color: var(--danger-color); color: var(--danger-color); }
+        #oj-result { font-size: 0.88rem; line-height: 1.7; margin-top: 8px; }
+        #oj-result .v { font-weight: 700; }
+        #oj-result .v.correct { color: #57d9a3; } #oj-result .v.ok { color: var(--btn-hard); } #oj-result .v.wrong { color: var(--danger-color); }
+        #oj-result .m { color: var(--text-muted); }
         .out-orig { display: none; text-align: center; font-size: 0.85rem; color: var(--text-muted); margin-top: 6px; }
         .srs-btn.sug { outline: 3px solid var(--text-main); outline-offset: 2px; }
         .srs-panel.out-mode .srs-btn { flex: 1 1 0; }
@@ -484,6 +493,14 @@
             <div class="content-tw" id="ui-tw"></div>
             <div class="out-orig" id="out-orig"></div>
             <div class="out-timer" id="out-timer"></div>
+            <div class="out-judge" id="out-judge" onclick="event.stopPropagation()">
+                <div class="oj-row">
+                    <input type="text" id="oj-text" placeholder="我的說法不一樣：打出來給 AI 判斷" onkeydown="if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); judgeOutput(); }">
+                    <button type="button" class="oj-btn" onclick="judgeOutput()">判斷</button>
+                    <button type="button" class="oj-btn" id="oj-rec" onclick="judgeRecord()">錄音判斷</button>
+                </div>
+                <div id="oj-result"></div>
+            </div>
             
             <div class="tool-bar" onclick="event.stopPropagation()">
                 

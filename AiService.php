@@ -1003,6 +1003,36 @@ PROMPT;
         return $res;
     }
 
+    /**
+     * 輸出模式：學生的說法跟正解不一樣時，判斷他的說法對不對
+     * $said 是打字的內容；$audio = ['mime','data'(base64)] 是錄音（有錄音時先聽寫）
+     * 回傳 ['heard','verdict'(correct|ok|wrong),'fixed','explain']
+     */
+    public function judgeOutput($tw, $target, $said = '', $audio = null) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $L = $this->libLang();
+        $src = $audio ? "學生的回答是附上的錄音，請先把他說的{$L['name']}原樣聽寫下來（說錯也照實寫，不要幫他修正）。" : "學生的回答（打字）：{$said}";
+        $prompt = <<<PROMPT
+你是{$L['name']}老師。學生在練「看中文，馬上說出{$L['name']}」，他的說法跟參考答案不一樣，請判斷他的說法可不可以。
+題目（中文）：{$tw}
+參考答案：{$target}
+{$src}
+
+判斷標準：
+- correct：意思和參考答案一樣，文法、用字都自然正確（換個說法、換同義詞、語序不同都可以）。
+- ok：意思對、母語人士聽得懂，但有小地方不自然或禮貌程度不同。
+- wrong：意思不對、漏掉重要資訊，或有明顯的文法錯誤。
+欄位：heard 是學生說的內容（打字時照抄）；fixed 是把學生的說法改成正確自然的版本（盡量保留他的說法，correct 時照抄）；explain 用繁體中文一兩句說明差在哪、為什麼可以或不行。不要用表情符號。
+
+只回傳 JSON：{"heard": "...", "verdict": "correct", "fixed": "...", "explain": "..."}
+PROMPT;
+        $parts = $audio ? [["inlineData" => ["mimeType" => $audio['mime'], "data" => $audio['data']]]] : [];
+        $res = $this->callGeminiApi($prompt, $parts);
+        if (!is_array($res) || empty($res['verdict'])) throw new Exception("AI 判斷失敗，請再試一次。");
+        $v = in_array($res['verdict'], ['correct', 'ok', 'wrong'], true) ? $res['verdict'] : 'ok';
+        return ['heard' => trim((string)($res['heard'] ?? $said)), 'verdict' => $v, 'fixed' => trim((string)($res['fixed'] ?? '')), 'explain' => trim((string)($res['explain'] ?? ''))];
+    }
+
     // 聽解：各級數的長度與說話方式
     private function listeningSpec($level) {
         $map = [
