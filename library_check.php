@@ -5,6 +5,7 @@
 //   2. 覆蓋度：某一課哪些單字、句型還沒有句子，可以直接送去補句；哪些單字用得太多
 //   3. 相似句：幾乎一樣的句子，留一句、刪一句
 //   4. 舊課程整理：以前建立的課程（沒有指定課本）裡的句子，依課本單字句型建議搬到第幾課
+//   5. 精簡：一課句子太多時，挑出能讓每個單字、句型都留夠句數的最少句子，其他建議刪除
 require_once 'db.php';
 require_once 'library_check_lib.php';
 
@@ -40,32 +41,43 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $vs->execute([$lid, CURRENT_LANG]);
             $vmap = [];
             foreach ($vs->fetchAll() as $v) $vmap[(int)$v['id']] = $v['word'] . ($v['reading'] && $v['reading'] !== $v['word'] ? "（{$v['reading']}）" : '') . ' ' . $v['meaning'];
-            $ss = $pdo->prepare("SELECT id, jp_plain FROM sentences WHERE lesson_id = ? AND target_lang = ? AND jp_plain <> ''");
-            $ss->execute([$lid, CURRENT_LANG]);
-            $smap = [];
-            foreach ($ss->fetchAll() as $r) $smap[(int)$r['id']] = $r['jp_plain'];
+            $ss = $pdo->prepare("SELECT s.id, s.jp_plain, EXISTS (SELECT 1 FROM sentence_vocab_tags t WHERE t.sentence_id = s.id AND t.word = ?) AS checked
+                FROM sentences s WHERE s.lesson_id = ? AND s.target_lang = ? AND s.jp_plain <> ''");
+            $ss->execute(["__checked__:{$lid}", $lid, CURRENT_LANG]);
+            $rows = $ss->fetchAll();
             if (!$vmap) throw new Exception('這一課還沒有單字表。');
-            if (!$smap) throw new Exception('這一課還沒有句子。');
+            if (!$rows) throw new Exception('這一課還沒有句子。');
+            // 只送還沒檢查過的句子；全部都檢查過時才整課重新檢查
+            $smap = [];
+            foreach ($rows as $r) if (!$r['checked']) $smap[(int)$r['id']] = $r['jp_plain'];
+            $recheck = !$smap;
+            if ($recheck) foreach ($rows as $r) $smap[(int)$r['id']] = $r['jp_plain'];
             $ai = new AiService($config);
             $wordOf = $pdo->prepare("SELECT word FROM lesson_vocab WHERE id = ?");
             $del = $pdo->prepare("DELETE FROM sentence_vocab_tags WHERE sentence_id = ? AND (source = 'ai_check' OR word = ?)");
             $ins = $pdo->prepare("INSERT IGNORE INTO sentence_vocab_tags (sentence_id, word, lesson_vocab_id, source) VALUES (?, ?, ?, 'ai_check')");
             $words = [];
             foreach ($vmap as $id => $_) { $wordOf->execute([$id]); $words[$id] = $wordOf->fetchColumn(); }
-            $done = 0;
-            foreach (array_chunk($smap, 60, true) as $chunk) {
+            $save = function ($sid, array $vids) use ($pdo, $del, $ins, $words, $lid) {
+                $del->execute([$sid, "__checked__:{$lid}"]);
+                $ins->execute([$sid, "__checked__:{$lid}", null]);
+                foreach ($vids as $vid) $ins->execute([$sid, $words[$vid], $vid]);
+            };
+            $done = 0; $empty = 0;
+            // 一次 30 句；AI 漏回的句子再單獨問一次，第二次還是沒回，通常是這句沒用到這課的單字，就記成檢查過、沒有單字
+            foreach (array_chunk($smap, 30, true) as $chunk) {
                 $result = $ai->tagSentenceVocab($chunk, $vmap);
-                $pdo->beginTransaction();
-                foreach ($chunk as $sid => $_) {
-                    if (!array_key_exists($sid, $result)) continue; // AI 漏回的句子不動
-                    $del->execute([$sid, "__checked__:{$lid}"]);
-                    $ins->execute([$sid, "__checked__:{$lid}", null]);
-                    foreach ($result[$sid] as $vid) $ins->execute([$sid, $words[$vid], $vid]);
-                    $done++;
+                $missing = array_diff_key($chunk, $result);
+                if ($missing) {
+                    $retry = $ai->tagSentenceVocab($missing, $vmap);
+                    $result += $retry;
+                    foreach (array_diff_key($missing, $retry) as $sid => $_) { $result[$sid] = []; $empty++; }
                 }
+                $pdo->beginTransaction();
+                foreach ($chunk as $sid => $_) { $save($sid, $result[$sid] ?? []); $done++; }
                 $pdo->commit();
             }
-            $message = "AI 檢查完成：{$done} 句已標好用到哪些單字。";
+            $message = ($recheck ? '整課重新檢查完成：' : 'AI 檢查完成：') . "{$done} 句已標好用到哪些單字" . ($empty ? "（其中 {$empty} 句 AI 兩次都沒回，當作沒用到這課的單字）" : '') . '。';
         } elseif ($action === 'delete_many') {
             $ids = array_slice(array_filter(array_map('intval', (array)($_POST['sentence_ids'] ?? []))), 0, 200);
             $del = $pdo->prepare("DELETE FROM sentences WHERE id = ? AND target_lang = ?");
@@ -171,7 +183,7 @@ function coverageOf($lid, $vocab, $grammar, $byLesson, $sentences, $pending = []
             if (!lcHasVocab($st, $v)) continue;
             if ((int)$st['lesson_id'] === $lid) $in++; else $other++;
         }
-        $words[] = ['row' => $v, 'in' => $in, 'other' => $other, 'checkable' => (bool)($v['keys'] || $v['rkeys']), 'pending' => $pendingCount($v)];
+        $words[] = ['row' => $v, 'in' => $in, 'other' => $other, 'checkable' => (bool)($v['keys'] || $v['rkeys'] || $in + $other > 0), 'pending' => $pendingCount($v)];
     }
     foreach ($grammar[$lid] ?? [] as $g) {
         $in = 0;
@@ -179,6 +191,58 @@ function coverageOf($lid, $vocab, $grammar, $byLesson, $sentences, $pending = []
         $patterns[] = ['row' => $g, 'in' => $in, 'checkable' => (bool)$g['keys']];
     }
     return ['words' => $words, 'patterns' => $patterns, 'count' => count($ids)];
+}
+
+// 精簡：先留下必留的句子（FSI 變形題與它們的母句、選擇保留的複習中句子），
+// 再一句一句挑「補到最多還不夠的單字／句型」的句子，直到每個單字有 $minW 句、每個句型有 $minP 句（句子本來就不夠的照現有的算）
+function trimPlan($lid, $vocab, $grammar, $byLesson, $sentences, $progress, $minW, $minP, $keepReviewed) {
+    $ids = $byLesson[$lid] ?? [];
+    $items = []; // key => ['label','need','have']
+    $covers = []; // sid => [key]
+    foreach ($ids as $sid) $covers[$sid] = [];
+    foreach ($vocab[$lid] ?? [] as $v) {
+        $k = 'v' . $v['id']; $n = 0;
+        foreach ($ids as $sid) if (lcHasVocab($sentences[$sid], $v)) { $covers[$sid][] = $k; $n++; }
+        if ($n) $items[$k] = ['label' => $v['word'], 'kind' => 'vocab', 'total' => $n, 'need' => min($minW, $n), 'have' => 0];
+    }
+    foreach ($grammar[$lid] ?? [] as $g) {
+        if (!$g['keys']) continue;
+        $k = 'g' . $g['id']; $n = 0;
+        foreach ($ids as $sid) if (lcContainsAll($sentences[$sid]['text'], $g['keys'])) { $covers[$sid][] = $k; $n++; }
+        if ($n) $items[$k] = ['label' => $g['pattern'], 'kind' => 'grammar', 'total' => $n, 'need' => min($minP, $n), 'have' => 0];
+    }
+    $bases = [];
+    foreach ($ids as $sid) if ($sentences[$sid]['is_drill'] && $sentences[$sid]['base_sentence']) $bases[trim($sentences[$sid]['base_sentence'])] = true;
+    $keep = []; $why = [];
+    foreach ($ids as $sid) {
+        $st = $sentences[$sid];
+        if ($st['is_drill']) { $keep[$sid] = true; $why[$sid] = 'FSI 變形題'; }
+        elseif (isset($bases[$st['text']])) { $keep[$sid] = true; $why[$sid] = 'FSI 母句'; }
+        elseif ($keepReviewed && ($progress[$sid]['n'] ?? 0)) { $keep[$sid] = true; $why[$sid] = '複習中'; }
+    }
+    foreach ($keep as $sid => $_) foreach ($covers[$sid] as $k) $items[$k]['have']++;
+    while (true) {
+        $best = null; $bestKey = null;
+        foreach ($ids as $sid) {
+            if (isset($keep[$sid])) continue;
+            $gain = 0;
+            foreach ($covers[$sid] as $k) if ($items[$k]['have'] < $items[$k]['need']) $gain++;
+            if (!$gain) continue;
+            // 補得多的優先；一樣多就留複習過的、再留比較早的
+            $key = [$gain, ($progress[$sid]['n'] ?? 0) * 100 + ($progress[$sid]['reps'] ?? 0), -$sid];
+            if ($bestKey === null || $key > $bestKey) { $best = $sid; $bestKey = $key; }
+        }
+        if ($best === null) break;
+        $keep[$best] = true; $why[$best] = '補單字句型';
+        foreach ($covers[$best] as $k) $items[$k]['have']++;
+    }
+    $drop = [];
+    foreach ($ids as $sid) if (!isset($keep[$sid])) $drop[] = $sid;
+    // 刪掉後每個單字、句型剩幾句
+    $after = [];
+    foreach ($items as $k => $it) $after[$k] = 0;
+    foreach ($keep as $sid => $_) foreach ($covers[$sid] as $k) $after[$k]++;
+    return ['ids' => $ids, 'keep' => $keep, 'why' => $why, 'drop' => $drop, 'items' => $items, 'after' => $after, 'covers' => $covers];
 }
 
 // 相似句（全部句子一起比）
@@ -197,7 +261,7 @@ foreach ($groups as $g) foreach ($g['ids'] as $sid) {
 $keepScore = fn($sid) => ($progress[$sid]['n'] ?? 0) * 100 + ($progress[$sid]['reps'] ?? 0);
 
 $tab = $_GET['tab'] ?? 'overview';
-if (!in_array($tab, ['overview', 'coverage', 'similar', 'old'], true)) $tab = 'overview';
+if (!in_array($tab, ['overview', 'coverage', 'similar', 'old', 'trim'], true)) $tab = 'overview';
 $selLesson = (int)($_GET['lesson'] ?? 0);
 if (!isset($bookLessons[$selLesson])) $selLesson = $bookLessons ? array_key_first($bookLessons) : 0;
 
@@ -228,6 +292,10 @@ if ($tab === 'old') {
     }
 }
 
+$trimW = max(1, min(5, (int)($_GET['min_w'] ?? 2)));
+$trimP = max(1, min(10, (int)($_GET['min_p'] ?? 4)));
+$trimKeepReviewed = ($_GET['keep_reviewed'] ?? '1') === '1';
+$trim = ($tab === 'trim' && $selLesson) ? trimPlan($selLesson, $vocab, $grammar, $byLesson, $sentences, $progress, $trimW, $trimP, $trimKeepReviewed) : null;
 $cov = ($tab === 'coverage' && $selLesson) ? coverageOf($selLesson, $vocab, $grammar, $byLesson, $sentences, $pending) : null;
 $overview = [];
 if ($tab === 'overview') {
@@ -324,6 +392,7 @@ $pct = fn($a, $b) => $b ? round($a / $b * 100) : null;
         <a href="?tab=coverage&lesson=<?= $selLesson ?>" class="<?= $tab === 'coverage' ? 'on' : '' ?>">各課覆蓋度</a>
         <a href="?tab=similar" class="<?= $tab === 'similar' ? 'on' : '' ?>">相似句<span class="n"><?= count($groups) ?></span></a>
         <a href="?tab=old" class="<?= $tab === 'old' ? 'on' : '' ?>">舊課程整理<span class="n"><?= $oldCount ?></span></a>
+        <a href="?tab=trim&lesson=<?= $selLesson ?>" class="<?= $tab === 'trim' ? 'on' : '' ?>">精簡</a>
     </div>
 
 <?php if (!$bookLessons): ?>
@@ -360,7 +429,7 @@ $pct = fn($a, $b) => $b ? round($a / $b * 100) : null;
             <select name="lesson" onchange="this.form.submit()">
                 <?php foreach ($bookLessons as $lid => $l): ?><option value="<?= $lid ?>" <?= $lid === $selLesson ? 'selected' : '' ?>><?= $h($lessonName($lid)) ?></option><?php endforeach; ?>
             </select>
-            <span class="hint">這一課有 <?= $cov['count'] ?> 句</span>
+            <span class="hint">這一課有 <?= $cov['count'] ?> 句<?php if ($cov['count'] > 40): ?>，句子太多可以到 <a href="?tab=trim&lesson=<?= $selLesson ?>">精簡</a> 分頁刪掉多的<?php endif; ?></span>
         </form>
         <?php
         $checkedN = 0;
@@ -372,7 +441,8 @@ $pct = fn($a, $b) => $b ? round($a / $b * 100) : null;
         <?php else: ?>
             <form method="post" action="?tab=coverage&lesson=<?= $selLesson ?>" onsubmit="this.querySelector('button').disabled = true; this.querySelector('button').innerText = 'AI 檢查中…';" style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
                 <input type="hidden" name="action" value="ai_check"><input type="hidden" name="lesson_id" value="<?= $selLesson ?>">
-                <button class="btn btn-ghost">請 AI 檢查這一課</button>
+                <?php $allChecked = $cov['count'] > 0 && $checkedN >= $cov['count']; ?>
+                <button class="btn btn-ghost"<?= $allChecked ? " onclick=\"return confirm('這一課的句子都檢查過了，要整課重新檢查嗎？')\"" : '' ?>><?= $allChecked ? '整課重新檢查' : ($checkedN ? '檢查剩下的 ' . ($cov['count'] - $checkedN) . ' 句' : '請 AI 檢查這一課') ?></button>
                 <span class="hint">AI 已檢查 <?= $checkedN ?> / <?= $cov['count'] ?> 句。文字比對會漏掉動詞變化、也會把「去年」算成「年」，AI 檢查過的句子改用 AI 的判斷。新產生的句子會自動帶 AI 標記。</span>
             </form>
         <?php endif; ?>
@@ -493,7 +563,7 @@ $pct = fn($a, $b) => $b ? round($a / $b * 100) : null;
             <tr>
                 <td><?= $h($w['row']['word']) ?> <span class="muted"><?= $h($w['row']['reading']) ?></span></td>
                 <td class="hide-m muted"><?= $h($w['row']['meaning']) ?></td>
-                <td class="num"><?php if (!$w['checkable']): ?><span class="muted">無法比對</span><?php elseif ($w['in'] === 0): ?><span class="tag miss">0</span><?php if ($w['pending']): ?><div><span class="tag warn">待歸檔 <?= $w['pending'] ?></span></div><?php endif; ?><?php else: ?><?= $w['in'] ?><?php endif; ?></td>
+                <td class="num"><?php if (!$w['checkable']): ?><span class="muted" title="字太短（例如とる、おく、に），用文字找會到處誤判，只能靠 AI 檢查標記。按上面的「請 AI 檢查這一課」後，AI 標到的句子就會算進來。">要 AI 檢查</span><?php elseif ($w['in'] === 0): ?><span class="tag miss">0</span><?php if ($w['pending']): ?><div><span class="tag warn">待歸檔 <?= $w['pending'] ?></span></div><?php endif; ?><?php else: ?><?= $w['in'] ?><?php endif; ?></td>
                 <td class="num muted"><?= $w['checkable'] ? $w['other'] : '' ?></td>
             </tr>
             <?php endforeach; ?>
@@ -555,6 +625,68 @@ $pct = fn($a, $b) => $b ? round($a / $b * 100) : null;
         </div>
         <?php endforeach; ?>
     </div>
+
+<?php elseif ($tab === 'trim'): $T = $trim; $q = http_build_query(['tab' => 'trim', 'lesson' => $selLesson, 'min_w' => $trimW, 'min_p' => $trimP, 'keep_reviewed' => $trimKeepReviewed ? 1 : 0]); ?>
+    <div class="card">
+        <h2>精簡這一課</h2>
+        <form method="get" style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+            <input type="hidden" name="tab" value="trim">
+            <select name="lesson" onchange="this.form.submit()">
+                <?php foreach ($bookLessons as $lid => $l): ?><option value="<?= $lid ?>" <?= $lid === $selLesson ? 'selected' : '' ?>><?= $h($lessonName($lid)) ?></option><?php endforeach; ?>
+            </select>
+            <select name="min_w" onchange="this.form.submit()"><?php foreach ([1, 2, 3] as $n): ?><option value="<?= $n ?>" <?= $trimW === $n ? 'selected' : '' ?>>每個單字留 <?= $n ?> 句</option><?php endforeach; ?></select>
+            <select name="min_p" onchange="this.form.submit()"><?php foreach ([2, 3, 4, 6, 8] as $n): ?><option value="<?= $n ?>" <?= $trimP === $n ? 'selected' : '' ?>>每個句型留 <?= $n ?> 句</option><?php endforeach; ?></select>
+            <select name="keep_reviewed" onchange="this.form.submit()">
+                <option value="1" <?= $trimKeepReviewed ? 'selected' : '' ?>>複習中的句子一律保留</option>
+                <option value="0" <?= !$trimKeepReviewed ? 'selected' : '' ?>>複習中的也可以刪（優先留）</option>
+            </select>
+        </form>
+        <div class="hint" style="margin-top: 10px;">系統用句庫健檢的比對結果，挑出能讓每個單字、句型都留夠句數的最少句子；同樣能補的，先留複習過的、再留比較早的。FSI 變形題和它們的母句不會動。句子本來就不夠的單字句型，現有的句子全部留下。比對不到的單字（例如字太短）不算進來，可以先在「各課覆蓋度」請 AI 檢查這一課，結果會比較準。</div>
+        <?php if ($T): $nKeep = count($T['keep']); $nDrop = count($T['drop']); ?>
+            <div style="margin-top: 12px; font-size: 0.95rem;">這一課 <b><?= count($T['ids']) ?></b> 句：建議留 <b><?= $nKeep ?></b> 句，可以刪 <b style="color: #ff8f73;"><?= $nDrop ?></b> 句。</div>
+        <?php endif; ?>
+    </div>
+    <?php if ($T): ?>
+    <div class="card">
+        <h2>刪掉之後每個單字、句型剩幾句</h2>
+        <table>
+            <tr><th>單字／句型</th><th class="num">現在</th><th class="num">刪掉後</th></tr>
+            <?php foreach ($T['items'] as $k => $it): ?>
+                <tr><td><?= $h($it['label']) ?> <span class="muted"><?= $it['kind'] === 'grammar' ? '句型' : '' ?></span></td><td class="num"><?= $it['total'] ?></td><td class="num"><?= $T['after'][$k] ?></td></tr>
+            <?php endforeach; ?>
+        </table>
+    </div>
+    <form method="post" action="?<?= $h($q) ?>" class="card" onsubmit="const n = this.querySelectorAll('input[name=&quot;sentence_ids[]&quot;]:checked').length; if (!n) { alert('沒有勾選句子。'); return false; } return confirm('確定刪除勾選的 ' + n + ' 句？兩個人在這些句子的複習紀錄也會一起刪掉。');">
+        <input type="hidden" name="action" value="delete_many">
+        <h2>建議刪除（<?= count($T['drop']) ?> 句）</h2>
+        <?php if (!$T['drop']): ?>
+            <div class="hint">沒有可以刪的句子，這一課的句數剛好。</div>
+        <?php else: ?>
+            <div class="hint" style="margin-bottom: 8px;">預設全部勾選。想留的句子取消勾選就好；一次最多刪 200 句。</div>
+            <label style="display: block; margin-bottom: 6px; font-size: 0.85rem;"><input type="checkbox" checked onchange="this.closest('form').querySelectorAll('input[name=&quot;sentence_ids[]&quot;]').forEach(c => c.checked = this.checked)"> 全選</label>
+            <?php foreach (array_slice($T['drop'], 0, 200) as $sid): $st = $sentences[$sid];
+                $labels = array_map(fn($k) => $T['items'][$k]['label'], $T['covers'][$sid]); ?>
+                <label class="g-row" style="justify-content: flex-start; cursor: pointer;">
+                    <input type="checkbox" name="sentence_ids[]" value="<?= $sid ?>" checked>
+                    <div class="g-text">
+                        <div class="jp"><?= $h($st['text']) ?></div>
+                        <div class="tw"><?= $h($st['tw_translation']) ?></div>
+                        <div class="pair-head"><span><?= ($progress[$sid]['n'] ?? 0) ? '複習中' : '未複習' ?>・<?= $labels ? '用到：' . $h(implode('、', $labels)) . '（別句已經夠了）' : '沒用到這課的單字句型' ?></span></div>
+                    </div>
+                </label>
+            <?php endforeach; ?>
+            <div style="margin-top: 12px; text-align: right;"><button class="btn btn-danger" style="padding: 8px 16px; font-size: 0.9rem;">刪除勾選的句子</button></div>
+        <?php endif; ?>
+    </form>
+    <div class="card">
+        <details>
+            <summary>建議保留的 <?= count($T['keep']) ?> 句</summary>
+            <?php foreach ($T['ids'] as $sid): if (!isset($T['keep'][$sid])) continue; $st = $sentences[$sid]; ?>
+                <div class="g-row keep"><div class="g-text"><div class="jp"><?= $h($st['text']) ?></div><div class="pair-head"><span><?= $h($T['why'][$sid]) ?></span></div></div></div>
+            <?php endforeach; ?>
+        </details>
+    </div>
+    <?php endif; ?>
 
 <?php elseif ($tab === 'old'): ?>
     <form method="post" action="?tab=old" class="card" onsubmit="return confirm('確定搬移勾選的句子？')">

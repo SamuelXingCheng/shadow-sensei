@@ -90,7 +90,9 @@
         if (SL) {
             const lv = SL.solid ? `${SL.solid} 穩固${SL.learning ? `，正在學 ${SL.learning}` : ''}` : (SL.learning ? `正在學 ${SL.learning}` : '還在累積');
             const mat = Object.entries(SL.mature).map(([k, v]) => `${k} ${v}`).join('・');
-            html += `<div class="sp-sent">依句子掌握：<b>${SL.tagged ? lv : '句型還沒標級數'}</b><span>已掌握 ${mat} 句</span><a href="analysis.php">看弱點分析 →</a></div>`;
+            html += `<div class="sp-sent">依句子掌握：<b>${SL.tagged ? lv : '句型還沒標級數'}</b><span>已掌握 ${mat} 句</span><a href="analysis.php">看弱點分析</a></div>`;
+            const LS = SL.listen;
+            html += `<div class="sp-sent">聽解答對率：<b>${LS ? (LS.level ? `${LS.level} 穩固，正在練 ${LS.next}` : `正在練 ${LS.next}`) : '還沒做'}</b><span>${LS ? `${LS.total} 題・答對 ${LS.rate}%` : '會話與廣播四種題型'}</span><a href="listen.php">去聽解練習</a></div>`;
         }
         document.getElementById('spStageNow').innerHTML = html;
         document.getElementById('spStages').innerHTML = stages.map((s, i) => {

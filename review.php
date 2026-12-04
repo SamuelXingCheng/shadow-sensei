@@ -347,7 +347,7 @@
 
             <div class="mission-box">
                 <div class="mission-label">
-                    <span>本課進度 (<?= empty($filterLessonIds) ? '全部' : '多課混合' ?>)</span>
+                    <span><?= $modeNameTw ?>進度 (<?= empty($filterLessonIds) ? '全部' : '多課混合' ?>)</span>
                     <span id="lesson-progress-text" style="color: var(--primary-color); font-weight: 700;">
                         <?= $lessonReviewedCount ?? 0 ?> / <?= $lessonTotalCount ?? 0 ?>
                     </span>
@@ -358,6 +358,7 @@
                 <div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 6px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px;">
                     <span>新卡 <strong id="lesson-new-left" style="color: var(--danger-color);"><?= $lessonNewRemaining ?? 0 ?></strong> 張</span>
                     <span>待複習 <strong id="lesson-due-left" style="color: var(--btn-hard);"><?= $dueReviewCount ?? 0 ?></strong> 句</span>
+                    <a href="audio_manager.php?<?= http_build_query(array_filter(['archive_filter' => $currentMode, 'lesson' => count($filterLessonIds) === 1 ? reset($filterLessonIds) : null])) ?>" title="在句子管理查看、取消封存" style="color: inherit; text-decoration: none;">封存 <strong id="lesson-archived" style="color: var(--text-main);"><?= (int)($archivedCount ?? 0) ?></strong> 句</a>
                     <span>已學 <?= round((!empty($lessonTotalCount) && $lessonTotalCount > 0 ? $lessonReviewedCount/$lessonTotalCount : 0)*100, 1) ?>%</span>
                 </div>
                 <?php if (!empty($newCardNotice)): ?>
@@ -377,11 +378,11 @@
         <div class="stats-panel" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px;">
             <div class="stat-item">
                 <div class="stat-num"><?= $statTotal ?></div>
-                <div class="stat-lbl">總庫存句子</div>
+                <div class="stat-lbl">總庫存句子（含 FSI）</div>
             </div>
             <div class="stat-item">
                 <div class="stat-num"><?= $statHist ?></div>
-                <div class="stat-lbl">歷史已複習</div>
+                <div class="stat-lbl">歷史已複習（全部模式）</div>
             </div>
             <div class="stat-item">
                 <div class="stat-num" id="stat-today-l"><?= $statTodayL ?></div>
@@ -424,7 +425,7 @@
 
         <div class="filters" style="flex-direction: column; gap: 12px; margin-bottom: 20px;">
             <div class="mode-switch">
-                <a href="?<?= http_build_query(array_merge($queryParams ?? [], ['mode' => 'listening'])) ?>" class="mode-btn <?= $currentMode === 'listening' ? 'active' : '' ?>">聽力</a>
+                <a href="listen.php" class="mode-btn" title="會話與廣播的聽解練習，每題有訓練目的，答對率用來判斷聽力程度">聽解</a>
                 <a href="?<?= http_build_query(array_merge($queryParams ?? [], ['mode' => 'speaking'])) ?>" class="mode-btn <?= $currentMode === 'speaking' ? 'active' : '' ?>">口說</a>
                 <a href="?<?= http_build_query(array_merge($queryParams ?? [], ['mode' => 'output'])) ?>" class="mode-btn <?= $currentMode === 'output' ? 'active' : '' ?>" style="<?= $currentMode === 'output' ? '' : 'color: var(--danger-color);' ?>">輸出</a>
                 <a href="?<?= http_build_query(array_merge($queryParams ?? [], ['mode' => 'fsi'])) ?>" class="mode-btn <?= $currentMode === 'fsi' ? 'active' : '' ?>" style="<?= $currentMode === 'fsi' ? '' : 'color: var(--btn-hard);' ?>">FSI</a>

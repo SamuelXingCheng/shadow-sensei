@@ -646,9 +646,9 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
         <div class="page-head">
             <h1><?= $langName ?>句子管理</h1>
             <?php if ($filterLesson): ?>
-                <a href="library_check.php?tab=coverage&amp;lesson=<?= $filterLesson ?>">這一課還缺哪些單字、句型？去補句 →</a>
+                <a href="library_check.php?tab=coverage&amp;lesson=<?= $filterLesson ?>">這一課還缺哪些單字、句型？去補句</a>
             <?php else: ?>
-                <a href="library_check.php">句庫健檢：找重複、缺漏 →</a>
+                <a href="library_check.php">句庫健檢：找重複、缺漏</a>
             <?php endif; ?>
         </div>
 
@@ -1358,7 +1358,7 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
             const rowsHtml = lessons.map(l => {
                 const v = VERDICT[l.verdict] || VERDICT.good;
                 const trim = l.verdict === 'trim' && l.trim_estimate ? `，約刪 ${l.trim_estimate} 句` : '';
-                return `<tr><td>${esc(l.title)}<div class="tw">${l.count} 句</div></td><td><span class="chip ${v[0]}">${v[1]}</span></td><td>${esc(l.note)}${trim}</td><td><a href="audio_manager.php?lesson=${l.lesson_id}&sort=lesson">逐句評估 →</a></td></tr>`;
+                return `<tr><td>${esc(l.title)}<div class="tw">${l.count} 句</div></td><td><span class="chip ${v[0]}">${v[1]}</span></td><td>${esc(l.note)}${trim}</td><td><a href="audio_manager.php?lesson=${l.lesson_id}&sort=lesson">逐句評估</a></td></tr>`;
             }).join('');
             const tasks = r.tasks || [];
             const left = tasks.filter(t => !t.done).length;
@@ -1429,7 +1429,7 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
                 btns.className = 'row-btns';
                 if ((t.type === 'trim' || t.type === 'fix') && t.lesson_id) {
                     const focus = encodeURIComponent([t.title, t.why, t.instruction].filter(Boolean).join('。'));
-                    btns.innerHTML = `<a class="btn btn-primary" style="text-decoration: none;" href="audio_manager.php?lesson=${t.lesson_id}&sort=lesson&auto_eval=1&ai_focus=${focus}">去逐句評估${t.type === 'trim' && t.count ? `（約刪 ${t.count} 句）` : ''} →</a>`;
+                    btns.innerHTML = `<a class="btn btn-primary" style="text-decoration: none;" href="audio_manager.php?lesson=${t.lesson_id}&sort=lesson&auto_eval=1&ai_focus=${focus}">去逐句評估${t.type === 'trim' && t.count ? `（約刪 ${t.count} 句）` : ''}</a>`;
                 }
                 const doneBtn = document.createElement('button');
                 doneBtn.type = 'button';

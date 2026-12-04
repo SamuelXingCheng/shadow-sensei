@@ -93,6 +93,14 @@ if ($lang === 'en-US') {
 } else {
     $voiceName = 'cmn-TW-Standard-A'; // 預設台灣中文女聲
 }
+// 4.5 聽解會話可指定聲音：male / female / narrator（不指定就照上面的預設）
+$voice = trim($_POST['voice'] ?? '');
+$VOICES = [
+    'ja-JP' => ['female' => 'ja-JP-Neural2-B', 'male' => 'ja-JP-Neural2-C', 'narrator' => 'ja-JP-Neural2-D'],
+    'en-US' => ['female' => 'en-US-Neural2-F', 'male' => 'en-US-Neural2-D', 'narrator' => 'en-US-Neural2-J'],
+];
+if ($voice !== '' && isset($VOICES[$lang][$voice])) $voiceName = $VOICES[$lang][$voice];
+else $voice = '';
 
 // 5. 確保音檔資料夾存在
 $audioDir = 'audio/';
@@ -110,7 +118,7 @@ if ($lang === 'ja-JP' && strpos($text, '<speak>') !== 0) {
 }
 
 // 6. 建立快取機制 (用文字和語言產生獨一無二的 Hash)
-$hash = md5($ttsText . $lang);
+$hash = md5($ttsText . $lang . ($voice !== '' ? '|' . $voiceName : ''));
 $filepath = $audioDir . $hash . ".mp3";
 
 try {

@@ -174,6 +174,11 @@ function postArchive(action, sentenceId) {
     return fetch('archive_api.php', { method: 'POST', body: formData }).then(r => r.json());
 }
 
+function bumpArchived(d) {
+    const el = document.getElementById('lesson-archived');
+    if (el) el.innerText = Math.max(0, (parseInt(el.innerText, 10) || 0) + d);
+}
+
 function archiveCard(e) {
     if (e) e.stopPropagation();
     const s = AppConfig.sentences[currentIndex];
@@ -182,6 +187,7 @@ function archiveCard(e) {
     postArchive('archive', s.id).then(res => {
         if (res.success) {
             lastArchivedId = s.id;
+            bumpArchived(1);
             showArchiveToast(`已在${ARCHIVE_MODE_NAMES[AppConfig.currentMode] || ''}模式封存，之後不會再出現`, true);
         } else {
             showArchiveToast('封存失敗：' + (res.error || '未知錯誤'), false);
@@ -218,6 +224,7 @@ function undoArchive() {
     const id = lastArchivedId;
     lastArchivedId = null;
     postArchive('unarchive', id).then(res => {
+        if (res.success) bumpArchived(-1);
         showArchiveToast(res.success ? '已取消封存，下一組練習會再出現' : '復原失敗：' + (res.error || '未知錯誤'), false);
     }).catch(() => showArchiveToast('復原失敗，請檢查網路連線', false));
 }
@@ -834,7 +841,7 @@ function finalizeRating(score, reasons, weakWords) {
     const routeToListening = AppConfig.currentMode === 'speaking' && score <= 2 && reasons.length === 1 && reasons[0] === 'listening';
     fetch('srs_api.php', { method: 'POST', body: formData })
         .then(r => r.json())
-        .then(j => { if (j && j.routed_listening) showArchiveToast('口說照流利排程，這句已排進聽力模式，今天去聽力練聽懂它', false); })
+        .then(j => { if (j && j.routed_listening) showArchiveToast('口說照流利排程，這句已排進句子聽力複習（聽解頁裡的「句子聽力複習」）', false); })
         .catch(e => console.error(e));
 
     // 按「困難」的句子排到這一輪最後再考一次 (最多 MAX_RELEARN 次)，當場鞏固

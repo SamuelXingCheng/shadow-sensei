@@ -2,7 +2,7 @@
 // analysis.php
 // 弱點分析：
 //   1. 程度：依句型掌握度（複習間隔 ≥21 天算掌握）判斷目前程度，和練習時數的階段對照
-//   2. 句型掌握：依級數（N5–N1 / A1–C2）看聽力、口說、輸出各掌握多少句型
+//   2. 句型掌握：依級數（N5–N1 / A1–C2）看口說、輸出各掌握多少句型；聽力看聽解練習的答對率
 //   3. 弱點：最近 30 天卡在哪、常卡的單字、比較難的課與句型、主題特訓正確率
 //   4. AI 診斷：看數據寫出優先處理的弱點與一週計畫（結果只存在瀏覽器）
 require_once 'db.php';
@@ -17,26 +17,41 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     header('Content-Type: application/json; charset=utf-8');
     $action = $_POST['action'] ?? '';
     try {
+        if ($action === 'tag_levels' || $action === 'set_level') {
+            // kind=grammar：課本句型；kind=vocab：課本單字
+            $isVocab = ($_POST['kind'] ?? '') === 'vocab';
+            $table = $isVocab ? 'lesson_vocab' : 'lesson_grammar';
+            if (!anColumnExists($pdo, $table, 'level')) throw new Exception($isVocab ? '資料庫還沒有單字級數欄位，請先執行 migrations/2026-12-04_add_vocab_level.sql。' : '資料庫還沒有句型級數欄位，請先執行 migrations/2026-12-03_add_grammar_level.sql。');
+        }
         if ($action === 'tag_levels') {
-            if (!anColumnExists($pdo, 'lesson_grammar', 'level')) throw new Exception('資料庫還沒有句型級數欄位，請先執行 migrations/2026-12-03_add_grammar_level.sql。');
-            $s = $pdo->prepare("SELECT g.id, g.pattern, g.meaning FROM lesson_grammar g JOIN lessons l ON l.id = g.lesson_id WHERE l.target_lang = ? AND (g.level IS NULL OR g.level = '') ORDER BY g.lesson_id, g.sort_order, g.id LIMIT 60");
+            $retag = !empty($_POST['retag']);
+            // 全部重新標：第一批從全部拿，AI 成功回來後才清掉舊級數，避免 AI 失敗時級數全不見
+            $where = $retag ? '' : "AND (g.level IS NULL OR g.level = '')";
+            $cols = $isVocab ? 'g.id, g.word, g.reading, g.meaning' : 'g.id, g.pattern, g.meaning';
+            $s = $pdo->prepare("SELECT {$cols} FROM {$table} g JOIN lessons l ON l.id = g.lesson_id WHERE l.target_lang = ? {$where} ORDER BY g.lesson_id, g.sort_order, g.id LIMIT 60");
             $s->execute([CURRENT_LANG]);
             $batch = [];
-            foreach ($s->fetchAll() as $r) $batch[(int)$r['id']] = $r['pattern'] . ($r['meaning'] ? '（' . mb_substr($r['meaning'], 0, 40) . '）' : '');
+            foreach ($s->fetchAll() as $r) {
+                $label = $isVocab ? $r['word'] . ($r['reading'] && $r['reading'] !== $r['word'] ? "［{$r['reading']}］" : '') : $r['pattern'];
+                $batch[(int)$r['id']] = $label . ($r['meaning'] ? '（' . mb_substr($r['meaning'], 0, 40) . '）' : '');
+            }
             if (!$batch) { echo json_encode(['success' => true, 'tagged' => 0, 'left' => 0]); exit; }
-            $levels = (new AiService($config))->tagGrammarLevels($batch);
-            $upd = $pdo->prepare("UPDATE lesson_grammar SET level = ? WHERE id = ?");
+            $levels = (new AiService($config))->tagGrammarLevels($batch, $isVocab ? 'vocab' : 'grammar');
+            if ($retag && $levels) {
+                $pdo->prepare("UPDATE {$table} g JOIN lessons l ON l.id = g.lesson_id SET g.level = NULL WHERE l.target_lang = ?")->execute([CURRENT_LANG]);
+            }
+            $upd = $pdo->prepare("UPDATE {$table} SET level = ? WHERE id = ?");
             foreach ($levels as $id => $lv) $upd->execute([$lv, $id]);
-            $left = $pdo->prepare("SELECT COUNT(*) FROM lesson_grammar g JOIN lessons l ON l.id = g.lesson_id WHERE l.target_lang = ? AND (g.level IS NULL OR g.level = '')");
+            $left = $pdo->prepare("SELECT COUNT(*) FROM {$table} g JOIN lessons l ON l.id = g.lesson_id WHERE l.target_lang = ? AND (g.level IS NULL OR g.level = '')");
             $left->execute([CURRENT_LANG]);
             echo json_encode(['success' => true, 'tagged' => count($levels), 'asked' => count($batch), 'left' => (int)$left->fetchColumn()]);
         } elseif ($action === 'set_level') {
             $lv = strtoupper(trim($_POST['level'] ?? ''));
             if ($lv !== '' && !in_array($lv, anLevels(CURRENT_LANG), true)) throw new Exception('級數不正確');
-            $pdo->prepare("UPDATE lesson_grammar SET level = ? WHERE id = ?")->execute([$lv ?: null, (int)($_POST['id'] ?? 0)]);
+            $pdo->prepare("UPDATE {$table} SET level = ? WHERE id = ?")->execute([$lv ?: null, (int)($_POST['id'] ?? 0)]);
             echo json_encode(['success' => true]);
         } elseif ($action === 'diagnose') {
-            $a = anCompute($pdo, CURRENT_LANG, CURRENT_USER_ID);
+            $a = anCompute($pdo, CURRENT_LANG, CURRENT_USER_ID, true);
             $st = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND user_id = ?");
             $st->execute([CURRENT_LANG, CURRENT_USER_ID]);
             $total = (int)$st->fetchColumn();
@@ -47,6 +62,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $text = anDataText($a, [
                 '總練習時數' => round($total / 3600, 1) . ' 小時',
                 '最近 30 天平均每天' => "{$avg} 分鐘",
+                '依聽解答對率的聽力程度' => $a['listening']['level'] ? "{$a['listening']['level']} 穩固" : '還沒有穩固的級數',
                 '依句型掌握估的程度' => ($est['solid'] ? "{$est['solid']} 穩固" : '還沒有穩固的級數') . ($est['learning'] ? "，正在學 {$est['learning']}" : ''),
             ]);
             $report = (new AiService($config))->diagnoseWeakness($text);
@@ -61,7 +77,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     exit;
 }
 
-$a = anCompute($pdo, CURRENT_LANG, CURRENT_USER_ID);
+$a = anCompute($pdo, CURRENT_LANG, CURRENT_USER_ID, true);
 $levels = $a['levels'];
 $est = $a['estimate'];
 
@@ -77,6 +93,7 @@ $hasAnyLevel = false;
 foreach ($a['byLevel'] as $b) if ($b['total'] || $b['noSentence']) $hasAnyLevel = true;
 $noSentenceTotal = array_sum(array_column($a['byLevel'], 'noSentence'));
 $modeNames = AN_MODES + ['fsi' => 'FSI'];
+$showModes = AN_SHOW_MODES;
 $pct = fn($n, $d) => $d ? round($n / $d * 100) : 0;
 
 // 補練習句用的課程選單
@@ -109,7 +126,7 @@ $lessonRows = $s->fetchAll();
         .btn:disabled { opacity: 0.5; cursor: default; }
 
         /* 程度 */
-        .level-hero { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+        .level-hero { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
         .lh-box { background: var(--light-bg-2); border: 1px solid var(--border-color); border-radius: 8px; padding: 14px; }
         .lh-label { font-size: 0.78rem; color: var(--text-muted); }
         .lh-big { font-size: 1.6rem; font-weight: 800; margin: 4px 0; }
@@ -121,7 +138,7 @@ $lessonRows = $s->fetchAll();
         /* 句型掌握 */
         .lv-legend { display: flex; gap: 14px; font-size: 0.78rem; color: var(--text-muted); margin-bottom: 10px; flex-wrap: wrap; }
         .lv-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
-        .lv-row { display: grid; grid-template-columns: 70px repeat(3, 1fr); gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--border-color); }
+        .lv-row { display: grid; grid-template-columns: 70px repeat(2, 1fr); gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--border-color); }
         .lv-row.head { border-top: 0; padding: 0 0 4px; font-size: 0.75rem; color: var(--text-muted); }
         .lv-name { font-weight: 700; }
         .lv-name small { display: block; font-weight: 500; font-size: 0.72rem; color: var(--text-muted); }
@@ -190,7 +207,7 @@ $lessonRows = $s->fetchAll();
 <?php include 'nav.php'; ?>
 <div class="wrap">
     <h1>弱點分析</h1>
-    <div class="sub">從你練過的句子看程度和弱點。一句話的複習間隔拉到 <?= AN_MATURE_DAYS ?> 天以上算「掌握」；一個句型有 <?= AN_PATTERN_MIN_MASTERED ?> 句掌握就算會了。聽力、口說、輸出分開算。</div>
+    <div class="sub">從你練過的句子看程度和弱點。一句話的複習間隔拉到 <?= AN_MATURE_DAYS ?> 天以上算「掌握」；一個句型有 <?= AN_PATTERN_MIN_MASTERED ?> 句掌握就算會了。口說、輸出分開算；聽力看聽解練習的答對率。</div>
 
     <?php if (!empty($_GET['msg'])): ?><div class="alert alert-success"><?= $h($_GET['msg']) ?></div><?php endif; ?>
 
@@ -199,7 +216,7 @@ $lessonRows = $s->fetchAll();
         <h2>目前程度</h2>
         <div class="level-hero">
             <div class="lh-box">
-                <div class="lh-label">依句子掌握</div>
+                <div class="lh-label">依句子掌握（口說）</div>
                 <?php if ($est['solid']): ?>
                     <div class="lh-big"><?= $h($est['solid']) ?> 穩固<?php if ($est['learning']): ?><small>正在學 <?= $h($est['learning']) ?></small><?php endif; ?></div>
                 <?php elseif ($est['learning']): ?>
@@ -207,7 +224,19 @@ $lessonRows = $s->fetchAll();
                 <?php else: ?>
                     <div class="lh-big">還在累積</div>
                 <?php endif; ?>
-                <div class="lh-note">「穩固」是該級句型聽力掌握 60% 以上、口說 40% 以上。</div>
+                <div class="lh-note">「穩固」是該級句型口說掌握 40% 以上。聽力看右邊的聽解答對率。</div>
+            </div>
+            <?php $ls = $a['listening']; ?>
+            <div class="lh-box">
+                <div class="lh-label">依聽解答對率</div>
+                <?php if ($ls['level']): ?>
+                    <div class="lh-big"><?= $h($ls['level']) ?> 穩固<?php if ($ls['next'] !== $ls['level']): ?><small>正在練 <?= $h($ls['next']) ?></small><?php endif; ?></div>
+                <?php elseif ($ls['total']): ?>
+                    <div class="lh-big">正在練 <?= $h($ls['next']) ?><small><?= (int)$ls['total'] ?> 題</small></div>
+                <?php else: ?>
+                    <div class="lh-big">還沒做</div>
+                <?php endif; ?>
+                <div class="lh-note">一級最近 <?= LS_RECENT ?> 題答對 70% 以上（至少 <?= LS_SOLID_MIN ?> 題）算穩固。<a href="listen.php" style="color: var(--primary-color);">去聽解練習</a></div>
             </div>
             <div class="lh-box">
                 <div class="lh-label">依練習時數</div>
@@ -222,25 +251,67 @@ $lessonRows = $s->fetchAll();
         <?php endif; ?>
     </div>
 
+    <!-- 1b. 聽解 -->
+    <?php $ls = $a['listening'];
+    $weakSkills = [];
+    foreach ($ls['skills'] as $k => $sk) if ($sk['n'] >= 3) $weakSkills[$k] = $sk['correct'] / $sk['n'];
+    asort($weakSkills);
+    $weakSkills = array_slice($weakSkills, 0, 3, true); ?>
+    <div class="card">
+        <h2>聽解 <small>聽解練習的答對率，依級數、題型、訓練目的</small></h2>
+        <?php if (!$ls['total']): ?>
+            <div class="empty">還沒有聽解作答紀錄。<a class="btn btn-primary" href="listen.php">去聽解練習</a></div>
+        <?php else: ?>
+            <?php foreach ($ls['levels'] as $lv => $L): if (!$L['n']) continue; $p = $pct($L['recentCorrect'], $L['recentN']); ?>
+                <div class="hbar" style="grid-template-columns: 50px 1fr 90px;" title="全部 <?= $L['n'] ?> 題答對 <?= $L['correct'] ?> 題">
+                    <span><?= $h($lv) ?></span>
+                    <div class="track"><div style="width: <?= $p ?>%; <?= $L['status'] === 'solid' ? 'background: #36b37e;' : '' ?>"></div></div>
+                    <span class="num" style="text-align: right;"><?= $L['status'] === 'solid' ? "穩固・{$p}%" : ($L['recentN'] < LS_SOLID_MIN ? "{$L['recentN']} 題・{$p}%" : "{$p}%") ?></span>
+                </div>
+            <?php endforeach; ?>
+            <div class="tiles" style="margin-top: 12px;">
+                <?php foreach (LS_TYPES as $t => $T): $tt = $ls['types'][$t]; ?>
+                    <div class="tile">
+                        <div class="t-name"><?= $h($T['name']) ?></div>
+                        <div class="t-num"><?= $tt['n'] ? $pct($tt['correct'], $tt['n']) . '%' : '-' ?><small> / <?= (int)$tt['n'] ?> 題</small></div>
+                        <div class="t-bar"><div style="width: <?= $pct($tt['correct'], $tt['n']) ?>%"></div></div>
+                    </div>
+                <?php endforeach; ?>
+            </div>
+            <?php if ($weakSkills): ?>
+                <div class="compare">比較弱的聽力技巧：<?= $h(implode('、', array_map(function ($k) use ($ls, $pct) {
+                    [$t, $c] = explode(':', $k); $sk = $ls['skills'][$k];
+                    return LS_TYPES[$t]['name'] . '・' . lsSkillName($t, $c) . ' ' . $pct($sk['correct'], $sk['n']) . '%';
+                }, array_keys($weakSkills)))) ?>。出題會優先練這些。</div>
+            <?php endif; ?>
+            <div class="compare"><?php if ($ls['pendingVariants']): ?>有 <?= (int)$ls['pendingVariants'] ?> 題答錯的題目等著做變化題。<?php endif; ?><a class="btn" href="listen.php">去聽解練習</a></div>
+        <?php endif; ?>
+    </div>
+
     <!-- 2. 句型掌握 -->
     <div class="card">
         <h2>句型掌握 <small>課本資料庫裡的句型，依級數</small></h2>
-        <?php if ($a['hasLevel'] && $a['untagged'] > 0): ?>
+        <?php if ($a['hasLevel'] && $a['patterns']): ?>
             <div class="notice">
-                <span>還有 <strong id="untaggedN"><?= (int)$a['untagged'] ?></strong> 個句型沒有標級數。</span>
-                <button class="btn btn-primary" id="tagBtn">請 AI 標級數</button>
+                <?php if ($a['untagged'] > 0): ?>
+                    <span>還有 <strong data-left="grammar"><?= (int)$a['untagged'] ?></strong> 個句型沒有標級數。課本新增句型後也要按一次。</span>
+                    <button class="btn btn-primary tag-btn" data-kind="grammar">請 AI 標級數</button>
+                <?php else: ?>
+                    <span>全部 <?= count($a['patterns']) ?> 個句型都標好級數了。之後課本新增句型，這裡會提醒你再按；個別標錯可以在下面「看每個句型」改。</span>
+                    <button class="btn tag-btn" data-kind="grammar" data-retag="1">全部重新標</button>
+                <?php endif; ?>
             </div>
         <?php endif; ?>
         <?php if ($noSentenceTotal > 0): ?>
-            <div class="notice"><span><?= (int)$noSentenceTotal ?> 個句型還沒有練習句，不算進下面的比例。</span><a class="btn" href="library_check.php">去句庫健檢補句 →</a></div>
+            <div class="notice"><span><?= (int)$noSentenceTotal ?> 個句型還沒有練習句，不算進下面的比例。</span><a class="btn" href="library_check.php">去句庫健檢補句</a></div>
         <?php endif; ?>
         <?php if ($hasAnyLevel): ?>
             <div class="lv-legend"><span><i class="c-mastered"></i>掌握</span><span><i class="c-learning"></i>學習中</span><span><i style="background: var(--light-bg-1);"></i>還沒練</span></div>
-            <div class="lv-row head"><span></span><?php foreach (AN_MODES as $name): ?><span><?= $name ?></span><?php endforeach; ?></div>
+            <div class="lv-row head"><span></span><?php foreach ($showModes as $name): ?><span><?= $name ?></span><?php endforeach; ?></div>
             <?php foreach ($a['byLevel'] as $lv => $b): if (!$b['total']) continue; ?>
                 <div class="lv-row">
                     <div class="lv-name"><?= $h($lv) ?><small><?= (int)$b['total'] ?> 個句型</small></div>
-                    <?php foreach (AN_MODES as $m => $name):
+                    <?php foreach ($showModes as $m => $name):
                         $mm = $b['modes'][$m]['mastered'] ?? 0; $ml = $b['modes'][$m]['learning'] ?? 0; ?>
                         <div class="lv-cell" title="<?= $name ?>：掌握 <?= $mm ?>、學習中 <?= $ml ?>、還沒練 <?= $b['total'] - $mm - $ml ?>">
                             <div class="bar"><?php if ($mm): ?><b class="c-mastered" style="width: <?= $mm / $b['total'] * 100 ?>%"></b><?php endif; ?><?php if ($ml): ?><b class="c-learning" style="width: <?= $ml / $b['total'] * 100 ?>%"></b><?php endif; ?></div>
@@ -259,7 +330,7 @@ $lessonRows = $s->fetchAll();
                     <?php foreach ($a['patterns'] as $p): ?>
                         <div class="pat-item">
                             <div><?= $h($p['pattern']) ?> <span class="muted">・<?= $h($a['lessons'][$p['lesson']] ?? '') ?>・<?= (int)$p['sentences'] ?> 句</span></div>
-                            <div class="dots"><?php foreach (AN_MODES as $m => $name): ?><span class="<?= $p['mastered'][$m] ? 'm' : ($p['learning'][$m] ? 'l' : '') ?>" title="<?= $name ?>"><?= mb_substr($name, 0, 1) ?></span><?php endforeach; ?></div>
+                            <div class="dots"><?php foreach ($showModes as $m => $name): ?><span class="<?= $p['mastered'][$m] ? 'm' : ($p['learning'][$m] ? 'l' : '') ?>" title="<?= $name ?>"><?= mb_substr($name, 0, 1) ?></span><?php endforeach; ?></div>
                             <select data-id="<?= $p['id'] ?>" class="lv-pick"><option value="">—</option><?php foreach ($levels as $lv): ?><option <?= $p['level'] === $lv ? 'selected' : '' ?>><?= $lv ?></option><?php endforeach; ?></select>
                         </div>
                     <?php endforeach; ?>
@@ -268,11 +339,83 @@ $lessonRows = $s->fetchAll();
         <?php endif; ?>
     </div>
 
+    <!-- 2b. 單字掌握 -->
+    <?php $V = $a['vocab'] ?? null; if ($V): $vt = $V['totals'];
+    // 一列進度條：$b = ['total' => n, 'modes' => [mode => ['mastered','learning']]]
+    $barRow = function ($label, $b) use ($h, $pct, $showModes) {
+        ob_start(); ?>
+        <div class="lv-row">
+            <div class="lv-name"><?= $h($label) ?><small><?= (int)$b['total'] ?> 個單字</small></div>
+            <?php foreach ($showModes as $m => $name):
+                $mm = $b['modes'][$m]['mastered'] ?? 0; $ml = $b['modes'][$m]['learning'] ?? 0; ?>
+                <div class="lv-cell" title="<?= $name ?>：掌握 <?= $mm ?>、學習中 <?= $ml ?>、還沒練 <?= $b['total'] - $mm - $ml ?>">
+                    <div class="bar"><?php if ($mm): ?><b class="c-mastered" style="width: <?= $mm / $b['total'] * 100 ?>%"></b><?php endif; ?><?php if ($ml): ?><b class="c-learning" style="width: <?= $ml / $b['total'] * 100 ?>%"></b><?php endif; ?></div>
+                    <span class="mlabel"><?= $name ?></span><strong><?= $pct($mm, $b['total']) ?>%</strong> 掌握<?= $ml ? "・{$ml} 個學習中" : '' ?>
+                </div>
+            <?php endforeach; ?>
+        </div>
+        <?php return ob_get_clean();
+    }; ?>
+    <div class="card">
+        <h2>單字掌握 <small>課本資料庫裡的單字，含這個字的句子有 <?= AN_PATTERN_MIN_MASTERED ?> 句掌握就算會</small></h2>
+        <?php if (!$vt['total'] && !$vt['noSentence']): ?>
+            <div class="empty">課本資料庫還沒有單字。先到課本資料庫上傳單字頁。</div>
+        <?php else: ?>
+            <?php if (!$V['hasLevel']): ?>
+                <div class="notice"><span>要依級數看單字，請先在 phpMyAdmin 執行 <code>migrations/2026-12-04_add_vocab_level.sql</code>。</span></div>
+            <?php elseif ($V['untagged'] > 0): ?>
+                <div class="notice"><span>還有 <strong data-left="vocab"><?= (int)$V['untagged'] ?></strong> 個單字沒有標級數。課本新增單字後也要按一次。</span><button class="btn btn-primary tag-btn" data-kind="vocab">請 AI 標單字級數</button></div>
+            <?php else: ?>
+                <div class="notice"><span>全部 <?= count($V['words']) ?> 個單字都標好級數了；個別標錯可以在下面「看每個單字」改。</span><button class="btn tag-btn" data-kind="vocab" data-retag="1">全部重新標</button></div>
+            <?php endif; ?>
+            <?php if ($vt['noSentence']): ?>
+                <div class="notice"><span><?= (int)$vt['noSentence'] ?> 個單字還沒有練習句，不算進下面的比例。</span><a class="btn" href="library_check.php">去句庫健檢補句</a></div>
+            <?php endif; ?>
+            <div class="lv-legend"><span><i class="c-mastered"></i>掌握</span><span><i class="c-learning"></i>學習中</span><span><i style="background: var(--light-bg-1);"></i>還沒練</span></div>
+            <div class="lv-row head"><span></span><?php foreach ($showModes as $name): ?><span><?= $name ?></span><?php endforeach; ?></div>
+            <?php
+            $all = ['total' => $vt['total'], 'modes' => []];
+            foreach (AN_MODES as $m => $_) {
+                $all['modes'][$m]['mastered'] = $vt['modes'][$m] ?? 0;
+                $all['modes'][$m]['learning'] = array_sum(array_map(fn($b) => $b['modes'][$m]['learning'] ?? 0, $V['byLesson']));
+            }
+            echo $barRow('全部', $all);
+            foreach ($V['byLevel'] as $lv => $b) if (!empty($b['total'])) echo $barRow($lv, $b);
+            $lessonRowsV = array_filter($V['byLesson'], fn($b) => !empty($b['total']));
+            ?>
+            <?php if ($lessonRowsV): ?>
+                <details class="pat"><summary>看每一課</summary>
+                    <?php foreach ($lessonRowsV as $lid => $b) echo $barRow($a['lessons'][$lid] ?? '', $b); ?>
+                </details>
+            <?php endif; ?>
+            <?php if ($V['hasLevel']): ?>
+                <details class="pat"><summary>看每個單字（可改級數）</summary>
+                    <div class="pat-list">
+                        <?php foreach ($V['words'] as $w): ?>
+                            <div class="pat-item">
+                                <div><?= $h($w['word']) ?> <span class="muted">・<?= $h($w['meaning']) ?>・<?= $h($a['lessons'][$w['lesson']] ?? '') ?>・<?= (int)$w['sentences'] ?> 句</span></div>
+                                <div class="dots"><?php foreach ($showModes as $m => $name): ?><span class="<?= $w['mastered'][$m] ? 'm' : ($w['learning'][$m] ? 'l' : '') ?>" title="<?= $name ?>"><?= mb_substr($name, 0, 1) ?></span><?php endforeach; ?></div>
+                                <select data-id="<?= $w['id'] ?>" data-kind="vocab" class="lv-pick"><option value="">—</option><?php foreach ($levels as $lv): ?><option <?= $w['level'] === $lv ? 'selected' : '' ?>><?= $lv ?></option><?php endforeach; ?></select>
+                            </div>
+                        <?php endforeach; ?>
+                    </div>
+                </details>
+            <?php endif; ?>
+        <?php endif; ?>
+    </div>
+    <?php endif; ?>
+
     <!-- 3. 各模式 -->
     <div class="card">
-        <h2>各模式掌握的句子 <small>共 <?= (int)$a['totalSentences'] ?> 句</small></h2>
+        <h2>各模式 <small>聽解看答對題數，其他看掌握的句子（共 <?= (int)$a['totalSentences'] ?> 句）</small></h2>
         <div class="tiles">
-            <?php foreach ($modeNames as $m => $name): $c = $a['modeCards'][$m]; ?>
+            <?php $lsT = $a['listening']; ?>
+            <div class="tile">
+                <div class="t-name">聽解</div>
+                <div class="t-num"><?= (int)$lsT['correct'] ?><small> / 答 <?= (int)$lsT['total'] ?> 題</small></div>
+                <div class="t-bar"><div style="width: <?= $pct($lsT['correct'], $lsT['total']) ?>%"></div></div>
+            </div>
+            <?php foreach ($showModes + ['fsi' => 'FSI'] as $m => $name): $c = $a['modeCards'][$m]; ?>
                 <div class="tile">
                     <div class="t-name"><?= $name ?></div>
                     <div class="t-num"><?= (int)$c['mature'] ?><small> / 學過 <?= (int)$c['learned'] ?></small></div>
@@ -310,6 +453,29 @@ $lessonRows = $s->fetchAll();
             </div>
         <?php endif; ?>
     </div>
+
+    <?php if (!empty($a['vocab'])): ?>
+    <div class="card">
+        <h2>比較弱的單字 <small>自己標不熟的次數，以及含這個字的句子困難或勉強的比例</small></h2>
+        <?php if (!$a['vocab']['weak']): ?><div class="empty">最近 30 天沒有特別弱的課本單字。按「困難／勉強」時在卡在哪點選不熟的單字，這裡就會累積。</div><?php endif; ?>
+        <?php foreach ($a['vocab']['weak'] as $w): ?>
+            <div class="weak-item">
+                <div class="wi-main">
+                    <div class="wi-title"><?= $h($w['word']) ?><?php if ($w['reading'] && $w['reading'] !== $w['word']): ?> <span class="muted" style="font-weight: 400;"><?= $h($w['reading']) ?></span><?php endif; ?><?php if ($w['n']): ?><span class="rate"><?= $pct($w['hard'], $w['n']) ?>%</span><?php endif; ?></div>
+                    <div class="wi-sub"><?= $h(implode('・', array_filter([$w['meaning'], $w['title'], $w['marks'] ? "標不熟 {$w['marks']} 次" : '', $w['n'] ? "含這個字的句子 {$w['n']} 次中 {$w['hard']} 次困難或勉強" : '', "{$w['sentences']} 句練習句"]))) ?></div>
+                </div>
+                <form class="fill-form" method="post" action="dashboard.php" onsubmit="return fillWord(this)">
+                    <input type="hidden" name="word" value="<?= $h($w['word']) ?>">
+                    <input type="hidden" name="meaning" value="<?= $h($w['meaning']) ?>">
+                    <select name="return_lesson">
+                        <?php foreach ($lessonRows as $lr): ?><option value="<?= $lr['id'] ?>" <?= (int)$lr['id'] === $w['lesson'] ? 'selected' : '' ?>><?= $h(($lr['book'] ? $lr['book'] . '・' : '') . $lr['title']) ?></option><?php endforeach; ?>
+                    </select>
+                    <button class="btn" type="submit">補 6 句</button>
+                </form>
+            </div>
+        <?php endforeach; ?>
+    </div>
+    <?php endif; ?>
 
     <div class="two">
         <div class="card">
@@ -361,7 +527,7 @@ $lessonRows = $s->fetchAll();
                         <div class="track"><div style="width: <?= round($d['rate'] * 100) ?>%; background: #338ced;"></div></div>
                         <span class="num"><?= round($d['rate'] * 100) ?>%</span>
                     </div>
-                    <?php if ($d['misses']): ?><div class="wi-sub">常錯：<?= $h(implode('、', array_map(fn($x) => "{$x['prompt']} → {$x['answer']}", $d['misses']))) ?></div><?php endif; ?>
+                    <?php if ($d['misses']): ?><div class="wi-sub">常錯：<?= $h(implode('、', array_map(fn($x) => "{$x['prompt']}（答案：{$x['answer']}）", $d['misses']))) ?></div><?php endif; ?>
                 </div>
                 <a class="btn" href="drill.php">去特訓</a>
             </div>
@@ -391,25 +557,28 @@ async function post(data) {
 }
 
 // AI 標級數：一次 60 個，標到沒有為止
-const tagBtn = document.getElementById('tagBtn');
-if (tagBtn) tagBtn.addEventListener('click', async () => {
+document.querySelectorAll('.tag-btn').forEach(tagBtn => tagBtn.addEventListener('click', async () => {
+    const kind = tagBtn.dataset.kind, what = kind === 'vocab' ? '單字' : '句型';
+    const retag = tagBtn.dataset.retag === '1', label = tagBtn.textContent;
+    if (retag && !confirm(`要清掉所有${what}的級數，讓 AI 全部重新標嗎？自己手動改過的級數也會被覆蓋。`)) return;
     tagBtn.disabled = true;
     try {
         let left = Infinity, rounds = 0, stuck = 0;
-        while (left > 0 && rounds < 20) {
+        while (left > 0 && rounds < 40) {
             tagBtn.textContent = 'AI 標記中…';
-            const j = await post({ action: 'tag_levels' });
+            const j = await post({ action: 'tag_levels', kind, retag: retag && rounds === 0 ? 1 : 0 });
             left = j.left; rounds++;
-            document.getElementById('untaggedN').textContent = left;
+            const n = document.querySelector(`[data-left="${kind}"]`);
+            if (n) n.textContent = left;
             if (!j.tagged) { if (++stuck >= 2) break; } else stuck = 0;
         }
         location.reload();
-    } catch (e) { alert(e.message); tagBtn.disabled = false; tagBtn.textContent = '請 AI 標級數'; }
-});
+    } catch (e) { alert(e.message); tagBtn.disabled = false; tagBtn.textContent = label; }
+}));
 
 // 手動改級數
 document.querySelectorAll('.lv-pick').forEach(sel => sel.addEventListener('change', async () => {
-    try { await post({ action: 'set_level', id: sel.dataset.id, level: sel.value }); sel.style.outline = '1px solid var(--success-color)'; }
+    try { await post({ action: 'set_level', kind: sel.dataset.kind || 'grammar', id: sel.dataset.id, level: sel.value }); sel.style.outline = '1px solid var(--success-color)'; }
     catch (e) { alert(e.message); }
 }));
 
@@ -425,12 +594,23 @@ function fillPattern(form) {
     return true;
 }
 
+function fillWord(form) {
+    const add = (n, v) => { const i = document.createElement('input'); i.type = 'hidden'; i.name = n; i.value = v; form.appendChild(i); };
+    add('action', 'textbook_combo');
+    add('lesson_context', form.return_lesson.selectedOptions[0].text);
+    add('return_to', 'analysis');
+    add('generate_count', 6);
+    add('vocab_words[]', form.word.value);
+    add('custom_prompt', '目的：「' + form.word.value + '」這個單字最近常卡住，需要更多練習。每一句都要用到這個字（可以變化），句子要短、日常、好跟讀，情境和句型都不一樣。' + (form.meaning.value ? '\n意思：' + form.meaning.value : ''));
+    return true;
+}
+
 // AI 診斷
 function renderDiag(r) {
     if (!r) return;
     document.getElementById('diag').innerHTML =
         `<div class="d-summary">${esc(r.summary)}</div>` +
-        (r.points || []).map(p => `<div class="d-point"><b>${esc(p.title)}</b><div class="why">${esc(p.why)}</div><div class="act">→ ${esc(p.action)}</div></div>`).join('') +
+        (r.points || []).map(p => `<div class="d-point"><b>${esc(p.title)}</b><div class="why">${esc(p.why)}</div><div class="act">做法：${esc(p.action)}</div></div>`).join('') +
         ((r.week_plan || []).length ? `<div style="margin-top: 12px; font-weight: 600; font-size: 0.9rem;">接下來 7 天</div><ol>${r.week_plan.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : '') +
         `<div class="d-at">${esc(r.at)} 診斷・數據變了可以再按一次</div>`;
     document.getElementById('diagBtn').textContent = '重新診斷';

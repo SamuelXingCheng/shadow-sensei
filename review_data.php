@@ -109,9 +109,15 @@ $stmtWl->execute([CURRENT_LANG]);
 $waitlistCount = $stmtWl->fetchColumn();
 
 // 支援 4 種核心學習模式
-$currentMode = $_GET['mode'] ?? 'listening'; 
-if (!in_array($currentMode, ['speaking', 'listening', 'output', 'fsi'])) {
-    $currentMode = 'listening';
+// 聽力模式退場：聽解練習在 listen.php；聽力到期的句子在 listen_sentences.php（句子連續聽）。舊連結轉過去，預設改成口說
+if (($_GET['mode'] ?? '') === 'listening' && $_SERVER['REQUEST_METHOD'] === 'GET') {
+    $lid = (int)($_GET['lesson_id'] ?? 0);
+    header('Location: listen_sentences.php' . ($lid ? '?lesson_id=' . $lid : ''));
+    exit;
+}
+$currentMode = $_GET['mode'] ?? 'speaking';
+if (!in_array($currentMode, ['speaking', 'output', 'fsi'])) {
+    $currentMode = 'speaking';
 }
 $modeNameTw = ($currentMode === 'listening') ? '聽力' : (($currentMode === 'speaking') ? '口說' : (($currentMode === 'output') ? '輸出' : 'FSI'));
 
@@ -216,7 +222,9 @@ try {
     try {
         $an = anCompute($pdo, CURRENT_LANG, CURRENT_USER_ID);
         $sentenceLevel = ['solid' => $an['estimate']['solid'], 'learning' => $an['estimate']['learning'], 'mature' => [], 'tagged' => $an['hasLevel'] && count($an['patterns']) > $an['untagged']];
-        foreach (AN_MODES as $m => $name) $sentenceLevel['mature'][$name] = $an['modeCards'][$m]['mature'];
+        foreach (AN_SHOW_MODES as $m => $name) $sentenceLevel['mature'][$name] = $an['modeCards'][$m]['mature'];
+        $L = $an['listening'];
+        $sentenceLevel['listen'] = $L['total'] ? ['level' => $L['level'], 'next' => $L['next'], 'total' => $L['total'], 'rate' => round($L['correct'] / $L['total'] * 100)] : null;
     } catch (Exception $e) {}
     $studyChart = [
         'modes' => $chartModes,
@@ -359,6 +367,14 @@ try {
     ");
     $stmtDue->execute([CURRENT_LANG, $currentMode, CURRENT_USER_ID]);
     $dueReviewCount = (int)$stmtDue->fetchColumn();
+
+    // 封存的句子數 (目前模式、目前選的課程範圍)
+    $archivedCount = 0;
+    try {
+        $stmtArc = $pdo->prepare("SELECT COUNT(DISTINCT s.id) FROM sentences s JOIN sentence_archives sa ON sa.sentence_id = s.id WHERE sa.user_id = ? AND sa.review_mode = ? AND s.target_lang = ? {$lessonFilterSql}");
+        $stmtArc->execute([CURRENT_USER_ID, $currentMode, CURRENT_LANG]);
+        $archivedCount = (int)$stmtArc->fetchColumn();
+    } catch (Exception $e) {}
 
     // 4. 撈取今日累積學習時數 (總和)
     $stmtTodayTime = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND user_id = ? AND DATE(created_at) = CURDATE()");
