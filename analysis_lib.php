@@ -6,6 +6,8 @@ require_once __DIR__ . '/library_check_lib.php';
 const AN_MATURE_DAYS = 21;          // 複習間隔到這個天數算「掌握」
 const AN_PATTERN_MIN_MASTERED = 2;  // 一個句型有幾句掌握就算會（句子比這少時，全部掌握才算）
 const AN_MODES = ['listening' => '聽力', 'speaking' => '口說', 'output' => '輸出'];
+// 畫面與 AI 診斷顯示的句子模式：聽力改看聽解練習（listening_lib.php），句子聽力紀錄只留在計算裡
+const AN_SHOW_MODES = ['speaking' => '口說', 'output' => '輸出'];
 const AN_REASONS = ['vocab' => '單字不熟', 'listening' => '聽不懂', 'shadowing' => '跟讀卡卡', 'recall' => '想不出來', 'grammar' => '文法／變化不會'];
 const AN_DRILL_TOPICS = ['verb' => '動詞變化', 'adj' => '形容詞變化', 'number' => '數字・價錢・量詞', 'date' => '日期・時間', 'family' => '家族稱謂', 'reltime' => '時間詞', 'period' => '期間與頻率', 'kosoado' => 'こそあど・位置詞'];
 
@@ -315,17 +317,15 @@ function anEstimate(array $byLevel, array $levels, array $lsLevels = []) {
         $b = $byLevel[$lv];
         if ($b['total'] < 3) break;
         $pct = fn($m) => ($b['modes'][$m]['mastered'] ?? 0) / $b['total'];
-        // 聽力：這一級聽解已答滿可判斷的題數就看聽解答對率，不然看句子聽力掌握
-        $ls = $lsLevels[$lv] ?? null;
-        $listenOk = ($ls && $ls['recentN'] >= LS_SOLID_MIN) ? $ls['status'] === 'solid' : $pct('listening') >= 0.6;
-        if ($listenOk && $pct('speaking') >= 0.4) { $solid = $lv; continue; }
+        // 依句子只看口說；聽力另外看聽解答對率（lsStats）
+        if ($pct('speaking') >= 0.4) { $solid = $lv; continue; }
         break;
     }
     foreach ($levels as $lv) {
         if ($solid !== null && array_search($lv, $levels) <= array_search($solid, $levels)) continue;
         $b = $byLevel[$lv];
         $started = 0;
-        foreach (AN_MODES as $m => $_) $started += ($b['modes'][$m]['mastered'] ?? 0) + ($b['modes'][$m]['learning'] ?? 0);
+        foreach (AN_SHOW_MODES as $m => $_) $started += ($b['modes'][$m]['mastered'] ?? 0) + ($b['modes'][$m]['learning'] ?? 0);
         if ($started > 0) { $learning = $lv; break; }
     }
     return ['solid' => $solid, 'learning' => $learning];
@@ -339,7 +339,7 @@ function anDataText(array $a, array $extra = []) {
     foreach ($extra as $k => $v) $lines[] = "{$k}：{$v}";
     $lines[] = '';
     $lines[] = '【各模式】學過的句子／已掌握';
-    foreach (AN_MODES + ['fsi' => 'FSI'] as $m => $name) {
+    foreach (AN_SHOW_MODES + ['fsi' => 'FSI'] as $m => $name) {
         $c = $a['modeCards'][$m] ?? ['learned' => 0, 'mature' => 0];
         $lines[] = "{$name}：學過 {$c['learned']} 句，掌握 {$c['mature']} 句";
     }
@@ -348,19 +348,19 @@ function anDataText(array $a, array $extra = []) {
     foreach ($a['byLevel'] as $lv => $b) {
         if (!$b['total'] && !$b['noSentence']) continue;
         $parts = [];
-        foreach (AN_MODES as $m => $name) $parts[] = "{$name} " . ($b['modes'][$m]['mastered'] ?? 0) . '/' . $b['total'];
+        foreach (AN_SHOW_MODES as $m => $name) $parts[] = "{$name} " . ($b['modes'][$m]['mastered'] ?? 0) . '/' . $b['total'];
         $lines[] = "{$lv}：" . implode('，', $parts) . ($b['noSentence'] ? "（另有 {$b['noSentence']} 個句型還沒有練習句）" : '');
     }
     if (!empty($a['vocab'])) {
         $t = $a['vocab']['totals'];
         $parts = [];
-        foreach (AN_MODES as $m => $name) $parts[] = "{$name} " . ($t['modes'][$m] ?? 0) . '/' . $t['total'];
+        foreach (AN_SHOW_MODES as $m => $name) $parts[] = "{$name} " . ($t['modes'][$m] ?? 0) . '/' . $t['total'];
         $lines[] = '';
         $lines[] = '【課本單字掌握】' . implode('，', $parts) . ($t['noSentence'] ? "（另有 {$t['noSentence']} 個單字還沒有練習句）" : '');
         foreach ($a['vocab']['byLevel'] ?? [] as $lv => $bl) {
             if (empty($bl['total'])) continue;
             $lp = [];
-            foreach (AN_MODES as $m => $name) $lp[] = "{$name} " . ($bl['modes'][$m]['mastered'] ?? 0) . '/' . $bl['total'];
+            foreach (AN_SHOW_MODES as $m => $name) $lp[] = "{$name} " . ($bl['modes'][$m]['mastered'] ?? 0) . '/' . $bl['total'];
             $lines[] = "{$lv} 單字：" . implode('，', $lp);
         }
         foreach ($a['vocab']['weak'] as $w) {
