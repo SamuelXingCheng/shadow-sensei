@@ -69,6 +69,9 @@ function lcVocabKeys(array $v) {
             if ($ok($w)) $keys[] = $w;
         } else {
             if ($ok($w)) $keys[] = $w;
+            // 詞性沒標好時：「大丈夫な」也要找得到「大丈夫です」，「おくれる」也要找得到「おくれて」
+            if (mb_substr($w, -1) === 'な' && $ok(mb_substr($w, 0, -1))) $keys[] = mb_substr($w, 0, -1);
+            if (mb_substr($w, -1) === 'る' && mb_strlen($w) >= 3) $keys[] = mb_substr($w, 0, -1);
         }
     }
     // 有漢字的名詞也可能寫成假名（私 → わたし）
@@ -93,19 +96,35 @@ function lcGrammarKeys($pattern) {
     $parts = preg_split('/[^\p{Hiragana}\p{Katakana}\p{Han}ー]+/u', $p);
     $keys = [];
     foreach ($parts as $part) {
+        // 「Vます方」「Vます行きます」「Vますながら」：ます是表示ます形語幹，句子裡不會出現（迎え方、迎えに行きます）
+        // （「ますか」「ますね」這種剩一個假名的是句尾，照原樣比對）
+        if (mb_substr($part, 0, 2) === 'ます' && (mb_strlen($part) > 3 || preg_match('/^\p{Han}/u', mb_substr($part, 2)))) {
+            $part = mb_substr($part, 2);
+            // 剩下只有漢字（方）：要求前面緊接假名，避免「夕方」這類誤判
+            if (!preg_match('/[\p{Hiragana}\p{Katakana}]/u', $part)) { $keys[] = LC_AFTER_KANA . $part; continue; }
+        }
         if (mb_strlen($part) >= 2 && preg_match('/[\p{Hiragana}\p{Katakana}]/u', $part)) $keys[] = $part;
     }
     return array_values(array_unique($keys));
 }
 
+// 句型關鍵字開頭是這個記號時，表示「前面要緊接假名」（動詞ます形語幹 + 方）
+const LC_AFTER_KANA = "\x01";
+
+function lcKeyIn($text, $k) {
+    if ($k === '') return false;
+    if ($k[0] === LC_AFTER_KANA) return preg_match('/[\p{Hiragana}\p{Katakana}]' . preg_quote(substr($k, 1), '/') . '/u', $text) === 1;
+    return mb_strpos($text, $k) !== false;
+}
+
 function lcContainsAny($text, array $keys) {
-    foreach ($keys as $k) if ($k !== '' && mb_strpos($text, $k) !== false) return true;
+    foreach ($keys as $k) if (lcKeyIn($text, $k)) return true;
     return false;
 }
 
 function lcContainsAll($text, array $keys) {
     if (!$keys) return false;
-    foreach ($keys as $k) if (mb_strpos($text, $k) === false) return false;
+    foreach ($keys as $k) if (!lcKeyIn($text, $k)) return false;
     return true;
 }
 
@@ -208,7 +227,9 @@ function lcReadingKeys(array $v) {
     } elseif (mb_strpos($pos, 'な形容詞') !== false) {
         $r = preg_replace('/な$/u', '', $r);
     }
-    return mb_strlen($r) >= 2 ? [$r] : [];
+    if (mb_strlen($r) < 2) return [];
+    // 詞性沒標好的假名動詞（おくれる）：也用去掉る的語幹找（おくれて、おくれ方）
+    return (mb_substr($r, -1) === 'る' && mb_strlen($r) >= 4 && !lcHasKanji((string)$v['word'])) ? [$r, mb_substr($r, 0, -1)] : [$r];
 }
 
 // 單字有沒有出現在這一句：$s 需要 text（jp_plain）與 kana（假名版本）
@@ -219,7 +240,11 @@ function lcHasVocab(array $s, array $v) {
         if ($tag['vid'] === null && $tag['word'] !== '' && lcTagMatches($tag['word'], $v)) return true;
     }
     // AI 檢查過「這個單字所屬的那一課」的單字表，就只信 AI（避免「去年」被算成「年」）
-    if (!empty($s['checked']) && in_array((int)($v['lesson_id'] ?? 0), $s['checked'], true)) return false;
+    // 但 AI 偶爾會漏標，比對字夠長（漢字 2 字以上、假名 3 字以上）的文字比對還是算
+    if (!empty($s['checked']) && in_array((int)($v['lesson_id'] ?? 0), $s['checked'], true)) {
+        $long = fn($k) => lcHasKanji($k) ? mb_strlen($k) >= 2 : mb_strlen($k) >= 3;
+        return lcContainsAny($s['text'], array_filter($v['keys'], $long)) || lcContainsAny($s['kana'] ?? '', array_filter($v['rkeys'] ?? [], $long));
+    }
     return lcContainsAny($s['text'], $v['keys']) || lcContainsAny($s['kana'] ?? '', $v['rkeys'] ?? []);
 }
 
