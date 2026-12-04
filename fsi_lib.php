@@ -3,7 +3,7 @@
 // FSI 連續變換共用：變換種類、作答統計、出題要優先練哪些變換。
 require_once __DIR__ . '/analysis_lib.php';
 
-const FSI_FAST_SEC = 3.5;   // 幾秒內說出來算「順」（建議分數）
+// 「順」的秒數門檻依答案長短，在 fsi.php 的 fastFor() 計算（跟輸出模式 ovThreshold 同一個公式）
 const FSI_STEPS = 5;        // 一個母句連續幾個提示
 
 // 變換種類（日文）：代號 => [名稱, 給 AI 的說明]

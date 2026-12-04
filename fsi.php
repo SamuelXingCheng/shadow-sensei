@@ -163,7 +163,7 @@ $pct = fn($a, $b) => $b ? round($a / $b * 100) : 0;
 <?php include 'nav.php'; ?>
 <div class="wrap">
     <h1>FSI 連續變換</h1>
-    <div class="sub">一個母句連續 <?= FSI_STEPS ?> 個提示，每個提示都在上一步的句子上變換。看到提示就馬上說出來，再按「看答案」。系統記錄你花幾秒，<?= FSI_FAST_SEC ?> 秒內建議「順」，超過建議「卡住」，說錯自己改。每輪由 AI 重新出提示，優先出你比較弱的變換和主題特訓常錯的變化形，不會背到答案。遇到還沒學過的文法，按「還沒學過」（或 0），不記分，之後也先不出。</div>
+    <div class="sub">一個母句連續 <?= FSI_STEPS ?> 個提示，每個提示都在上一步的句子上變換。看到提示就馬上說出來，再按「看答案」。系統記錄你花幾秒，在流利門檻內建議「順」，超過建議「卡住」，說錯自己改。門檻依答案長短調整（日文每字 0.15 秒、英文每字 0.4 秒，最少 2.5 秒）。每輪由 AI 重新出提示，優先出你比較弱的變換和主題特訓常錯的變化形，不會背到答案。遇到還沒學過的文法，按「還沒學過」（或 0），不記分，之後也先不出。</div>
 
     <?php if (!$ready): ?>
         <div class="card">還沒有 FSI 作答紀錄表。請先在 phpMyAdmin 執行 <code>migrations/2026-12-04_add_fsi_logs.sql</code>。</div>
@@ -211,7 +211,15 @@ $pct = fn($a, $b) => $b ? round($a / $b * 100) : 0;
 <script>
 const TTS_LANG = <?= json_encode(TTS_LANG_CODE) ?>;
 const LANG = <?= json_encode($lang) ?>;
-const FAST = <?= FSI_FAST_SEC ?>;
+// 幾秒內算「順」：依答案長短（跟輸出模式一樣）
+function fastFor(text) {
+    const t = String(text || '');
+    const sec = LANG === 'en'
+        ? 1.5 + 0.4 * t.trim().split(/\s+/).filter(Boolean).length
+        : 1.5 + 0.15 * t.replace(/[\s、。，,？！?!「」『』（）()…・〜~ー]/g, '').length;
+    return Math.round(Math.max(2.5, Math.min(12, sec)) * 10) / 10;
+}
+let FAST = 3.5;
 const READY = <?= $ready ? 'true' : 'false' ?>;
 if (READY) (function () {
     const $ = id => document.getElementById(id);
@@ -303,6 +311,7 @@ if (READY) (function () {
         $('revealBtn').onclick = reveal;
         $('skipBtn').onclick = skip;
         if ($('playPrompt').checked) { $('timer').textContent = '播放中'; await play(cur.text); if (chains[ci] !== c || revealed) return; }
+        FAST = fastFor(s.jp_plain);
         t0 = performance.now();
         timerId = setInterval(() => {
             const sec = (performance.now() - t0) / 1000;
@@ -316,7 +325,7 @@ if (READY) (function () {
         curSec = Math.round((performance.now() - t0) / 100) / 10;
         sug = curSec <= FAST ? 3 : 2;
         const s = chains[ci].steps[si];
-        $('timer').textContent = curSec.toFixed(1) + ' 秒';
+        $('timer').innerHTML = curSec.toFixed(1) + ' 秒<small style="display: block; font-size: 0.8rem; font-weight: 500;">這句 ' + FAST + ' 秒內算順</small>';
         $('revealBtn').remove();
         $('ansArea').innerHTML = `<div class="answer">
             <div class="ans-label">正解</div><div class="ans">${s.jp_html}</div><div class="ans-tw">${esc(s.tw)}</div>
