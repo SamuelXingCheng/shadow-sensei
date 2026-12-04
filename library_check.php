@@ -40,32 +40,43 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $vs->execute([$lid, CURRENT_LANG]);
             $vmap = [];
             foreach ($vs->fetchAll() as $v) $vmap[(int)$v['id']] = $v['word'] . ($v['reading'] && $v['reading'] !== $v['word'] ? "（{$v['reading']}）" : '') . ' ' . $v['meaning'];
-            $ss = $pdo->prepare("SELECT id, jp_plain FROM sentences WHERE lesson_id = ? AND target_lang = ? AND jp_plain <> ''");
-            $ss->execute([$lid, CURRENT_LANG]);
-            $smap = [];
-            foreach ($ss->fetchAll() as $r) $smap[(int)$r['id']] = $r['jp_plain'];
+            $ss = $pdo->prepare("SELECT s.id, s.jp_plain, EXISTS (SELECT 1 FROM sentence_vocab_tags t WHERE t.sentence_id = s.id AND t.word = ?) AS checked
+                FROM sentences s WHERE s.lesson_id = ? AND s.target_lang = ? AND s.jp_plain <> ''");
+            $ss->execute(["__checked__:{$lid}", $lid, CURRENT_LANG]);
+            $rows = $ss->fetchAll();
             if (!$vmap) throw new Exception('這一課還沒有單字表。');
-            if (!$smap) throw new Exception('這一課還沒有句子。');
+            if (!$rows) throw new Exception('這一課還沒有句子。');
+            // 只送還沒檢查過的句子；全部都檢查過時才整課重新檢查
+            $smap = [];
+            foreach ($rows as $r) if (!$r['checked']) $smap[(int)$r['id']] = $r['jp_plain'];
+            $recheck = !$smap;
+            if ($recheck) foreach ($rows as $r) $smap[(int)$r['id']] = $r['jp_plain'];
             $ai = new AiService($config);
             $wordOf = $pdo->prepare("SELECT word FROM lesson_vocab WHERE id = ?");
             $del = $pdo->prepare("DELETE FROM sentence_vocab_tags WHERE sentence_id = ? AND (source = 'ai_check' OR word = ?)");
             $ins = $pdo->prepare("INSERT IGNORE INTO sentence_vocab_tags (sentence_id, word, lesson_vocab_id, source) VALUES (?, ?, ?, 'ai_check')");
             $words = [];
             foreach ($vmap as $id => $_) { $wordOf->execute([$id]); $words[$id] = $wordOf->fetchColumn(); }
-            $done = 0;
-            foreach (array_chunk($smap, 60, true) as $chunk) {
+            $save = function ($sid, array $vids) use ($pdo, $del, $ins, $words, $lid) {
+                $del->execute([$sid, "__checked__:{$lid}"]);
+                $ins->execute([$sid, "__checked__:{$lid}", null]);
+                foreach ($vids as $vid) $ins->execute([$sid, $words[$vid], $vid]);
+            };
+            $done = 0; $empty = 0;
+            // 一次 30 句；AI 漏回的句子再單獨問一次，第二次還是沒回，通常是這句沒用到這課的單字，就記成檢查過、沒有單字
+            foreach (array_chunk($smap, 30, true) as $chunk) {
                 $result = $ai->tagSentenceVocab($chunk, $vmap);
-                $pdo->beginTransaction();
-                foreach ($chunk as $sid => $_) {
-                    if (!array_key_exists($sid, $result)) continue; // AI 漏回的句子不動
-                    $del->execute([$sid, "__checked__:{$lid}"]);
-                    $ins->execute([$sid, "__checked__:{$lid}", null]);
-                    foreach ($result[$sid] as $vid) $ins->execute([$sid, $words[$vid], $vid]);
-                    $done++;
+                $missing = array_diff_key($chunk, $result);
+                if ($missing) {
+                    $retry = $ai->tagSentenceVocab($missing, $vmap);
+                    $result += $retry;
+                    foreach (array_diff_key($missing, $retry) as $sid => $_) { $result[$sid] = []; $empty++; }
                 }
+                $pdo->beginTransaction();
+                foreach ($chunk as $sid => $_) { $save($sid, $result[$sid] ?? []); $done++; }
                 $pdo->commit();
             }
-            $message = "AI 檢查完成：{$done} 句已標好用到哪些單字。";
+            $message = ($recheck ? '整課重新檢查完成：' : 'AI 檢查完成：') . "{$done} 句已標好用到哪些單字" . ($empty ? "（其中 {$empty} 句 AI 兩次都沒回，當作沒用到這課的單字）" : '') . '。';
         } elseif ($action === 'delete_many') {
             $ids = array_slice(array_filter(array_map('intval', (array)($_POST['sentence_ids'] ?? []))), 0, 200);
             $del = $pdo->prepare("DELETE FROM sentences WHERE id = ? AND target_lang = ?");
@@ -372,7 +383,8 @@ $pct = fn($a, $b) => $b ? round($a / $b * 100) : null;
         <?php else: ?>
             <form method="post" action="?tab=coverage&lesson=<?= $selLesson ?>" onsubmit="this.querySelector('button').disabled = true; this.querySelector('button').innerText = 'AI 檢查中…';" style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
                 <input type="hidden" name="action" value="ai_check"><input type="hidden" name="lesson_id" value="<?= $selLesson ?>">
-                <button class="btn btn-ghost">請 AI 檢查這一課</button>
+                <?php $allChecked = $cov['count'] > 0 && $checkedN >= $cov['count']; ?>
+                <button class="btn btn-ghost"<?= $allChecked ? " onclick=\"return confirm('這一課的句子都檢查過了，要整課重新檢查嗎？')\"" : '' ?>><?= $allChecked ? '整課重新檢查' : ($checkedN ? '檢查剩下的 ' . ($cov['count'] - $checkedN) . ' 句' : '請 AI 檢查這一課') ?></button>
                 <span class="hint">AI 已檢查 <?= $checkedN ?> / <?= $cov['count'] ?> 句。文字比對會漏掉動詞變化、也會把「去年」算成「年」，AI 檢查過的句子改用 AI 的判斷。新產生的句子會自動帶 AI 標記。</span>
             </form>
         <?php endif; ?>
