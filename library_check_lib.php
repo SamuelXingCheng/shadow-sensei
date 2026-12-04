@@ -87,8 +87,23 @@ function lcVocabKeys(array $v) {
 }
 
 // 句型裡能拿來比對的日文片段，例如「V-てください」→ ["てください"]
+// 句型裡有「/」時是「其中一個」：例如「[Person] に N を 教えます / 習います」，有教えます或習います就算
+// 這時回傳 ['alt' => [[關鍵字...], [關鍵字...]]]，lcContainsAll 會判斷任一組符合
 function lcGrammarKeys($pattern) {
-    $p = (string)$pattern;
+    $pieces = preg_split('/\s*[\/／]\s*/u', (string)$pattern);
+    if (count($pieces) < 2) return lcGrammarKeysOne($pattern);
+    $groups = [];
+    foreach ($pieces as $piece) {
+        $k = lcGrammarKeysOne($piece);
+        if ($k && !in_array($k, $groups, true)) $groups[] = $k;
+    }
+    if (!$groups) return [];
+    return count($groups) === 1 ? $groups[0] : ['alt' => $groups];
+}
+
+function lcGrammarKeysOne($pattern) {
+    // 、。在 \p{Han} 範圍裡，不先拿掉會變成「とき、」這種關鍵字，句子沒有逗號就對不到
+    $p = preg_replace('/[、。，,！？!?「」]/u', ' ', (string)$pattern);
     // 先拿掉常見的說明用詞
     $labels = ['動詞', '名詞', '形容詞', 'い形容詞', 'な形容詞', 'い形', 'な形', 'ます形', 'て形', 'た形', 'ない形', '辞書形', '辭書形', '普通形', '數字', '数字', '場所', '時間', '人', '語幹'];
     usort($labels, fn($a, $b) => mb_strlen($b) - mb_strlen($a));
@@ -103,7 +118,11 @@ function lcGrammarKeys($pattern) {
             // 剩下只有漢字（方）：要求前面緊接假名，避免「夕方」這類誤判
             if (!preg_match('/[\p{Hiragana}\p{Katakana}]/u', $part)) { $keys[] = LC_AFTER_KANA . $part; continue; }
         }
-        if (mb_strlen($part) >= 2 && preg_match('/[\p{Hiragana}\p{Katakana}]/u', $part)) $keys[] = $part;
+        if (mb_strlen($part) >= 2 && preg_match('/[\p{Hiragana}\p{Katakana}]/u', $part)) {
+            // 「教えます」也要找得到「教えました」「教えません」：結尾的ます改成ま
+            if (mb_substr($part, -2) === 'ます' && mb_strlen($part) > 2 && mb_substr($part, 0, 2) !== 'ます') $part = mb_substr($part, 0, -1);
+            $keys[] = $part;
+        }
     }
     return array_values(array_unique($keys));
 }
@@ -124,6 +143,10 @@ function lcContainsAny($text, array $keys) {
 
 function lcContainsAll($text, array $keys) {
     if (!$keys) return false;
+    if (isset($keys['alt'])) {
+        foreach ($keys['alt'] as $group) if (lcContainsAll($text, $group)) return true;
+        return false;
+    }
     foreach ($keys as $k) if (!lcKeyIn($text, $k)) return false;
     return true;
 }
