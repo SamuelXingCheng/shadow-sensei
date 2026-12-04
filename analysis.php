@@ -62,6 +62,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $text = anDataText($a, [
                 '總練習時數' => round($total / 3600, 1) . ' 小時',
                 '最近 30 天平均每天' => "{$avg} 分鐘",
+                '依聽解答對率的聽力程度' => $a['listening']['level'] ? "{$a['listening']['level']} 穩固" : '還沒有穩固的級數',
                 '依句型掌握估的程度' => ($est['solid'] ? "{$est['solid']} 穩固" : '還沒有穩固的級數') . ($est['learning'] ? "，正在學 {$est['learning']}" : ''),
             ]);
             $report = (new AiService($config))->diagnoseWeakness($text);
@@ -124,7 +125,7 @@ $lessonRows = $s->fetchAll();
         .btn:disabled { opacity: 0.5; cursor: default; }
 
         /* 程度 */
-        .level-hero { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+        .level-hero { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
         .lh-box { background: var(--light-bg-2); border: 1px solid var(--border-color); border-radius: 8px; padding: 14px; }
         .lh-label { font-size: 0.78rem; color: var(--text-muted); }
         .lh-big { font-size: 1.6rem; font-weight: 800; margin: 4px 0; }
@@ -222,7 +223,19 @@ $lessonRows = $s->fetchAll();
                 <?php else: ?>
                     <div class="lh-big">還在累積</div>
                 <?php endif; ?>
-                <div class="lh-note">「穩固」是該級句型聽力掌握 60% 以上、口說 40% 以上。</div>
+                <div class="lh-note">「穩固」是該級句型口說掌握 40% 以上，聽力看聽解答對率（題數不夠時看句子聽力掌握 60%）。</div>
+            </div>
+            <?php $ls = $a['listening']; ?>
+            <div class="lh-box">
+                <div class="lh-label">依聽解答對率</div>
+                <?php if ($ls['level']): ?>
+                    <div class="lh-big"><?= $h($ls['level']) ?> 穩固<?php if ($ls['next'] !== $ls['level']): ?><small>正在練 <?= $h($ls['next']) ?></small><?php endif; ?></div>
+                <?php elseif ($ls['total']): ?>
+                    <div class="lh-big">正在練 <?= $h($ls['next']) ?><small><?= (int)$ls['total'] ?> 題</small></div>
+                <?php else: ?>
+                    <div class="lh-big">還沒做</div>
+                <?php endif; ?>
+                <div class="lh-note">一級最近 <?= LS_RECENT ?> 題答對 70% 以上（至少 <?= LS_SOLID_MIN ?> 題）算穩固。<a href="listen.php" style="color: var(--primary-color);">去聽解練習</a></div>
             </div>
             <div class="lh-box">
                 <div class="lh-label">依練習時數</div>

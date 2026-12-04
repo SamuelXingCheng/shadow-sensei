@@ -109,10 +109,10 @@ $stmtWl->execute([CURRENT_LANG]);
 $waitlistCount = $stmtWl->fetchColumn();
 
 // 支援 4 種核心學習模式
-// 聽力模式已改成「連續聽」(listen.php)：舊連結轉過去，預設改成口說
+// 聽力模式退場：聽解練習在 listen.php；聽力到期的句子在 listen_sentences.php（句子連續聽）。舊連結轉過去，預設改成口說
 if (($_GET['mode'] ?? '') === 'listening' && $_SERVER['REQUEST_METHOD'] === 'GET') {
     $lid = (int)($_GET['lesson_id'] ?? 0);
-    header('Location: listen.php' . ($lid ? '?lesson_id=' . $lid : ''));
+    header('Location: listen_sentences.php' . ($lid ? '?lesson_id=' . $lid : ''));
     exit;
 }
 $currentMode = $_GET['mode'] ?? 'speaking';
@@ -223,6 +223,8 @@ try {
         $an = anCompute($pdo, CURRENT_LANG, CURRENT_USER_ID);
         $sentenceLevel = ['solid' => $an['estimate']['solid'], 'learning' => $an['estimate']['learning'], 'mature' => [], 'tagged' => $an['hasLevel'] && count($an['patterns']) > $an['untagged']];
         foreach (AN_MODES as $m => $name) $sentenceLevel['mature'][$name] = $an['modeCards'][$m]['mature'];
+        $L = $an['listening'];
+        $sentenceLevel['listen'] = $L['total'] ? ['level' => $L['level'], 'next' => $L['next'], 'total' => $L['total'], 'rate' => round($L['correct'] / $L['total'] * 100)] : null;
     } catch (Exception $e) {}
     $studyChart = [
         'modes' => $chartModes,

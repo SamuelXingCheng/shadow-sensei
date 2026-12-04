@@ -682,7 +682,7 @@ PROMPT;
         if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
         $L = $this->libLang();
         $prompt = <<<PROMPT
-你是{$L['name']}學習教練。學生是{$L['learner']}，目標是{$L['exam']}。他用跟讀系統練習：聽力（聽寫、跟讀）、口說（看中文說出來）、輸出（看提示自己造句）、FSI（句型變換）、主題特訓（動詞變化、數字等選擇題）。
+你是{$L['name']}學習教練。學生是{$L['learner']}，目標是{$L['exam']}。他用跟讀系統練習：聽解（AI 出的會話與廣播題，抓重點、接下來做什麼、廣播、即時回應）、口說（看中文說出來）、輸出（看提示自己造句）、FSI（句型變換）、主題特訓（動詞變化、數字等選擇題）。
 「掌握」是指複習間隔已經拉到 21 天以上的句子。評分 1=困難、2=勉強、3=流利、4=太簡單。「卡在哪」是學生按困難或勉強時自己選的原因。
 
 下面是他的學習數據：
@@ -708,6 +708,110 @@ PROMPT;
             'points' => $points,
             'week_plan' => array_values(array_map('strval', array_slice((array)($res['week_plan'] ?? []), 0, 5))),
         ];
+    }
+
+    /**
+     * 聽解練習：一次出四題（抓重點、接下來做什麼、廣播、即時回應各一題）
+     * $skills: [題型 => 訓練目的說明]，$hints: lsHints() 的結果
+     * 回傳 [題型 => 原始題目陣列]，格式由 lsNormalizeItem() 檢查
+     */
+    public function generateListeningSet($level, array $skills, array $hints) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $L = $this->libLang();
+        $spec = $this->listeningSpec($level);
+        $vocab = $hints['vocab'] ? implode('、', $hints['vocab']) : '（沒有資料，用這個級數常見的字）';
+        $grammar = $hints['grammar'] ? implode('、', $hints['grammar']) : '（沒有資料，用這個級數常見的句型）';
+        $avoid = $hints['scenes'] ? implode('、', $hints['scenes']) : '（無）';
+        $skillText = '';
+        foreach ($skills as $type => $desc) $skillText .= "- {$type}：{$desc}\n";
+        $prompt = <<<PROMPT
+你是 {$L['exam']} 聽力測驗的出題老師。學生是{$L['learner']}，程度約 {$level}。請出 4 題{$L['name']}聽力題，每種題型一題，每題要練到指定的訓練目的。
+
+【程度】{$spec}
+【盡量用到這些學生學過的單字】{$vocab}
+【可以用的句型】{$grammar}
+【最近用過的情境，這次不要再用】{$avoid}
+
+【這次每題的訓練目的】
+{$skillText}
+【題型】
+1. point（抓重點）：兩個人的對話。question.prompt 是先告訴學生要聽什麼的問題（例如「女の人はどうして遅れましたか」）。對話裡要有干擾：會提到其他看起來像答案的東西，正解要靠聽懂關鍵那一句。4 個選項。
+2. task（接下來做什麼）：兩個人的對話，通常一方請另一方做事，中間會提到好幾件事，有的已經做了、有的不用做、有的改了。question.prompt 例如「男の人はこのあとまず何をしますか」。4 個選項。
+3. announce（廣播）：一個人（speaker 用 N）的廣播或通知，例如車站、店裡、學校、活動。要有數字、時間或地點，並且常有變更或注意事項。question.prompt 問其中一個資訊。4 個選項，干擾選項要用廣播裡出現過的其他數字或地點。
+4. response（即時回應）：script 只有一句話（一個人說的，例如拜託、道謝、邀請、提問）。question.prompt 留空字串。3 個回答選項，只有一個自然，另外兩個要像「聽錯關鍵字」或「文法上看似對但不合情境」的回答。
+
+【規則】
+- script 每一行有 speaker（M=男、F=女、N=旁白或廣播）、text（{$L['name']}原文）、tw（繁體中文翻譯）。對話要男女各一人。
+- 選項 options 每個有 text（{$L['name']}）和 tw（繁體中文）。answer 是正解在 options 的索引（0 起算）。
+- explain_tw：用繁體中文說明為什麼選這個，指出關鍵那一句，並說明干擾選項錯在哪。
+- key_line：關鍵那一句在 script 的索引（0 起算）。
+- scene：情境，短短幾個字（例如「車站月台」「公司茶水間」），四題的情境都要不一樣。
+- 說話要自然，像真的會聽到的{$L['name']}，不要像課本例句一句一句念。
+- 不要用任何表情符號或特殊符號。
+
+只回傳 JSON：
+{"point": {"scene": "...", "script": [{"speaker": "F", "text": "...", "tw": "..."}], "question": {"prompt": "...", "prompt_tw": "...", "options": [{"text": "...", "tw": "..."}], "answer": 0, "explain_tw": "...", "key_line": 0}}, "task": {...}, "announce": {...}, "response": {...}}
+PROMPT;
+        $res = $this->callGeminiApi($prompt);
+        if (!is_array($res)) throw new Exception("AI 出題失敗，回傳格式無法解析。");
+        return $res;
+    }
+
+    /**
+     * 聽解錯題的變化題：同題型、同訓練目的、同程度，但換情境、人物、數字和問法，避免背答案
+     * $items: [原題 id => ['type','skill','level','scene','script','question']]
+     * 回傳 [原題 id => 原始題目陣列]
+     */
+    public function generateListeningVariants(array $items, array $skillDesc) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $L = $this->libLang();
+        $blocks = [];
+        foreach ($items as $id => $it) {
+            $lines = implode(' / ', array_map(fn($l) => "{$l['speaker']}: {$l['text']}", $it['script']));
+            $q = $it['question'];
+            $right = $q['options'][$q['answer']]['text'] ?? '';
+            $blocks[] = "[{$id}] 題型 {$it['type']}，程度 {$it['level']}，訓練目的：" . ($skillDesc[$id] ?? $it['skill']) . "\n情境：{$it['scene']}\n原文：{$lines}\n問題：{$q['prompt']}\n正解：{$right}";
+        }
+        $text = implode("\n\n", $blocks);
+        $prompt = <<<PROMPT
+你是 {$L['exam']} 聽力測驗的出題老師。學生是{$L['learner']}，下面這些題目他答錯了。他已經看過原文和解答，所以不能再出同一題。
+請每題出一題「變化題」：題型、訓練目的、程度都一樣，讓他再練一次同一種聽力技巧，但是：
+- 換一個情境和人物，數字、時間、地點、物品都要換掉；
+- 換一個問法或問的角度（例如原本問理由，可以改成問「不是因為什麼」；原本問第一件事，可以改成問最後決定的事），但仍然練同一個訓練目的；
+- 正解不能跟原題一樣，干擾要設計在同樣容易聽錯的地方。
+
+{$text}
+
+格式規則跟原題一樣：
+- script 每一行有 speaker（M=男、F=女、N=旁白或廣播）、text（{$L['name']}原文）、tw（繁體中文翻譯）。
+- response 題型：script 只有一句，question.prompt 留空字串，3 個選項；其他題型 4 個選項。
+- options 每個有 text 和 tw；answer 是正解索引（0 起算）；explain_tw 用繁體中文說明關鍵句和干擾；key_line 是關鍵句索引；scene 是短短的情境。
+- 不要用任何表情符號或特殊符號。
+
+只回傳 JSON，key 是原題編號：
+{"原題編號": {"scene": "...", "script": [...], "question": {"prompt": "...", "prompt_tw": "...", "options": [...], "answer": 0, "explain_tw": "...", "key_line": 0}}}
+PROMPT;
+        $res = $this->callGeminiApi($prompt);
+        if (!is_array($res)) throw new Exception("AI 出變化題失敗，回傳格式無法解析。");
+        return $res;
+    }
+
+    // 聽解：各級數的長度與說話方式
+    private function listeningSpec($level) {
+        $map = [
+            'N5' => '對話 4–6 句、每句很短，用です・ます形，速度慢，只用最基本的單字。',
+            'N4' => '對話 6–8 句，です・ます形為主，可以有一點普通體，日常生活話題。',
+            'N3' => '對話 8–10 句，自然速度，普通體與です・ます形混用，有省略和口語說法（〜ちゃう、〜てる）。',
+            'N2' => '對話 10–12 句，自然速度，職場與社會話題，有敬語和委婉說法。',
+            'N1' => '對話 12 句以上，自然快速，抽象或專業話題，大量委婉、暗示與敬語。',
+            'A1' => 'Dialogue of 4–6 very short lines, slow and clear, basic everyday words.',
+            'A2' => 'Dialogue of 6–8 lines, everyday topics, simple past and future.',
+            'B1' => 'Dialogue of 8–10 lines at natural speed, some phrasal verbs and contractions.',
+            'B2' => 'Dialogue of 10–12 lines at natural speed, work and social topics, idioms.',
+            'C1' => 'Dialogue of 12+ lines, fast natural speech, implied meaning and nuance.',
+            'C2' => 'Dialogue of 12+ lines, fast natural speech, abstract topics, subtle implication.',
+        ];
+        return $map[$level] ?? $map['N4'];
     }
 
     /**

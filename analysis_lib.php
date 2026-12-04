@@ -142,7 +142,10 @@ function anCompute(PDO $pdo, $lang, $userId, $withVocab = false) {
     }
     $out['byLevel'] = $byLevel;
     $out['untagged'] = $untagged;
-    $out['estimate'] = anEstimate($byLevel, $out['levels']);
+    // 聽力：有聽解練習紀錄的級數，改看聽解答對率（句子聽力模式已退場）
+    require_once __DIR__ . '/listening_lib.php';
+    $out['listening'] = lsStats($pdo, $lang, $userId);
+    $out['estimate'] = anEstimate($byLevel, $out['levels'], $out['listening']['levels']);
 
     // 單字掌握（只有弱點分析頁要，智能複習不算，省時間）
     $sentVocab = [];
@@ -306,13 +309,16 @@ function anCompute(PDO $pdo, $lang, $userId, $withVocab = false) {
 /**
  * 依句型掌握度估程度：聽力掌握 ≥60% 且口說 ≥40% 的最高連續級數算「穩固」，下一級有開始學的算「正在學」
  */
-function anEstimate(array $byLevel, array $levels) {
+function anEstimate(array $byLevel, array $levels, array $lsLevels = []) {
     $solid = null; $learning = null;
     foreach ($levels as $lv) {
         $b = $byLevel[$lv];
         if ($b['total'] < 3) break;
         $pct = fn($m) => ($b['modes'][$m]['mastered'] ?? 0) / $b['total'];
-        if ($pct('listening') >= 0.6 && $pct('speaking') >= 0.4) { $solid = $lv; continue; }
+        // 聽力：這一級聽解已答滿可判斷的題數就看聽解答對率，不然看句子聽力掌握
+        $ls = $lsLevels[$lv] ?? null;
+        $listenOk = ($ls && $ls['recentN'] >= LS_SOLID_MIN) ? $ls['status'] === 'solid' : $pct('listening') >= 0.6;
+        if ($listenOk && $pct('speaking') >= 0.4) { $solid = $lv; continue; }
         break;
     }
     foreach ($levels as $lv) {
@@ -389,6 +395,18 @@ function anDataText(array $a, array $extra = []) {
         foreach ($a['drill'] as $t => $d) {
             $miss = array_map(fn($x) => "{$x['prompt']}→{$x['answer']}", $d['misses']);
             $lines[] = (AN_DRILL_TOPICS[$t] ?? $t) . "：{$d['n']} 題，正確率 " . round($d['rate'] * 100) . '%' . ($miss ? '，常錯：' . implode('、', $miss) : '');
+        }
+    }
+    $ls = $a['listening'] ?? null;
+    if ($ls && $ls['total']) {
+        $lines[] = '';
+        $lines[] = '【聽解練習（AI 出的會話與廣播題，四選一）】共 ' . $ls['total'] . ' 題，答對 ' . round($ls['correct'] / $ls['total'] * 100) . '%；聽力程度：' . ($ls['level'] ? "{$ls['level']} 穩固" : '還沒有穩固的級數') . "，正在練 {$ls['next']}";
+        foreach ($ls['levels'] as $lv => $L) {
+            if ($L['n']) $lines[] = "{$lv}：{$L['n']} 題，最近 {$L['recentN']} 題答對 " . round($L['recentCorrect'] / $L['recentN'] * 100) . '%';
+        }
+        foreach ($ls['skills'] as $k => $sk) {
+            [$t, $code] = explode(':', $k);
+            $lines[] = (LS_TYPES[$t]['name'] ?? $t) . '・' . lsSkillName($t, $code) . "：{$sk['n']} 題，答對 " . round($sk['correct'] / $sk['n'] * 100) . '%';
         }
     }
     return implode("\n", $lines);
