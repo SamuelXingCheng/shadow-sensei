@@ -637,7 +637,7 @@ PROMPT;
      * 弱點分析：幫課本句型標程度級數（日文 N5–N1，英文 A1–C2）
      * $patterns: [句型id => "句型（意思）"]，回傳 [句型id => 級數]
      */
-    public function tagGrammarLevels(array $patterns) {
+    public function tagGrammarLevels(array $patterns, $kind = 'grammar') {
         if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
         $L = $this->libLang();
         $levels = $L['en'] ? ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'] : ['N5', 'N4', 'N3', 'N2', 'N1'];
@@ -646,19 +646,21 @@ PROMPT;
         foreach ($patterns as $id => $p) $lines[] = "{$id}: {$p}";
         $text = implode("\n", $lines);
         $count = count($patterns);
+        $what = $kind === 'vocab' ? '單字' : '句型';
+        $rule2 = $kind === 'vocab' ? '同一個字有好幾個意思時，依課本寫的意思判斷；動詞以ます形或辭書形判斷都可以。' : '同一個句型有好幾種用法時，依課本寫的意思判斷。';
         $prompt = <<<PROMPT
-你是{$L['name']}老師。請判斷下面每個課本句型屬於 {$scale} 的哪一級。
+你是{$L['name']}老師。請判斷下面每個課本{$what}屬於 {$scale} 的哪一級。
 
 判斷規則：
-1. 依這個句型一般在哪一級的考試範圍、教材裡第一次出現來判斷。
-2. 同一個句型有好幾種用法時，依課本寫的意思判斷。
+1. 依這個{$what}一般在哪一級的考試範圍、教材裡第一次出現來判斷。
+2. {$rule2}
 3. 拿不準時選比較低（比較簡單）的那一級。
 
-【句型】(編號: 句型（意思）)
+【{$what}】(編號: {$what}（意思）)
 {$text}
 
 只回傳 JSON：
-{"items": [{"id": 句型編號, "level": "級數"}]}
+{"items": [{"id": {$what}編號, "level": "級數"}]}
 一共 {$count} 個，items 必須剛好 {$count} 筆。
 PROMPT;
         $res = $this->callGeminiApi($prompt);

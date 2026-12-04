@@ -620,6 +620,7 @@ CREATE TABLE IF NOT EXISTS `lesson_vocab` (
   `part_of_speech` varchar(30) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '詞性：名詞/動詞/い形容詞/な形容詞/副詞/其他',
   `verb_group` tinyint DEFAULT NULL COMMENT '動詞分類：1/2/3 類，非動詞為 NULL',
   `dict_form` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '動詞辭書形',
+  `level` varchar(5) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '程度級數：N5–N1 或 A1–C2（migrations/2026-12-04_add_vocab_level.sql）',
   `sort_order` int NOT NULL DEFAULT '0',
   `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),

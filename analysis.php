@@ -17,29 +17,38 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     header('Content-Type: application/json; charset=utf-8');
     $action = $_POST['action'] ?? '';
     try {
+        if ($action === 'tag_levels' || $action === 'set_level') {
+            // kind=grammar：課本句型；kind=vocab：課本單字
+            $isVocab = ($_POST['kind'] ?? '') === 'vocab';
+            $table = $isVocab ? 'lesson_vocab' : 'lesson_grammar';
+            if (!anColumnExists($pdo, $table, 'level')) throw new Exception($isVocab ? '資料庫還沒有單字級數欄位，請先執行 migrations/2026-12-04_add_vocab_level.sql。' : '資料庫還沒有句型級數欄位，請先執行 migrations/2026-12-03_add_grammar_level.sql。');
+        }
         if ($action === 'tag_levels') {
-            if (!anColumnExists($pdo, 'lesson_grammar', 'level')) throw new Exception('資料庫還沒有句型級數欄位，請先執行 migrations/2026-12-03_add_grammar_level.sql。');
             $retag = !empty($_POST['retag']);
-            // 全部重新標：第一批從所有句型拿，AI 成功回來後才清掉舊級數，避免 AI 失敗時級數全不見
+            // 全部重新標：第一批從全部拿，AI 成功回來後才清掉舊級數，避免 AI 失敗時級數全不見
             $where = $retag ? '' : "AND (g.level IS NULL OR g.level = '')";
-            $s = $pdo->prepare("SELECT g.id, g.pattern, g.meaning FROM lesson_grammar g JOIN lessons l ON l.id = g.lesson_id WHERE l.target_lang = ? {$where} ORDER BY g.lesson_id, g.sort_order, g.id LIMIT 60");
+            $cols = $isVocab ? 'g.id, g.word, g.reading, g.meaning' : 'g.id, g.pattern, g.meaning';
+            $s = $pdo->prepare("SELECT {$cols} FROM {$table} g JOIN lessons l ON l.id = g.lesson_id WHERE l.target_lang = ? {$where} ORDER BY g.lesson_id, g.sort_order, g.id LIMIT 60");
             $s->execute([CURRENT_LANG]);
             $batch = [];
-            foreach ($s->fetchAll() as $r) $batch[(int)$r['id']] = $r['pattern'] . ($r['meaning'] ? '（' . mb_substr($r['meaning'], 0, 40) . '）' : '');
-            if (!$batch) { echo json_encode(['success' => true, 'tagged' => 0, 'left' => 0]); exit; }
-            $levels = (new AiService($config))->tagGrammarLevels($batch);
-            if ($retag && $levels) {
-                $pdo->prepare("UPDATE lesson_grammar g JOIN lessons l ON l.id = g.lesson_id SET g.level = NULL WHERE l.target_lang = ?")->execute([CURRENT_LANG]);
+            foreach ($s->fetchAll() as $r) {
+                $label = $isVocab ? $r['word'] . ($r['reading'] && $r['reading'] !== $r['word'] ? "［{$r['reading']}］" : '') : $r['pattern'];
+                $batch[(int)$r['id']] = $label . ($r['meaning'] ? '（' . mb_substr($r['meaning'], 0, 40) . '）' : '');
             }
-            $upd = $pdo->prepare("UPDATE lesson_grammar SET level = ? WHERE id = ?");
+            if (!$batch) { echo json_encode(['success' => true, 'tagged' => 0, 'left' => 0]); exit; }
+            $levels = (new AiService($config))->tagGrammarLevels($batch, $isVocab ? 'vocab' : 'grammar');
+            if ($retag && $levels) {
+                $pdo->prepare("UPDATE {$table} g JOIN lessons l ON l.id = g.lesson_id SET g.level = NULL WHERE l.target_lang = ?")->execute([CURRENT_LANG]);
+            }
+            $upd = $pdo->prepare("UPDATE {$table} SET level = ? WHERE id = ?");
             foreach ($levels as $id => $lv) $upd->execute([$lv, $id]);
-            $left = $pdo->prepare("SELECT COUNT(*) FROM lesson_grammar g JOIN lessons l ON l.id = g.lesson_id WHERE l.target_lang = ? AND (g.level IS NULL OR g.level = '')");
+            $left = $pdo->prepare("SELECT COUNT(*) FROM {$table} g JOIN lessons l ON l.id = g.lesson_id WHERE l.target_lang = ? AND (g.level IS NULL OR g.level = '')");
             $left->execute([CURRENT_LANG]);
             echo json_encode(['success' => true, 'tagged' => count($levels), 'asked' => count($batch), 'left' => (int)$left->fetchColumn()]);
         } elseif ($action === 'set_level') {
             $lv = strtoupper(trim($_POST['level'] ?? ''));
             if ($lv !== '' && !in_array($lv, anLevels(CURRENT_LANG), true)) throw new Exception('級數不正確');
-            $pdo->prepare("UPDATE lesson_grammar SET level = ? WHERE id = ?")->execute([$lv ?: null, (int)($_POST['id'] ?? 0)]);
+            $pdo->prepare("UPDATE {$table} SET level = ? WHERE id = ?")->execute([$lv ?: null, (int)($_POST['id'] ?? 0)]);
             echo json_encode(['success' => true]);
         } elseif ($action === 'diagnose') {
             $a = anCompute($pdo, CURRENT_LANG, CURRENT_USER_ID, true);
@@ -234,11 +243,11 @@ $lessonRows = $s->fetchAll();
         <?php if ($a['hasLevel'] && $a['patterns']): ?>
             <div class="notice">
                 <?php if ($a['untagged'] > 0): ?>
-                    <span>還有 <strong id="untaggedN"><?= (int)$a['untagged'] ?></strong> 個句型沒有標級數。課本新增句型後也要按一次。</span>
-                    <button class="btn btn-primary" id="tagBtn">請 AI 標級數</button>
+                    <span>還有 <strong data-left="grammar"><?= (int)$a['untagged'] ?></strong> 個句型沒有標級數。課本新增句型後也要按一次。</span>
+                    <button class="btn btn-primary tag-btn" data-kind="grammar">請 AI 標級數</button>
                 <?php else: ?>
                     <span>全部 <?= count($a['patterns']) ?> 個句型都標好級數了。之後課本新增句型，這裡會提醒你再按；個別標錯可以在下面「看每個句型」改。</span>
-                    <button class="btn" id="tagBtn" data-retag="1">全部重新標</button>
+                    <button class="btn tag-btn" data-kind="grammar" data-retag="1">全部重新標</button>
                 <?php endif; ?>
             </div>
         <?php endif; ?>
@@ -280,39 +289,67 @@ $lessonRows = $s->fetchAll();
     </div>
 
     <!-- 2b. 單字掌握 -->
-    <?php $V = $a['vocab'] ?? null; if ($V): $vt = $V['totals']; ?>
+    <?php $V = $a['vocab'] ?? null; if ($V): $vt = $V['totals'];
+    // 一列進度條：$b = ['total' => n, 'modes' => [mode => ['mastered','learning']]]
+    $barRow = function ($label, $b) use ($h, $pct) {
+        ob_start(); ?>
+        <div class="lv-row">
+            <div class="lv-name"><?= $h($label) ?><small><?= (int)$b['total'] ?> 個單字</small></div>
+            <?php foreach (AN_MODES as $m => $name):
+                $mm = $b['modes'][$m]['mastered'] ?? 0; $ml = $b['modes'][$m]['learning'] ?? 0; ?>
+                <div class="lv-cell" title="<?= $name ?>：掌握 <?= $mm ?>、學習中 <?= $ml ?>、還沒練 <?= $b['total'] - $mm - $ml ?>">
+                    <div class="bar"><?php if ($mm): ?><b class="c-mastered" style="width: <?= $mm / $b['total'] * 100 ?>%"></b><?php endif; ?><?php if ($ml): ?><b class="c-learning" style="width: <?= $ml / $b['total'] * 100 ?>%"></b><?php endif; ?></div>
+                    <span class="mlabel"><?= $name ?></span><strong><?= $pct($mm, $b['total']) ?>%</strong> 掌握<?= $ml ? "・{$ml} 個學習中" : '' ?>
+                </div>
+            <?php endforeach; ?>
+        </div>
+        <?php return ob_get_clean();
+    }; ?>
     <div class="card">
         <h2>單字掌握 <small>課本資料庫裡的單字，含這個字的句子有 <?= AN_PATTERN_MIN_MASTERED ?> 句掌握就算會</small></h2>
         <?php if (!$vt['total'] && !$vt['noSentence']): ?>
             <div class="empty">課本資料庫還沒有單字。先到課本資料庫上傳單字頁。</div>
         <?php else: ?>
+            <?php if (!$V['hasLevel']): ?>
+                <div class="notice"><span>要依級數看單字，請先在 phpMyAdmin 執行 <code>migrations/2026-12-04_add_vocab_level.sql</code>。</span></div>
+            <?php elseif ($V['untagged'] > 0): ?>
+                <div class="notice"><span>還有 <strong data-left="vocab"><?= (int)$V['untagged'] ?></strong> 個單字沒有標級數。課本新增單字後也要按一次。</span><button class="btn btn-primary tag-btn" data-kind="vocab">請 AI 標單字級數</button></div>
+            <?php else: ?>
+                <div class="notice"><span>全部 <?= count($V['words']) ?> 個單字都標好級數了；個別標錯可以在下面「看每個單字」改。</span><button class="btn tag-btn" data-kind="vocab" data-retag="1">全部重新標</button></div>
+            <?php endif; ?>
             <?php if ($vt['noSentence']): ?>
                 <div class="notice"><span><?= (int)$vt['noSentence'] ?> 個單字還沒有練習句，不算進下面的比例。</span><a class="btn" href="library_check.php">去句庫健檢補句 →</a></div>
             <?php endif; ?>
             <div class="lv-legend"><span><i class="c-mastered"></i>掌握</span><span><i class="c-learning"></i>學習中</span><span><i style="background: var(--light-bg-1);"></i>還沒練</span></div>
             <div class="lv-row head"><span></span><?php foreach (AN_MODES as $name): ?><span><?= $name ?></span><?php endforeach; ?></div>
             <?php
-            $vRows = ['__all' => ['total' => $vt['total'], 'modes' => []]];
+            $all = ['total' => $vt['total'], 'modes' => []];
             foreach (AN_MODES as $m => $_) {
-                $vRows['__all']['modes'][$m]['mastered'] = $vt['modes'][$m] ?? 0;
-                $vRows['__all']['modes'][$m]['learning'] = array_sum(array_map(fn($b) => $b['modes'][$m]['learning'] ?? 0, $V['byLesson']));
+                $all['modes'][$m]['mastered'] = $vt['modes'][$m] ?? 0;
+                $all['modes'][$m]['learning'] = array_sum(array_map(fn($b) => $b['modes'][$m]['learning'] ?? 0, $V['byLesson']));
             }
-            foreach ($V['byLesson'] as $lid => $b) if (!empty($b['total'])) $vRows[$lid] = $b;
-            $vi = 0;
-            foreach ($vRows as $lid => $b): $vi++; ?>
-                <?php if ($vi === 2): ?><details class="pat"><summary>看每一課</summary><?php endif; ?>
-                <div class="lv-row">
-                    <div class="lv-name"><?= $lid === '__all' ? '全部' : $h($a['lessons'][$lid] ?? '') ?><small><?= (int)$b['total'] ?> 個單字</small></div>
-                    <?php foreach (AN_MODES as $m => $name):
-                        $mm = $b['modes'][$m]['mastered'] ?? 0; $ml = $b['modes'][$m]['learning'] ?? 0; ?>
-                        <div class="lv-cell" title="<?= $name ?>：掌握 <?= $mm ?>、學習中 <?= $ml ?>、還沒練 <?= $b['total'] - $mm - $ml ?>">
-                            <div class="bar"><?php if ($mm): ?><b class="c-mastered" style="width: <?= $mm / $b['total'] * 100 ?>%"></b><?php endif; ?><?php if ($ml): ?><b class="c-learning" style="width: <?= $ml / $b['total'] * 100 ?>%"></b><?php endif; ?></div>
-                            <span class="mlabel"><?= $name ?></span><strong><?= $pct($mm, $b['total']) ?>%</strong> 掌握<?= $ml ? "・{$ml} 個學習中" : '' ?>
-                        </div>
-                    <?php endforeach; ?>
-                </div>
-            <?php endforeach; ?>
-            <?php if ($vi >= 2): ?></details><?php endif; ?>
+            echo $barRow('全部', $all);
+            foreach ($V['byLevel'] as $lv => $b) if (!empty($b['total'])) echo $barRow($lv, $b);
+            $lessonRowsV = array_filter($V['byLesson'], fn($b) => !empty($b['total']));
+            ?>
+            <?php if ($lessonRowsV): ?>
+                <details class="pat"><summary>看每一課</summary>
+                    <?php foreach ($lessonRowsV as $lid => $b) echo $barRow($a['lessons'][$lid] ?? '', $b); ?>
+                </details>
+            <?php endif; ?>
+            <?php if ($V['hasLevel']): ?>
+                <details class="pat"><summary>看每個單字（可改級數）</summary>
+                    <div class="pat-list">
+                        <?php foreach ($V['words'] as $w): ?>
+                            <div class="pat-item">
+                                <div><?= $h($w['word']) ?> <span class="muted">・<?= $h($w['meaning']) ?>・<?= $h($a['lessons'][$w['lesson']] ?? '') ?>・<?= (int)$w['sentences'] ?> 句</span></div>
+                                <div class="dots"><?php foreach (AN_MODES as $m => $name): ?><span class="<?= $w['mastered'][$m] ? 'm' : ($w['learning'][$m] ? 'l' : '') ?>" title="<?= $name ?>"><?= mb_substr($name, 0, 1) ?></span><?php endforeach; ?></div>
+                                <select data-id="<?= $w['id'] ?>" data-kind="vocab" class="lv-pick"><option value="">—</option><?php foreach ($levels as $lv): ?><option <?= $w['level'] === $lv ? 'selected' : '' ?>><?= $lv ?></option><?php endforeach; ?></select>
+                            </div>
+                        <?php endforeach; ?>
+                    </div>
+                </details>
+            <?php endif; ?>
         <?php endif; ?>
     </div>
     <?php endif; ?>
@@ -463,28 +500,28 @@ async function post(data) {
 }
 
 // AI 標級數：一次 60 個，標到沒有為止
-const tagBtn = document.getElementById('tagBtn');
-if (tagBtn) tagBtn.addEventListener('click', async () => {
-    const retag = tagBtn.dataset.retag === '1';
-    if (retag && !confirm('要清掉所有句型的級數，讓 AI 全部重新標嗎？自己手動改過的級數也會被覆蓋。')) return;
+document.querySelectorAll('.tag-btn').forEach(tagBtn => tagBtn.addEventListener('click', async () => {
+    const kind = tagBtn.dataset.kind, what = kind === 'vocab' ? '單字' : '句型';
+    const retag = tagBtn.dataset.retag === '1', label = tagBtn.textContent;
+    if (retag && !confirm(`要清掉所有${what}的級數，讓 AI 全部重新標嗎？自己手動改過的級數也會被覆蓋。`)) return;
     tagBtn.disabled = true;
     try {
         let left = Infinity, rounds = 0, stuck = 0;
-        while (left > 0 && rounds < 30) {
+        while (left > 0 && rounds < 40) {
             tagBtn.textContent = 'AI 標記中…';
-            const j = await post({ action: 'tag_levels', retag: retag && rounds === 0 ? 1 : 0 });
+            const j = await post({ action: 'tag_levels', kind, retag: retag && rounds === 0 ? 1 : 0 });
             left = j.left; rounds++;
-            const n = document.getElementById('untaggedN');
+            const n = document.querySelector(`[data-left="${kind}"]`);
             if (n) n.textContent = left;
             if (!j.tagged) { if (++stuck >= 2) break; } else stuck = 0;
         }
         location.reload();
-    } catch (e) { alert(e.message); tagBtn.disabled = false; tagBtn.textContent = retag ? '全部重新標' : '請 AI 標級數'; }
-});
+    } catch (e) { alert(e.message); tagBtn.disabled = false; tagBtn.textContent = label; }
+}));
 
 // 手動改級數
 document.querySelectorAll('.lv-pick').forEach(sel => sel.addEventListener('change', async () => {
-    try { await post({ action: 'set_level', id: sel.dataset.id, level: sel.value }); sel.style.outline = '1px solid var(--success-color)'; }
+    try { await post({ action: 'set_level', kind: sel.dataset.kind || 'grammar', id: sel.dataset.id, level: sel.value }); sel.style.outline = '1px solid var(--success-color)'; }
     catch (e) { alert(e.message); }
 }));
 

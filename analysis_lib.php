@@ -160,6 +160,9 @@ function anCompute(PDO $pdo, $lang, $userId, $withVocab = false) {
         $s->execute([$lang]);
         $vocab = [];
         $vByLesson = [];
+        $vByLevel = [];
+        foreach ($out['levels'] as $lv) $vByLevel[$lv] = [];
+        $vUntagged = 0;
         foreach ($s->fetchAll() as $v) {
             $v['keys'] = lcVocabKeys($v);
             $v['rkeys'] = lcReadingKeys($v);
@@ -168,7 +171,7 @@ function anCompute(PDO $pdo, $lang, $userId, $withVocab = false) {
             foreach ($sentences as $sid => $st) {
                 if (lcHasVocab(['text' => $st['raw'], 'kana' => $st['kana'], 'tags' => $st['tags'] ?? [], 'checked' => $st['checked'] ?? []], $v)) $ids[] = $sid;
             }
-            $w = ['id' => (int)$v['id'], 'lesson' => (int)$v['lesson_id'], 'word' => $v['word'], 'reading' => (string)$v['reading'], 'meaning' => (string)$v['meaning'],
+            $w = ['id' => (int)$v['id'], 'lesson' => (int)$v['lesson_id'], 'word' => $v['word'], 'reading' => (string)$v['reading'], 'meaning' => (string)$v['meaning'], 'level' => ($v['level'] ?? null) ?: null,
                   'sentences' => count($ids), 'mastered' => [], 'learning' => []];
             foreach (AN_MODES as $m => $_) {
                 $mat = 0; $seen = 0;
@@ -183,15 +186,19 @@ function anCompute(PDO $pdo, $lang, $userId, $withVocab = false) {
             }
             $vocab[$w['id']] = $w;
             foreach ($ids as $sid) $sentVocab[$sid][] = $w['id'];
-            $b = &$vByLesson[$w['lesson']];
-            $b['words'] = ($b['words'] ?? 0) + 1;
-            if (!$w['sentences']) { $b['noSentence'] = ($b['noSentence'] ?? 0) + 1; unset($b); continue; }
-            $b['total'] = ($b['total'] ?? 0) + 1;
-            foreach (AN_MODES as $m => $_) {
-                $b['modes'][$m]['mastered'] = ($b['modes'][$m]['mastered'] ?? 0) + ($w['mastered'][$m] ? 1 : 0);
-                $b['modes'][$m]['learning'] = ($b['modes'][$m]['learning'] ?? 0) + ($w['learning'][$m] ? 1 : 0);
+            if (!$w['level']) $vUntagged++;
+            $groups = [&$vByLesson[$w['lesson']]];
+            if ($w['level'] && in_array($w['level'], $out['levels'], true)) $groups[] = &$vByLevel[$w['level']];
+            foreach ($groups as &$b) {
+                $b['words'] = ($b['words'] ?? 0) + 1;
+                if (!$w['sentences']) { $b['noSentence'] = ($b['noSentence'] ?? 0) + 1; continue; }
+                $b['total'] = ($b['total'] ?? 0) + 1;
+                foreach (AN_MODES as $m => $_) {
+                    $b['modes'][$m]['mastered'] = ($b['modes'][$m]['mastered'] ?? 0) + ($w['mastered'][$m] ? 1 : 0);
+                    $b['modes'][$m]['learning'] = ($b['modes'][$m]['learning'] ?? 0) + ($w['learning'][$m] ? 1 : 0);
+                }
             }
-            unset($b);
+            unset($b, $groups);
         }
         $totals = ['total' => 0, 'noSentence' => 0, 'modes' => []];
         foreach ($vByLesson as $b) {
@@ -199,7 +206,7 @@ function anCompute(PDO $pdo, $lang, $userId, $withVocab = false) {
             $totals['noSentence'] += $b['noSentence'] ?? 0;
             foreach (AN_MODES as $m => $_) $totals['modes'][$m] = ($totals['modes'][$m] ?? 0) + ($b['modes'][$m]['mastered'] ?? 0);
         }
-        $out['vocab'] = ['words' => $vocab, 'byLesson' => $vByLesson, 'totals' => $totals, 'weak' => []];
+        $out['vocab'] = ['words' => $vocab, 'byLesson' => $vByLesson, 'byLevel' => $vByLevel, 'untagged' => $vUntagged, 'hasLevel' => anColumnExists($pdo, 'lesson_vocab', 'level'), 'totals' => $totals, 'weak' => []];
     }
 
     // 最近 30 天評分
@@ -344,6 +351,12 @@ function anDataText(array $a, array $extra = []) {
         foreach (AN_MODES as $m => $name) $parts[] = "{$name} " . ($t['modes'][$m] ?? 0) . '/' . $t['total'];
         $lines[] = '';
         $lines[] = '【課本單字掌握】' . implode('，', $parts) . ($t['noSentence'] ? "（另有 {$t['noSentence']} 個單字還沒有練習句）" : '');
+        foreach ($a['vocab']['byLevel'] ?? [] as $lv => $bl) {
+            if (empty($bl['total'])) continue;
+            $lp = [];
+            foreach (AN_MODES as $m => $name) $lp[] = "{$name} " . ($bl['modes'][$m]['mastered'] ?? 0) . '/' . $bl['total'];
+            $lines[] = "{$lv} 單字：" . implode('，', $lp);
+        }
         foreach ($a['vocab']['weak'] as $w) {
             $lines[] = "比較弱的單字：{$w['word']}（{$w['meaning']}），自己標不熟 {$w['marks']} 次，含這個字的句子 {$w['n']} 次評分中 {$w['hard']} 次困難或勉強";
         }
