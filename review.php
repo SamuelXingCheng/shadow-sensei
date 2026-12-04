@@ -510,6 +510,7 @@
                 <button class="btn-tool" onclick="playAudio(0.75)">慢速播放</button>
                 <button class="btn-tool btn-record" id="btn-record" onclick="toggleRecord()">開始錄音</button>
                 <button class="btn-tool" onclick="triggerGrammarAnalysis(event)" style="border-color: var(--primary-color); color: var(--primary-color);">深度解析</button>
+                <?php if (CURRENT_LANG === 'ja'): ?><button class="btn-tool" onclick="openPronFixHere()">讀音不對</button><?php endif; ?>
             </div>
 
             <div id="segment-container" class="segment-container" onclick="event.stopPropagation()"></div>
@@ -658,6 +659,7 @@
     </script>
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
     <script src="study_chart.js?v=<?= time() ?>"></script>
+    <script src="pron_fix.js?v=<?= time() ?>"></script>
     <script src="review.js?v=<?= time() ?>"></script>
 </body>
 </html>

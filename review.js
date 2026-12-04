@@ -757,6 +757,7 @@ async function playAudio(speed = 1.0, customText = null) {
     const formData = new FormData();
     formData.append('text', textToPlay);
     formData.append('lang', AppConfig.ttsLangCode);
+    formData.append('html', curItem().jp_html || '');
     try {
         const res = await fetch('api.php', { method: 'POST', body: formData });
         const data = await res.json();
@@ -764,6 +765,31 @@ async function playAudio(speed = 1.0, customText = null) {
         globalAudioPlayer.playbackRate = speed;
         globalAudioPlayer.play().catch(e => console.log(e));
     } catch (err) { console.error("語音載入失敗", err); }
+}
+
+// 語音念錯時當場改讀音：改這一句的假名（可選擇存進讀音字典），存好馬上用新讀音重聽
+function openPronFixHere() {
+    const s = AppConfig.sentences[currentIndex], c = curItem();
+    if (!s || !c || typeof openPronFix !== 'function') return;
+    const oldHtml = c.jp_html || '';
+    openPronFix({
+        text: c.jp_plain, html: oldHtml,
+        sentenceId: c.isVariant ? 0 : s.id,
+        variantId: c.isVariant ? s.variant.id : 0,
+        onSaved: h => {
+            // 同一句在這輪可能出現不只一次（重考），一起更新
+            AppConfig.sentences.forEach(x => {
+                if (c.isVariant) { if (x.variant && x.variant.id === s.variant.id) x.variant.jp_html = h; }
+                else if (x.id === s.id) x.jp_html = h;
+            });
+            const ui = document.getElementById('ui-jp-html');
+            if (ui && oldHtml) {
+                const tmp = document.createElement('div'); tmp.innerHTML = oldHtml;
+                if (ui.innerHTML.includes(tmp.innerHTML)) ui.innerHTML = ui.innerHTML.replace(tmp.innerHTML, h);
+            }
+        },
+        replay: () => playAudio(1.0)
+    });
 }
 
 async function toggleRecord() {

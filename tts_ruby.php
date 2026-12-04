@@ -36,9 +36,54 @@ function parseRubyPieces($html) {
     return $pieces;
 }
 
+// 讀音字典（custom_pronunciations）：練習時按「讀音不對」改過的詞，所有句子念到都照這個讀音
+function ttsDict(PDO $pdo, $lang = 'ja') {
+    static $cache = [];
+    if (isset($cache[$lang])) return $cache[$lang];
+    $d = [];
+    try {
+        $st = $pdo->prepare("SELECT kanji, correct_reading FROM custom_pronunciations WHERE target_lang = ?");
+        $st->execute([$lang]);
+        foreach ($st->fetchAll(PDO::FETCH_KEY_PAIR) as $k => $r) if (trim($k) !== '' && trim($r) !== '') $d[trim($k)] = trim($r);
+    } catch (PDOException $e) {}
+    uksort($d, fn($a, $b) => mb_strlen($b) - mb_strlen($a));
+    return $cache[$lang] = $d;
+}
+
+// 把字典套到拆好的詞上：整個詞在字典裡就換讀音；沒有讀音的文字裡出現字典的詞，就切出來加上讀音
+function applyPronDict(array $pieces, array $dict) {
+    if (!$dict) return $pieces;
+    $out = [];
+    foreach ($pieces as $p) {
+        if (isset($dict[$p['text']])) { $out[] = ['text' => $p['text'], 'reading' => $dict[$p['text']]]; continue; }
+        if ($p['reading'] !== null) { $out[] = $p; continue; }
+        $rest = $p['text'];
+        while ($rest !== '') {
+            $best = null; $bestPos = null;
+            foreach ($dict as $k => $_) {
+                $pos = mb_strpos($rest, $k);
+                if ($pos !== false && ($bestPos === null || $pos < $bestPos)) { $best = $k; $bestPos = $pos; }
+            }
+            if ($best === null) { $out[] = ['text' => $rest, 'reading' => null]; break; }
+            if ($bestPos > 0) $out[] = ['text' => mb_substr($rest, 0, $bestPos), 'reading' => null];
+            $out[] = ['text' => $best, 'reading' => $dict[$best]];
+            $rest = mb_substr($rest, $bestPos + mb_strlen($best));
+        }
+    }
+    return $out;
+}
+
+// 拆好的詞組回 jp_html（有讀音的詞包成一個 ruby）
+function piecesToRubyHtml(array $pieces) {
+    $h = fn($s) => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
+    $out = '';
+    foreach ($pieces as $p) $out .= $p['reading'] !== null && $p['reading'] !== '' ? '<ruby>' . $h($p['text']) . '<rt>' . $h($p['reading']) . '</rt></ruby>' : $h($p['text']);
+    return $out;
+}
+
 // 從 jp_html 取出 $text 這一段 (整句或其中一段) 的 SSML；找不到或沒有讀音時回傳 null
-function rubyHtmlToSsml($html, $text) {
-    $pieces = parseRubyPieces($html);
+function rubyHtmlToSsml($html, $text, array $dict = []) {
+    $pieces = applyPronDict(parseRubyPieces($html), $dict);
     $plain = implode('', array_column($pieces, 'text'));
     $start = mb_strpos($plain, $text);
     if ($start === false) return null;
@@ -69,13 +114,20 @@ function rubyHtmlToSsml($html, $text) {
 }
 
 // 依要念的文字，到句子庫與閱讀文章裡找有標讀音的 jp_html，轉成 SSML
-function buildRubySsml($pdo, $text) {
+function buildRubySsml($pdo, $text, $html = '') {
     $text = trim((string)$text);
     if ($text === '' || mb_strlen($text) > 500) return null;
+    $dict = ttsDict($pdo, 'ja');
+    // 前端直接給了這句的 jp_html（FSI、輸出模式換情境題目不在句子庫裡）
+    if ($html !== '' && strpos($html, '<ruby') !== false) {
+        $ssml = rubyHtmlToSsml($html, $text, $dict);
+        if ($ssml !== null) return $ssml;
+    }
     $like = '%' . addcslashes($text, '%_\\') . '%';
     $queries = [
         ["SELECT jp_html FROM sentences WHERE jp_plain = ? AND jp_html LIKE '%<ruby%' LIMIT 1", $text],
         ["SELECT jp_html FROM article_sentences WHERE jp_plain = ? AND jp_html LIKE '%<ruby%' LIMIT 1", $text],
+        ["SELECT jp_html FROM output_variants WHERE jp_plain = ? AND jp_html LIKE '%<ruby%' ORDER BY id DESC LIMIT 1", $text],
         // 段落播放只送句子的一部分，找包含這段文字的句子
         ["SELECT jp_html FROM sentences WHERE jp_plain LIKE ? AND jp_html LIKE '%<ruby%' ORDER BY id DESC LIMIT 5", $like],
         ["SELECT jp_html FROM article_sentences WHERE jp_plain LIKE ? AND jp_html LIKE '%<ruby%' ORDER BY id DESC LIMIT 5", $like],
@@ -85,12 +137,13 @@ function buildRubySsml($pdo, $text) {
             $stmt = $pdo->prepare($sql);
             $stmt->execute([$param]);
             foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $html) {
-                $ssml = rubyHtmlToSsml($html, $text);
+                $ssml = rubyHtmlToSsml($html, $text, $dict);
                 if ($ssml !== null) return $ssml;
             }
         } catch (PDOException $e) {
             // 資料表不存在等情況就略過，照原文念
         }
     }
-    return null;
+    // 沒有標讀音的句子：只套字典
+    return $dict ? rubyHtmlToSsml(htmlspecialchars($text, ENT_QUOTES, 'UTF-8'), $text, $dict) : null;
 }

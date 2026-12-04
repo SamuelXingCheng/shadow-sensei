@@ -208,6 +208,7 @@ $pct = fn($a, $b) => $b ? round($a / $b * 100) : 0;
 </div>
 
 <audio id="audio" preload="auto"></audio>
+<script src="pron_fix.js?v=<?= time() ?>"></script>
 <script>
 const TTS_LANG = <?= json_encode(TTS_LANG_CODE) ?>;
 const LANG = <?= json_encode($lang) ?>;
@@ -248,10 +249,10 @@ if (READY) (function () {
     }
     window.addEventListener('pagehide', () => saveTime(true));
 
-    const urlCache = {};
+    const urlCache = {}, htmlFor = {};
     async function urlFor(text) {
         if (urlCache[text]) return urlCache[text];
-        const fd = new FormData(); fd.append('text', text); fd.append('lang', TTS_LANG);
+        const fd = new FormData(); fd.append('text', text); fd.append('lang', TTS_LANG); fd.append('html', htmlFor[text] || '');
         const r = await fetch('api.php', { method: 'POST', body: fd });
         const j = await r.json();
         if (!j.audioUrl) throw new Error(j.error || '語音載入失敗');
@@ -278,7 +279,7 @@ if (READY) (function () {
             const j = await post({ action: 'generate', lesson_id: $('lessonPick').value, n: $('nPick').value });
             session = j.session; chains = j.chains; ci = 0; si = 0; results = [];
             running = true; tickOn();
-            chains.forEach(c => c.steps.forEach(s => urlFor(s.jp_plain).catch(() => {})));
+            chains.forEach(c => c.steps.forEach(s => { htmlFor[s.jp_plain] = s.jp_html || ''; urlFor(s.jp_plain).catch(() => {}); }));
             renderStep();
             $('drill').scrollIntoView({ behavior: 'smooth', block: 'start' });
         } catch (e) {
@@ -334,11 +335,18 @@ if (READY) (function () {
                 <button data-s="2">卡住<small>按 2</small></button>
                 <button data-s="3">順<small>按 3</small></button>
             </div>
-            <div class="row" style="justify-content: space-between; margin-top: 10px;"><span class="muted">已依秒數選好建議分數，按 Enter 確認，說錯就按「說錯」。</span><button class="btn" id="replayBtn">重聽</button></div>
+            <div class="row" style="justify-content: space-between; margin-top: 10px;"><span class="muted">已依秒數選好建議分數，按 Enter 確認，說錯就按「說錯」。</span><span class="row" style="gap: 8px;">${LANG === 'ja' ? '<button class="btn" id="pronBtn">讀音不對</button>' : ''}<button class="btn" id="replayBtn">重聽</button></span></div>
         </div>`;
         document.querySelector(`.rate button[data-s="${sug}"]`).classList.add('sug');
         document.querySelectorAll('.rate button').forEach(b => b.onclick = () => rate(+b.dataset.s));
         $('replayBtn').onclick = () => play(s.jp_plain);
+        // 語音念錯：當場改讀音，存好用新讀音重聽（AI 出的句子不在句子庫，勾「所有句子」才會記住）
+        if ($('pronBtn')) $('pronBtn').onclick = () => openPronFix({
+            text: s.jp_plain, html: s.jp_html,
+            sentenceId: si === 0 && chains[ci].text === s.jp_plain ? chains[ci].id : 0,
+            onSaved: h => { s.jp_html = h; htmlFor[s.jp_plain] = h; delete urlCache[s.jp_plain]; const a = document.querySelector('#ansArea .ans'); if (a) a.innerHTML = h; },
+            replay: () => play(s.jp_plain)
+        });
         play(s.jp_plain);
     }
     // 還沒學過：不記分。課本句型記住那個句型、其他變換記住種類，之後出題先不出；換單字只跳過這一題
