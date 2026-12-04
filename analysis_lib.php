@@ -147,6 +147,9 @@ function anCompute(PDO $pdo, $lang, $userId, $withVocab = false) {
     // 聽力：有聽解練習紀錄的級數，改看聽解答對率（句子聽力模式已退場）
     require_once __DIR__ . '/listening_lib.php';
     $out['listening'] = lsStats($pdo, $lang, $userId);
+    require_once __DIR__ . '/fsi_lib.php';
+    $out['fsi'] = fsiStats($pdo, $lang, $userId);
+    $out['lang'] = $lang;
     $out['estimate'] = anEstimate($byLevel, $out['levels'], $out['listening']['levels']);
 
     // 單字掌握（只有弱點分析頁要，智能複習不算，省時間）
@@ -396,6 +399,14 @@ function anDataText(array $a, array $extra = []) {
             $miss = array_map(fn($x) => "{$x['prompt']}→{$x['answer']}", $d['misses']);
             $lines[] = (AN_DRILL_TOPICS[$t] ?? $t) . "：{$d['n']} 題，正確率 " . round($d['rate'] * 100) . '%' . ($miss ? '，常錯：' . implode('、', $miss) : '');
         }
+    }
+    $fs = $a['fsi'] ?? null;
+    if ($fs && $fs['total']) {
+        $lines[] = '';
+        $lines[] = '【FSI 連續變換（最近 60 天，看到提示馬上變換說出來）】共 ' . $fs['total'] . ' 個提示，順 ' . round($fs['smooth'] / $fs['total'] * 100) . '%';
+        $names = fsiTypes($a['lang'] ?? 'ja');
+        foreach ($fs['types'] as $t => $T) $lines[] = ($names[$t][0] ?? $t) . "：{$T['n']} 次，順 " . round($T['smooth'] / $T['n'] * 100) . "%，說錯 {$T['wrong']} 次，平均 {$T['sec']} 秒";
+        foreach ($fs['patterns'] as $p) $lines[] = "套用句型 {$p['pattern']}：{$p['n']} 次，順 {$p['smooth']} 次，平均 {$p['sec']} 秒";
     }
     $ls = $a['listening'] ?? null;
     if ($ls && $ls['total']) {

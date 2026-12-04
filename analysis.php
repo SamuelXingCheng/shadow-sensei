@@ -288,6 +288,32 @@ $lessonRows = $s->fetchAll();
         <?php endif; ?>
     </div>
 
+    <!-- 1c. FSI 連續變換 -->
+    <?php $fs = $a['fsi']; $fsNames = fsiTypes(CURRENT_LANG); ?>
+    <div class="card">
+        <h2>FSI 連續變換 <small>最近 60 天，看到提示到說出來的秒數與順的比例</small></h2>
+        <?php if (!$fs['total']): ?>
+            <div class="empty">還沒有連續變換的紀錄。<a class="btn btn-primary" href="fsi.php">去 FSI 連續變換</a></div>
+        <?php else: ?>
+            <div class="compare" style="margin-top: 0;"><?= (int)$fs['sessions'] ?> 輪、<?= (int)$fs['total'] ?> 個提示，順 <?= $pct($fs['smooth'], $fs['total']) ?>%。<?php if ($fs['weak']): ?>比較弱的變換：<strong><?= $h(implode('、', array_map(function ($t) use ($fs, $fsNames) { $T = $fs['types'][$t]; return ($fsNames[$t][0] ?? $t) . "（平均 {$T['sec']} 秒，順 " . round($T['smooth'] / $T['n'] * 100) . '%）'; }, $fs['weak']))) ?></strong>，出題會優先出這些。<?php endif; ?></div>
+            <?php $fRows = $fs['types']; uasort($fRows, fn($x, $y) => ($y['sec'] + ($y['n'] - $y['smooth']) / max(1, $y['n']) * 5) <=> ($x['sec'] + ($x['n'] - $x['smooth']) / max(1, $x['n']) * 5));
+            $maxSec = max(array_column($fRows, 'sec') ?: [1]); ?>
+            <div style="margin-top: 10px;">
+            <?php foreach ($fRows as $t => $T): ?>
+                <div class="hbar" style="grid-template-columns: 90px 1fr 150px;" title="說錯 <?= $T['wrong'] ?> 次">
+                    <span><?= $h($fsNames[$t][0] ?? $t) ?></span>
+                    <div class="track"><div style="width: <?= $T['sec'] / max(1, $maxSec) * 100 ?>%; background: #d28e05;"></div></div>
+                    <span class="num" style="text-align: right;"><?= $T['sec'] ?> 秒・順 <?= $pct($T['smooth'], $T['n']) ?>%・<?= $T['n'] ?> 次</span>
+                </div>
+            <?php endforeach; ?>
+            </div>
+            <?php if ($fs['patterns']): ?>
+                <div class="compare">套用課本句型：<?= $h(implode('、', array_map(fn($p) => "{$p['pattern']} {$p['sec']} 秒（順 {$p['smooth']}/{$p['n']}）", $fs['patterns']))) ?></div>
+            <?php endif; ?>
+            <div class="compare"><a class="btn" href="fsi.php">去 FSI 連續變換</a></div>
+        <?php endif; ?>
+    </div>
+
     <!-- 2. 句型掌握 -->
     <div class="card">
         <h2>句型掌握 <small>課本資料庫裡的句型，依級數</small></h2>

@@ -17,6 +17,7 @@
 -- 2026-12-03 另套用 migrations/2026-12-03_add_sentence_vocab_tags.sql（句子用到哪些課本單字，附在檔案最後）。
 -- 2026-12-03 另套用 migrations/2026-12-03_add_drill_study_mode.sql（study_logs、daily_stats 的 study_mode 加 drill，已反映在下方）。
 -- 2026-12-04 另套用 migrations/2026-12-04_add_listening_items.sql（聽解練習題目與作答紀錄，附在檔案最後）。
+-- 2026-12-04 另套用 migrations/2026-12-04_add_fsi_logs.sql（FSI 連續變換作答紀錄，附在檔案最後）。
 --
 -- 之後若在主機上改了資料表結構，請重新匯出覆蓋這份檔案，保持一致。
 -- =====================================================================
@@ -747,6 +748,27 @@ CREATE TABLE IF NOT EXISTS `listening_logs` (
   PRIMARY KEY (`id`),
   UNIQUE KEY `user_item` (`user_id`, `item_id`),
   KEY `user_level` (`user_id`, `target_lang`, `level`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- FSI 連續變換作答紀錄（2026-12-04 新增，見 migrations/2026-12-04_add_fsi_logs.sql）
+CREATE TABLE IF NOT EXISTS `fsi_logs` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `user_id` int NOT NULL COMMENT '作答者 ID (1=老公, 2=老婆)',
+  `target_lang` varchar(10) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'ja',
+  `sentence_id` int DEFAULT NULL COMMENT '母句 (sentences.id)',
+  `session_id` varchar(32) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '同一輪練習',
+  `step` tinyint NOT NULL DEFAULT 0 COMMENT '這個母句的第幾個提示（0 起算）',
+  `cue_type` varchar(30) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '變換種類，例如 past、negative、potential、substitute、pattern',
+  `grammar_id` int DEFAULT NULL COMMENT 'cue_type=pattern 時套用的課本句型 (lesson_grammar.id)',
+  `cue` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '提示文字',
+  `prompt_text` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '變換前的句子',
+  `answer_text` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '正解',
+  `seconds` decimal(5,1) DEFAULT NULL COMMENT '看到提示到看答案花了幾秒',
+  `score` tinyint NOT NULL COMMENT '1=說錯 2=卡住 3=順',
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `user_type` (`user_id`, `target_lang`, `cue_type`),
+  KEY `sentence_id` (`sentence_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 COMMIT;

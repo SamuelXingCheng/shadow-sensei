@@ -682,7 +682,7 @@ PROMPT;
         if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
         $L = $this->libLang();
         $prompt = <<<PROMPT
-你是{$L['name']}學習教練。學生是{$L['learner']}，目標是{$L['exam']}。他用跟讀系統練習：聽解（AI 出的會話與廣播題，抓重點、接下來做什麼、廣播、即時回應）、口說（看中文說出來）、輸出（看提示自己造句）、FSI（句型變換）、主題特訓（動詞變化、數字等選擇題）。
+你是{$L['name']}學習教練。學生是{$L['learner']}，目標是{$L['exam']}。他用跟讀系統練習：聽解（AI 出的會話與廣播題，抓重點、接下來做什麼、廣播、即時回應）、口說（看中文說出來）、輸出（看提示自己造句）、FSI（句型變換卡片，以及連續變換：一個句子連續換 5 個提示，記錄秒數）、主題特訓（動詞變化、數字等選擇題）。
 「掌握」是指複習間隔已經拉到 21 天以上的句子。評分 1=困難、2=勉強、3=流利、4=太簡單。「卡在哪」是學生按困難或勉強時自己選的原因。
 
 下面是他的學習數據：
@@ -708,6 +708,73 @@ PROMPT;
             'points' => $points,
             'week_plan' => array_values(array_map('strval', array_slice((array)($res['week_plan'] ?? []), 0, 5))),
         ];
+    }
+
+    /**
+     * FSI 連續變換：每個母句連續出 $steps 個提示，每個提示都在「上一步的句子」上變換
+     * $bases: [句子id => ['jp' => 日文, 'tw' => 中文]]
+     * $types: [代號 => 說明]，$focus: 要優先出的代號，$patterns: [句型id => 句型]（可套用的課本句型）
+     * 回傳 [句子id => [['type','grammar_id','cue','jp_html','jp_plain','tw'], ...]]
+     */
+    public function generateFsiChains(array $bases, array $types, array $focus, array $patterns, $steps = 5) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $L = $this->libLang();
+        $bLines = [];
+        foreach ($bases as $id => $b) $bLines[] = "{$id}: {$b['jp']}｜{$b['tw']}";
+        $tLines = [];
+        foreach ($types as $code => $desc) $tLines[] = "- {$code}：{$desc}";
+        $pLines = [];
+        foreach ($patterns as $gid => $pt) $pLines[] = "- {$gid}：{$pt}";
+        $bText = implode("\n", $bLines);
+        $tText = implode("\n", $tLines);
+        $pText = $pLines ? implode("\n", $pLines) : '（沒有）';
+        $fText = $focus ? implode('、', $focus) : '（沒有特別指定）';
+        $html = $L['en'] ? '英文欄位 html 跟 text 一樣，不要加任何標籤。' : 'html 欄位：所有漢字都要用 <ruby>漢<rt>かん</rt></ruby> 標假名，一個漢字一個 ruby 標籤；text 欄位是純文字。';
+        $prompt = <<<PROMPT
+你是 FSI（美國外交學院）句型操練老師。學生是{$L['learner']}，要練「聽到提示，馬上把句子變換說出來」。
+請幫下面每個母句設計連續 {$steps} 個變換提示，像真正的 FSI 操練一樣一個接一個：
+- 第 1 個提示是對母句變換；第 2 個提示是對第 1 步的結果再變換，依此類推（句子會一路累積變化）。
+- 每一步只改一個地方，學生 2–3 秒內要能說出來；變換後的句子要自然、像母語人士會說的。
+- 每一步的 type 從【變換種類】選；同一個母句裡不要連續兩步用同一種。
+- 優先多用這些 type（學生比較弱）：{$fText}
+- type 是 pattern 時，從【課本句型】選一個能自然套用的，grammar_id 填句型編號，cue 寫句型；用不上就不要選 pattern。
+- type 是 substitute 時，cue 寫要換進去的詞（{$L['name']}），例如「図書館」。
+- 其他 type 的 cue 用很短的繁體中文，例如「過去式」「否定」「請求」「可能形」。
+- {$html}
+- tw 是變換後句子的繁體中文翻譯。不要用任何表情符號。
+
+【變換種類】
+{$tText}
+
+【課本句型】(編號：句型)
+{$pText}
+
+【母句】(編號: {$L['name']}｜中文)
+{$bText}
+
+只回傳 JSON，key 是母句編號：
+{"母句編號": [{"type": "past", "grammar_id": 0, "cue": "過去式", "html": "...", "text": "...", "tw": "..."}]}
+PROMPT;
+        $res = $this->callGeminiApi($prompt);
+        if (!is_array($res)) throw new Exception("AI 出題失敗，回傳格式無法解析。");
+        $out = [];
+        foreach ($bases as $id => $_) {
+            $steps_ = $res[$id] ?? $res[(string)$id] ?? null;
+            if (!is_array($steps_)) continue;
+            foreach ($steps_ as $st) {
+                if (!is_array($st) || trim((string)($st['text'] ?? '')) === '') continue;
+                $type = (string)($st['type'] ?? '');
+                if (!isset($types[$type])) $type = 'substitute';
+                $gid = (int)($st['grammar_id'] ?? 0);
+                if ($type === 'pattern' && !isset($patterns[$gid])) $type = 'substitute';
+                $out[$id][] = [
+                    'type' => $type, 'grammar_id' => $type === 'pattern' ? $gid : null,
+                    'cue' => mb_substr(trim((string)($st['cue'] ?? '')), 0, 100),
+                    'jp_html' => trim((string)($st['html'] ?? $st['text'])), 'jp_plain' => trim((string)$st['text']), 'tw' => trim((string)($st['tw'] ?? '')),
+                ];
+            }
+        }
+        return $out;
     }
 
     /**
