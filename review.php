@@ -425,7 +425,7 @@
 
         <div class="filters" style="flex-direction: column; gap: 12px; margin-bottom: 20px;">
             <div class="mode-switch">
-                <a href="listen.php<?= count($filterLessonIds) === 1 ? '?lesson_id=' . reset($filterLessonIds) : '' ?>" class="mode-btn" title="聽力改成連續聽：一次聽一串句子，聽完再勾聽懂了沒">連續聽 ↗</a>
+                <a href="listen.php<?= count($filterLessonIds) === 1 ? '?lesson_id=' . reset($filterLessonIds) : '' ?>" class="mode-btn" title="聽力改成連續聽：一次聽一串句子，聽完再勾聽懂了沒">連續聽</a>
                 <a href="?<?= http_build_query(array_merge($queryParams ?? [], ['mode' => 'speaking'])) ?>" class="mode-btn <?= $currentMode === 'speaking' ? 'active' : '' ?>">口說</a>
                 <a href="?<?= http_build_query(array_merge($queryParams ?? [], ['mode' => 'output'])) ?>" class="mode-btn <?= $currentMode === 'output' ? 'active' : '' ?>" style="<?= $currentMode === 'output' ? '' : 'color: var(--danger-color);' ?>">輸出</a>
                 <a href="?<?= http_build_query(array_merge($queryParams ?? [], ['mode' => 'fsi'])) ?>" class="mode-btn <?= $currentMode === 'fsi' ? 'active' : '' ?>" style="<?= $currentMode === 'fsi' ? '' : 'color: var(--btn-hard);' ?>">FSI</a>

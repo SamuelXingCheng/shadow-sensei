@@ -252,7 +252,7 @@ $lessonRows = $s->fetchAll();
             </div>
         <?php endif; ?>
         <?php if ($noSentenceTotal > 0): ?>
-            <div class="notice"><span><?= (int)$noSentenceTotal ?> 個句型還沒有練習句，不算進下面的比例。</span><a class="btn" href="library_check.php">去句庫健檢補句 →</a></div>
+            <div class="notice"><span><?= (int)$noSentenceTotal ?> 個句型還沒有練習句，不算進下面的比例。</span><a class="btn" href="library_check.php">去句庫健檢補句</a></div>
         <?php endif; ?>
         <?php if ($hasAnyLevel): ?>
             <div class="lv-legend"><span><i class="c-mastered"></i>掌握</span><span><i class="c-learning"></i>學習中</span><span><i style="background: var(--light-bg-1);"></i>還沒練</span></div>
@@ -318,7 +318,7 @@ $lessonRows = $s->fetchAll();
                 <div class="notice"><span>全部 <?= count($V['words']) ?> 個單字都標好級數了；個別標錯可以在下面「看每個單字」改。</span><button class="btn tag-btn" data-kind="vocab" data-retag="1">全部重新標</button></div>
             <?php endif; ?>
             <?php if ($vt['noSentence']): ?>
-                <div class="notice"><span><?= (int)$vt['noSentence'] ?> 個單字還沒有練習句，不算進下面的比例。</span><a class="btn" href="library_check.php">去句庫健檢補句 →</a></div>
+                <div class="notice"><span><?= (int)$vt['noSentence'] ?> 個單字還沒有練習句，不算進下面的比例。</span><a class="btn" href="library_check.php">去句庫健檢補句</a></div>
             <?php endif; ?>
             <div class="lv-legend"><span><i class="c-mastered"></i>掌握</span><span><i class="c-learning"></i>學習中</span><span><i style="background: var(--light-bg-1);"></i>還沒練</span></div>
             <div class="lv-row head"><span></span><?php foreach (AN_MODES as $name): ?><span><?= $name ?></span><?php endforeach; ?></div>
@@ -470,7 +470,7 @@ $lessonRows = $s->fetchAll();
                         <div class="track"><div style="width: <?= round($d['rate'] * 100) ?>%; background: #338ced;"></div></div>
                         <span class="num"><?= round($d['rate'] * 100) ?>%</span>
                     </div>
-                    <?php if ($d['misses']): ?><div class="wi-sub">常錯：<?= $h(implode('、', array_map(fn($x) => "{$x['prompt']} → {$x['answer']}", $d['misses']))) ?></div><?php endif; ?>
+                    <?php if ($d['misses']): ?><div class="wi-sub">常錯：<?= $h(implode('、', array_map(fn($x) => "{$x['prompt']}（答案：{$x['answer']}）", $d['misses']))) ?></div><?php endif; ?>
                 </div>
                 <a class="btn" href="drill.php">去特訓</a>
             </div>
@@ -553,7 +553,7 @@ function renderDiag(r) {
     if (!r) return;
     document.getElementById('diag').innerHTML =
         `<div class="d-summary">${esc(r.summary)}</div>` +
-        (r.points || []).map(p => `<div class="d-point"><b>${esc(p.title)}</b><div class="why">${esc(p.why)}</div><div class="act">→ ${esc(p.action)}</div></div>`).join('') +
+        (r.points || []).map(p => `<div class="d-point"><b>${esc(p.title)}</b><div class="why">${esc(p.why)}</div><div class="act">做法：${esc(p.action)}</div></div>`).join('') +
         ((r.week_plan || []).length ? `<div style="margin-top: 12px; font-weight: 600; font-size: 0.9rem;">接下來 7 天</div><ol>${r.week_plan.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : '') +
         `<div class="d-at">${esc(r.at)} 診斷・數據變了可以再按一次</div>`;
     document.getElementById('diagBtn').textContent = '重新診斷';

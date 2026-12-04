@@ -104,7 +104,7 @@ $payload = array_map(fn($r) => [
         .check-head h2 { font-size: 1rem; margin: 0; }
         .check-tip { font-size: 0.8rem; color: var(--text-muted); margin-bottom: 8px; line-height: 1.6; }
         .ck { display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; padding: 10px 0; border-top: 1px solid var(--border-color); }
-        .ck .play { width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--border-color); background: var(--light-bg-1); color: var(--text-main); cursor: pointer; }
+        .ck .play { padding: 4px 10px; border-radius: 6px; font-size: 0.78rem; font-family: inherit; border: 1px solid var(--border-color); background: var(--light-bg-1); color: var(--text-main); cursor: pointer; }
         .ck .jp { font-size: 1.02rem; line-height: 1.7; }
         .ck .tw { font-size: 0.8rem; color: var(--text-muted); }
         .ck .new { font-size: 0.7rem; padding: 0 5px; border-radius: 3px; background: var(--badge-bg); color: var(--primary-color); margin-left: 4px; vertical-align: 2px; }
@@ -164,16 +164,16 @@ $payload = array_map(fn($r) => [
         <div class="p-sub hidden-sub" id="pSub">按「開始」連續播放，先專心用耳朵聽</div>
         <div class="p-track" id="pTrack"></div>
         <div class="p-ctrl">
-            <button class="btn" id="prevBtn" title="上一句">⏮</button>
-            <button class="btn btn-primary main" id="playBtn">▶ 開始</button>
-            <button class="btn" id="nextBtn" title="下一句">⏭</button>
+            <button class="btn" id="prevBtn" >上一句</button>
+            <button class="btn btn-primary main" id="playBtn">開始</button>
+            <button class="btn" id="nextBtn" >下一句</button>
             <button class="btn" id="endBtn">聽完了，對答案</button>
         </div>
     </div>
 
     <div class="card" id="check" hidden>
         <div class="check-head"><h2>對答案</h2><span class="check-tip" id="ckCount"></span></div>
-        <div class="check-tip">可以點 ▶ 重聽。預設是「聽懂」，只要改沒聽懂或大概聽懂的句子就好。「聽懂」是不看字也知道整句在說什麼。</div>
+        <div class="check-tip">可以按「重聽」再聽一次。預設是「聽懂」，只要改沒聽懂或大概聽懂的句子就好。「聽懂」是不看字也知道整句在說什麼。</div>
         <div id="ckList"></div>
         <div style="display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; flex-wrap: wrap;">
             <button class="btn btn-primary" id="submitBtn">送出，更新聽力紀錄</button>
@@ -287,8 +287,8 @@ if (ITEMS.length) (function () {
         }
         if (idx >= list.length && my === playId) { stop(); openCheck(); }
     }
-    function start() { if (idx >= list.length) idx = 0; playing = true; tickOn(); $('playBtn').textContent = '⏸ 暫停'; run(); }
-    function stop() { playing = false; playId++; clearTimeout(timer); audio.pause(); tickOff(); $('playBtn').textContent = '▶ 繼續'; showSub(true); }
+    function start() { if (idx >= list.length) idx = 0; playing = true; tickOn(); $('playBtn').textContent = '暫停'; run(); }
+    function stop() { playing = false; playId++; clearTimeout(timer); audio.pause(); tickOff(); $('playBtn').textContent = '繼續'; showSub(true); }
     $('playBtn').onclick = () => playing ? stop() : start();
     $('nextBtn').onclick = () => { const was = playing; stop(); heard.add(list[idx]?.id); idx = Math.min(list.length - 1, idx + 1); paintTrack(); showSub(false); if (was) start(); };
     $('prevBtn').onclick = () => { const was = playing; stop(); idx = Math.max(0, idx - 1); paintTrack(); showSub(false); if (was) start(); };
@@ -303,7 +303,7 @@ if (ITEMS.length) (function () {
         $('ckList').innerHTML = items.map(it => {
             marks[it.id] = marks[it.id] || 3;
             return `<div class="ck" data-id="${it.id}">
-                <button class="play" title="重聽">▶</button>
+                <button class="play">重聽</button>
                 <div><div class="jp">${it.html}${it.isNew ? '<span class="new">第一次聽</span>' : ''}</div><div class="tw">${escapeHtml(it.tw)}</div></div>
                 <div class="marks">${[[3, '聽懂'], [2, '大概'], [1, '沒聽懂']].map(([v, t]) => `<button data-v="${v}" class="${marks[it.id] === v ? 'on' : ''}">${t}</button>`).join('')}</div>
             </div>`;
