@@ -72,7 +72,7 @@ function ovBases(PDO $pdo, array $sentenceIds) {
     $out = [];
     foreach ($rows as $r) {
         $lid = (int)$r['lesson_id'];
-        $text = lcNormalize($r['jp_plain']);
+        $text = lcIsLatin($r['jp_plain']) ? lcSentenceText($r['jp_plain']) : lcNormalize($r['jp_plain']);
         $pats = [];
         foreach ($grammar[$lid] ?? [] as $pt) {
             $keys = lcGrammarKeys($pt);

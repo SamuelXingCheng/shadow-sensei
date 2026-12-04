@@ -61,7 +61,7 @@ function anCompute(PDO $pdo, $lang, $userId, $withVocab = false) {
     $sentences = [];
     $byLesson = [];
     foreach ($s->fetchAll() as $r) {
-        $sentences[(int)$r['id']] = ['lesson' => (int)$r['lesson_id'], 'text' => lcNormalize($r['jp_plain'])];
+        $sentences[(int)$r['id']] = ['lesson' => (int)$r['lesson_id'], 'text' => lcIsLatin($r['jp_plain']) ? lcSentenceText($r['jp_plain']) : lcNormalize($r['jp_plain'])];
         if ($withVocab) {
             $sentences[(int)$r['id']]['raw'] = trim((string)$r['jp_plain']);
             $sentences[(int)$r['id']]['kana'] = lcKanaText($r['jp_html'], $r['jp_plain']);

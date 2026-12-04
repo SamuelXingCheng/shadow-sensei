@@ -41,6 +41,20 @@ function lcIsLatin($s) {
     return preg_match('/[A-Za-z]/', (string)$s) === 1 && preg_match('/[\p{Hiragana}\p{Katakana}\p{Han}]/u', (string)$s) !== 1;
 }
 
+// 句庫健檢用的句子文字：日文照原樣；英文轉小寫、拿掉空白和標點，跟英文比對字的格式一樣
+function lcSentenceText($plain) {
+    $t = trim((string)$plain);
+    return lcIsLatin($t) ? lcNormalize(lcEnExpand($t)) : $t;
+}
+
+// 英文縮寫展開，句型寫 I am、句子寫 I'm 也對得到
+function lcEnExpand($t) {
+    $t = str_replace(['’', '‘'], "'", (string)$t);
+    $t = preg_replace(["/\bwon't\b/i", "/\bcan't\b/i", "/\bshan't\b/i"], ['will not', 'can not', 'shall not'], $t);
+    $t = preg_replace("/\b(it|that|there|what|he|she|here|who|where|how|this)'s\b/i", '$1 is', $t);
+    return preg_replace(["/n't\b/i", "/'m\b/i", "/'re\b/i", "/'ve\b/i", "/'ll\b/i", "/'d\b/i"], [' not', ' am', ' are', ' have', ' will', ' would'], $t);
+}
+
 // 英文單字取語幹：studies／studied／studying 都找得到 stud；太短（3 個字母以下）的不比對，交給 AI 標記
 function lcEnStem($w) {
     $w = preg_replace('/[^a-z]/', '', mb_strtolower($w));
@@ -65,7 +79,10 @@ function lcEnVocabKeys($word) {
 // 英文句型的比對字：拿掉 S、V、N、sb、sth 這類代號和符號，剩下的固定字詞串起來（It is worth noting that + S + V → itisworthnotingthat）
 function lcEnGrammarKeys($pattern) {
     $p = preg_replace('/[（\(][^）\)]*[）\)]|\[[^\]]*\]/u', ' ', (string)$pattern);
-    $ph = '/^(s|v|n|o|c|a|adj|adv|np|vp|ving|ved|vpp|pp|v-ing|v-ed|to-v|sb|sth|someone|something|clause|noun|verb|adjective|adverb|subject|object|number|place|time|person|wh|etc)$/i';
+    $p = lcEnExpand($p);
+    // 過去分詞的寫法：p.p.、pp、past participle、V3
+    $p = preg_replace('/\bp\.\s*p\.?|\bpast participle\b|\bbase form\b|\bto-infinitive\b/i', ' ', $p);
+    $ph = '/^(s|v|n|o|c|a|adj|adv|np|vp|ving|ved|vpp|pp|v3|v2|inf|ger|v-ing|v-ed|to-v|sb|sth|someone|something|clause|noun|verb|adjective|adverb|subject|object|number|place|time|person|wh|etc)$/i';
     $keys = []; $run = '';
     foreach (preg_split('/\s+/', preg_replace('/[+＋~〜…\.,;:!?"“”]+/u', ' ', $p)) as $tok) {
         $t = trim($tok, "-'");
