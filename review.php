@@ -162,6 +162,7 @@
         #oj-result .v { font-weight: 700; }
         #oj-result .v.correct { color: #57d9a3; } #oj-result .v.ok { color: var(--btn-hard); } #oj-result .v.wrong { color: var(--danger-color); }
         #oj-result .m { color: var(--text-muted); }
+        #oj-result .tip { margin-top: 6px; font-weight: 700; color: var(--text-main); }
         .out-orig { display: none; text-align: center; font-size: 0.85rem; color: var(--text-muted); margin-top: 6px; }
         .srs-btn.sug { outline: 3px solid var(--text-main); outline-offset: 2px; }
         .srs-panel.out-mode .srs-btn { flex: 1 1 0; }

@@ -123,6 +123,9 @@ async function sendJudge(fd) {
         if (ojLast.reasons.length || ojLast.words.length) {
             box.insertAdjacentHTML('beforeend', `<div class="m">評分時會記進弱點分析：${ojLast.reasons.map(r => OJ_REASON_NAMES[r] || r).join('、')}${ojLast.words.length ? '（' + esc(ojLast.words.join('、')) + '）' : ''}</div>`);
         }
+        box.insertAdjacentHTML('beforeend', j.verdict === 'wrong'
+            ? '<div class="tip">請按「說錯」（按 1）：這句會排到這一輪最後再考一次。</div>'
+            : `<div class="tip">請按「說對」（Enter）：依秒數記為「${outSec !== null && outSec > outThr ? '勉強' : '流利'}」。</div>`);
         markSuggestion(j.verdict === 'wrong' ? 1 : 2);
         const ti = document.getElementById('oj-text'); if (ti) ti.blur(); // 判斷完 Enter／1 直接評分
     } catch (e) { box.innerHTML = `<span class="v wrong">${e.message}</span>`; }
