@@ -910,6 +910,99 @@ PROMPT;
         return $out;
     }
 
+    /**
+     * AI 課本：沒有課本時，依程度和方向排一套課表
+     * $o: from, to（級數）, count, tracks（方向）, notes（學生補充）
+     * 回傳 ['title' => 課本名, 'lessons' => [['title','level','theme','goals']]]
+     */
+    public function generateSyllabus(array $o) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $L = $this->libLang();
+        $scale = $L['en'] ? 'CEFR（A1、A2、B1、B2、C1、C2）' : 'JLPT（N5、N4、N3、N2、N1）';
+        $tracks = implode('、', $o['tracks']);
+        $notes = $o['notes'] !== '' ? $o['notes'] : '（沒有）';
+        $prompt = <<<PROMPT
+你是{$L['name']}課程設計老師。學生是{$L['learner']}，沒有固定課本，想全面提升{$L['name']}的使用能力（聽、說、讀、寫）。
+請幫他排一套 {$o['count']} 課的課表，程度從 {$o['from']} 循序漸進到 {$o['to']}（級數用 {$scale}）。
+- 方向（每個方向都要有課，依比重平均分配，可以穿插排）：{$tracks}
+- 學生補充：{$notes}
+- 每一課是一個「真實情境＋溝通功能」，例如「在研討會上說明研究方法」「和同事委婉拒絕邀約」「描述圖表的趨勢」，不是單純的文法名稱。
+- 每一課也要有一個文法重點，整套課表的文法要由淺入深、不重複，涵蓋這個程度範圍考試和實際使用最重要的文法。
+- title：繁體中文短標題，例如「第 3 課 描述研究方法」；level：這課的級數；theme：情境與方向；goals：繁體中文一句話，上完這課能做到什麼，並寫出文法重點。
+- 課本名稱 book_title：繁體中文，簡短。不要用表情符號。
+
+只回傳 JSON：
+{"book_title": "...", "lessons": [{"title": "...", "level": "B1", "theme": "...", "goals": "..."}]}
+PROMPT;
+        $res = $this->callGeminiApi($prompt);
+        if (!is_array($res) || empty($res['lessons'])) throw new Exception("AI 排課表失敗，請再試一次。");
+        return $res;
+    }
+
+    /**
+     * AI 課本：幫一課產生單字表與句型表（像課本的單字頁和文法頁）
+     * $lesson: title, level, description；$prevPatterns / $prevWords: 前面課程已經教過的，不要重複
+     */
+    public function generateLessonLibrary(array $lesson, array $prevPatterns, array $prevWords, $notes = '') {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $L = $this->libLang();
+        $pp = $prevPatterns ? implode('、', array_slice($prevPatterns, -80)) : '（沒有）';
+        $pw = $prevWords ? implode('、', array_slice($prevWords, -200)) : '（沒有）';
+        $notes = $notes !== '' ? $notes : '（沒有）';
+        $pos = $L['en'] ? '名詞、動詞、副詞、其他（形容詞、片語動詞、慣用語都填其他）' : '名詞、動詞、い形容詞、な形容詞、副詞、其他';
+        $verbRule = $L['en'] ? 'reading 留空字串，verb_group 與 dict_form 填 null。' : 'reading 填假名；動詞填 verb_group（1/2/3）與 dict_form（辭書形），其他填 null。';
+        $prompt = <<<PROMPT
+你是{$L['name']}教材編寫老師。學生是{$L['learner']}。請幫下面這一課寫「單字頁」和「文法頁」，就像一本好課本一樣。
+【這一課】{$lesson['title']}（程度 {$lesson['level']}）
+{$lesson['description']}
+【學生補充】{$notes}
+
+單字 vocab：16–20 個這個情境真的會用到、程度在 {$lesson['level']} 左右的單字或片語（含片語動詞、常用搭配）。
+- 前面課程已經教過的單字不要再出：{$pw}
+- word 照一般寫法；meaning 繁體中文簡短；part_of_speech 只能是：{$pos}；{$verbRule}
+- level：這個單字的級數。
+
+句型 grammar：4–6 個這一課要練的句型或功能用語，包含這課的文法重點，以及這個情境常用的說法（例如委婉、比較、強調的固定句型）。
+- 前面課程已經教過的句型不要再出：{$pp}
+- pattern 寫成簡短公式，例如「It seems that + S + V」「I was wondering if + S + could + V」；meaning 用繁體中文說明意思和使用時機；connection 寫接續或用法重點；
+- example_jp 寫一句這個情境的自然例句（{$L['name']}），example_tw 是繁體中文翻譯；level 是這個句型的級數。
+- 不要用表情符號或特殊符號，所有欄位都是純文字。
+
+只回傳 JSON：
+{"vocab": [{"word": "...", "reading": "", "meaning": "...", "part_of_speech": "名詞", "verb_group": null, "dict_form": null, "level": "B1"}],
+ "grammar": [{"pattern": "...", "meaning": "...", "connection": "...", "example_jp": "...", "example_tw": "...", "level": "B1"}]}
+PROMPT;
+        $res = $this->callGeminiApi($prompt);
+        if (!is_array($res)) throw new Exception("AI 產生單字句型失敗，請再試一次。");
+        return $res;
+    }
+
+    /**
+     * AI 課本：從學生貼的文章、報告或信件，挑出值得學的單字和句型
+     */
+    public function extractLibraryFromText($text, $lessonTitle, $level) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $L = $this->libLang();
+        $pos = $L['en'] ? '名詞、動詞、副詞、其他（形容詞、片語動詞、慣用語都填其他）' : '名詞、動詞、い形容詞、な形容詞、副詞、其他';
+        $verbRule = $L['en'] ? 'reading 留空字串，verb_group 與 dict_form 填 null。' : 'reading 填假名；動詞填 verb_group（1/2/3）與 dict_form（辭書形），其他填 null。';
+        $prompt = <<<PROMPT
+你是{$L['name']}老師。學生是{$L['learner']}，程度大約 {$level}。下面是他貼上的材料（文章、報告、信件或講稿），要加進課程「{$lessonTitle}」。
+請挑出值得他學、之後自己也用得到的東西，不要把每個字都列出來：
+- vocab：最多 20 個單字或片語（程度在 {$level} 或以上、或是這個領域的重要用詞、常用搭配）。word 照材料裡的原形；meaning 繁體中文；part_of_speech 只能是：{$pos}；{$verbRule} level 是級數。
+- grammar：最多 6 個好用的句型或表達方式。pattern 寫成簡短公式；meaning 繁體中文說明；connection 寫用法；example_jp 抄材料裡的原句（太長可以截短），example_tw 翻成繁體中文；level 是級數。
+- 不要用表情符號或特殊符號。
+
+【材料】
+{$text}
+
+只回傳 JSON：
+{"vocab": [...], "grammar": [...]}
+PROMPT;
+        $res = $this->callGeminiApi($prompt);
+        if (!is_array($res)) throw new Exception("AI 整理失敗，請再試一次。");
+        return $res;
+    }
+
     // 聽解：各級數的長度與說話方式
     private function listeningSpec($level) {
         $map = [
