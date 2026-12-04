@@ -36,17 +36,26 @@ function curItem(s = AppConfig.sentences[currentIndex]) {
     if (s && isOutput() && s.variant) return { jp_plain: s.variant.jp_plain, jp_html: s.variant.jp_html, tw_translation: s.variant.tw, focus: s.variant.focus, isVariant: true };
     return s;
 }
-let outT0 = 0, outSec = null, outSug = 0, outTick = null;
+let outT0 = 0, outSec = null, outSug = 0, outTick = null, outThr = 3.5;
+// 幾秒內算流利：依答案長短調整（日文每字 0.15 秒、英文每字 0.4 秒，至少 2.5 秒）
+function outputThreshold(text) {
+    const t = String(text || '');
+    const sec = AppConfig.currentLang === 'en'
+        ? 1.5 + 0.4 * t.trim().split(/\s+/).filter(Boolean).length
+        : 1.5 + 0.15 * t.replace(/[\s、。，,？！?!「」『』（）()…・〜~ー]/g, '').length;
+    return Math.round(Math.max(2.5, Math.min(12, sec)) * 10) / 10;
+}
 function startOutputClock() {
     clearInterval(outTick);
     outT0 = performance.now(); outSec = null; outSug = 0;
+    outThr = outputThreshold(curItem().jp_plain);
     const el = document.getElementById('out-timer');
     if (!el) return;
     el.style.display = 'block'; el.classList.remove('slow'); el.innerText = '0.0';
     outTick = setInterval(() => {
         const sec = (performance.now() - outT0) / 1000;
         el.innerText = sec.toFixed(1);
-        el.classList.toggle('slow', sec > AppConfig.outputFast);
+        el.classList.toggle('slow', sec > outThr);
         if (sec > 60) clearInterval(outTick);
     }, 100);
 }
@@ -54,10 +63,31 @@ function stopOutputClock() {
     clearInterval(outTick);
     if (!outT0) return;
     outSec = Math.min(60, Math.round((performance.now() - outT0) / 100) / 10);
-    outSug = outSec <= AppConfig.outputFast ? 3 : 2;
+    outSug = outSec <= outThr ? 3 : 2;
     const el = document.getElementById('out-timer');
-    if (el) el.innerHTML = `${outSec.toFixed(1)} 秒<small>${outSug === 3 ? '建議「流利」' : '超過 ' + AppConfig.outputFast + ' 秒，建議「勉強」'}</small>`;
-    markSuggestion(outSug);
+    if (el) el.innerHTML = `${outSec.toFixed(1)} 秒<small>這句 ${outThr} 秒內算流利。說對的話記為「${outSug === 3 ? '流利' : '勉強'}」</small>`;
+}
+// 輸出模式只有三個按鈕：說錯（排到這輪最後再考）、說對（依秒數記流利或勉強）、太簡單（記錄後封存）
+function setupOutputPanel() {
+    const panel = document.getElementById('srs-panel');
+    if (!panel || !isOutput()) return;
+    panel.classList.add('out-mode');
+    panel.innerHTML = `
+        <button class="srs-btn btn-again" onclick="outputRate('wrong')" title="說錯或想不出來，這一輪最後再考一次">說錯<small>按 1</small></button>
+        <button class="srs-btn btn-good" onclick="outputRate('ok')" title="依秒數自動記為流利或勉強">說對<small>Enter</small></button>
+        <button class="srs-btn btn-easy" onclick="outputRate('easy')" title="記為太簡單，並在輸出模式封存這句">太簡單，封存<small>按 3</small></button>`;
+    const link = document.querySelector('.btn-archive');
+    if (link) link.style.display = 'none';
+}
+function outputRate(kind) {
+    if (cardState === 0) { cardState = 1; stopOutputClock(); updateUIState(); return; } // 還沒看答案就按：先翻面
+    if (kind === 'wrong') return submitRating(1);
+    if (kind === 'ok') return finalizeRating(outSec !== null && outSec > outThr ? 2 : 3, [], []);
+    const s = AppConfig.sentences[currentIndex];
+    finalizeRating(4, [], []);
+    postArchive('archive', s.id).then(res => {
+        if (res.success) { lastArchivedId = s.id; bumpArchived(1); showArchiveToast('已在輸出模式封存，之後不會再出現', true); }
+    }).catch(() => {});
 }
 function markSuggestion(score) {
     document.querySelectorAll('#srs-panel .srs-btn').forEach((b, i) => b.classList.toggle('sug', i + 1 === score));
@@ -289,6 +319,7 @@ function clearDictation(e) {
 
 window.onload = () => {
     if (AppConfig.sentences.length > 0) {
+        setupOutputPanel();
         loadCard(currentIndex);
         prefetchOutputVariants();
     } else {
@@ -573,7 +604,7 @@ function updateUIState() {
             uiPlain.style.display = 'none';
         } else if (cardState === 1) {
             // 階段二：正解確認與跟讀
-            inst.innerText = "【核對與評分】已依秒數選好建議分數（Enter 確認），說錯請按困難";
+            inst.innerText = "【核對】說對按 Enter，說錯按 1；流利或勉強依秒數自動判斷";
             uiTw.innerText = c.tw_translation;
             uiTw.style.display = 'block'; 
             
@@ -940,6 +971,7 @@ document.addEventListener('keydown', e => {
         e.preventDefault();
         if (!isTracking) startTimer();
         cardState = 1; stopOutputClock(); playAudio(1.0); updateUIState();
-    } else if (cardState === 1 && e.key === 'Enter' && outSug) { e.preventDefault(); submitRating(outSug); }
-    else if (cardState === 1 && ['1', '2', '3', '4'].includes(e.key)) { e.preventDefault(); submitRating(+e.key); }
+    } else if (cardState === 1 && (e.key === 'Enter' || e.key === '2')) { e.preventDefault(); outputRate('ok'); }
+    else if (cardState === 1 && e.key === '1') { e.preventDefault(); outputRate('wrong'); }
+    else if (cardState === 1 && e.key === '3') { e.preventDefault(); outputRate('easy'); }
 });

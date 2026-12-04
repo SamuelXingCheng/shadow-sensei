@@ -3,7 +3,14 @@
 // 輸出模式（看中文說日文）：AI 換情境的中文題、計時、作答統計。
 require_once __DIR__ . '/analysis_lib.php';
 
-const OUT_FAST_SEC = 3.5;     // 幾秒內說出來建議「流利」
+// 幾秒內說出來算「流利」：依答案長短（跟 review.js 的 outputThreshold 一樣）
+function ovThreshold($text, $lang) {
+    $t = (string)$text;
+    $sec = $lang === 'en'
+        ? 1.5 + 0.4 * count(preg_split('/\s+/', trim($t), -1, PREG_SPLIT_NO_EMPTY))
+        : 1.5 + 0.15 * mb_strlen(preg_replace('/[\s、。，,？！?!「」『』（）()…・〜~ー]/u', '', $t));
+    return round(max(2.5, min(12, $sec)), 1);
+}
 const OUT_VARIANTS_EACH = 3;  // 每句一次出幾題換說法
 
 function ovReady(PDO $pdo) {
@@ -78,26 +85,32 @@ function ovBases(PDO $pdo, array $sentenceIds) {
 
 /**
  * 弱點分析用：最近 60 天輸出模式的秒數
- * total, fast(3.5 秒內), sec(平均), slow = 最慢的句型 [pattern, n, sec]
+ * total, fast(在依句長的門檻內), sec(平均), slow = 比門檻慢的句型 [pattern, n, sec, thr]
  */
 function ovStats(PDO $pdo, $lang, $userId, array $patterns = [], array $sentPatterns = []) {
     $out = ['total' => 0, 'fast' => 0, 'sec' => 0, 'variant' => 0, 'slow' => [], 'ready' => ovHasSeconds($pdo)];
     if (!$out['ready']) return $out;
-    $st = $pdo->prepare("SELECT r.sentence_id, r.seconds, r.variant_id FROM review_logs r JOIN sentences s ON s.id = r.sentence_id
+    $vj = ovReady($pdo) ? 'LEFT JOIN output_variants v ON v.id = r.variant_id' : '';
+    $vt = ovReady($pdo) ? 'COALESCE(v.jp_plain, s.jp_plain)' : 's.jp_plain';
+    $st = $pdo->prepare("SELECT r.sentence_id, r.seconds, r.variant_id, {$vt} answer FROM review_logs r JOIN sentences s ON s.id = r.sentence_id {$vj}
         WHERE r.user_id = ? AND s.target_lang = ? AND r.review_mode = 'output' AND r.seconds IS NOT NULL AND r.is_relearn = 0 AND r.created_at >= NOW() - INTERVAL 60 DAY");
     $st->execute([$userId, $lang]);
     $sum = 0; $byPat = [];
     foreach ($st->fetchAll() as $r) {
         $sec = (float)$r['seconds'];
+        $thr = ovThreshold($r['answer'], $lang);
         $out['total']++; $sum += $sec;
-        if ($sec <= OUT_FAST_SEC) $out['fast']++;
+        if ($sec <= $thr) $out['fast']++;
         if ($r['variant_id']) $out['variant']++;
-        foreach ($sentPatterns[(int)$r['sentence_id']] ?? [] as $pid) { $byPat[$pid]['n'] = ($byPat[$pid]['n'] ?? 0) + 1; $byPat[$pid]['sum'] = ($byPat[$pid]['sum'] ?? 0) + $sec; }
+        foreach ($sentPatterns[(int)$r['sentence_id']] ?? [] as $pid) {
+            $byPat[$pid]['n'] = ($byPat[$pid]['n'] ?? 0) + 1; $byPat[$pid]['sum'] = ($byPat[$pid]['sum'] ?? 0) + $sec; $byPat[$pid]['thr'] = ($byPat[$pid]['thr'] ?? 0) + $thr;
+        }
     }
     $out['sec'] = $out['total'] ? round($sum / $out['total'], 1) : 0;
     $slow = [];
-    foreach ($byPat as $pid => $b) if ($b['n'] >= 2 && isset($patterns[$pid])) $slow[] = ['pattern' => $patterns[$pid]['pattern'], 'n' => $b['n'], 'sec' => round($b['sum'] / $b['n'], 1)];
-    usort($slow, fn($a, $b) => $b['sec'] <=> $a['sec']);
-    $out['slow'] = array_slice(array_values(array_filter($slow, fn($s) => $s['sec'] > OUT_FAST_SEC)), 0, 5);
+    // 慢的句型：平均秒數超過平均門檻，依超過的比例排序
+    foreach ($byPat as $pid => $b) if ($b['n'] >= 2 && isset($patterns[$pid]) && $b['sum'] > $b['thr']) $slow[] = ['pattern' => $patterns[$pid]['pattern'], 'n' => $b['n'], 'sec' => round($b['sum'] / $b['n'], 1), 'thr' => round($b['thr'] / $b['n'], 1), 'ratio' => $b['sum'] / $b['thr']];
+    usort($slow, fn($a, $b) => $b['ratio'] <=> $a['ratio']);
+    $out['slow'] = array_slice($slow, 0, 5);
     return $out;
 }

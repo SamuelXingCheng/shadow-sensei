@@ -413,8 +413,8 @@ function anDataText(array $a, array $extra = []) {
     $ov = $a['output'] ?? null;
     if ($ov && $ov['total']) {
         $lines[] = '';
-        $lines[] = '【輸出模式秒數（最近 60 天，看中文到說出來）】共 ' . $ov['total'] . " 題，平均 {$ov['sec']} 秒，" . OUT_FAST_SEC . ' 秒內 ' . round($ov['fast'] / $ov['total'] * 100) . "%，其中 {$ov['variant']} 題是 AI 換情境的新題";
-        foreach ($ov['slow'] as $p) $lines[] = "說得慢的句型 {$p['pattern']}：{$p['n']} 題，平均 {$p['sec']} 秒";
+        $lines[] = '【輸出模式秒數（最近 60 天，看中文到說出來）】共 ' . $ov['total'] . " 題，平均 {$ov['sec']} 秒，在流利門檻內（依句長）" . round($ov['fast'] / $ov['total'] * 100) . "%，其中 {$ov['variant']} 題是 AI 換情境的新題";
+        foreach ($ov['slow'] as $p) $lines[] = "說得慢的句型 {$p['pattern']}：{$p['n']} 題，平均 {$p['sec']} 秒（門檻 {$p['thr']} 秒）";
     }
     $ls = $a['listening'] ?? null;
     if ($ls && $ls['total']) {

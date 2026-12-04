@@ -155,6 +155,8 @@
         .out-timer small { display: block; font-size: 0.85rem; font-weight: 500; color: var(--text-muted); margin-top: 2px; }
         .out-orig { display: none; text-align: center; font-size: 0.85rem; color: var(--text-muted); margin-top: 6px; }
         .srs-btn.sug { outline: 3px solid var(--text-main); outline-offset: 2px; }
+        .srs-panel.out-mode .srs-btn { flex: 1 1 0; }
+        .srs-btn small { display: block; font-size: 0.7rem; font-weight: 500; opacity: 0.8; margin-top: 2px; }
         .srs-btn { flex: 1; padding: 14px 0; border: none; border-radius: 4px; color: white; font-weight: 600; font-size: 0.95rem; cursor: pointer; transition: transform 0.1s, filter 0.1s; -webkit-tap-highlight-color: transparent;}
         .btn-again { background-color: var(--btn-again); }
         .btn-hard { background-color: var(--btn-hard); }
@@ -574,8 +576,7 @@
             lessonReviewed: <?= $lessonReviewedCount ?? 0 ?>,
             lessonNewLeft: <?= $lessonNewRemaining ?? 0 ?>,
             lessonDueLeft: <?= $dueReviewCount ?? 0 ?>,
-            outputVariants: <?= !empty($outputReady) ? 'true' : 'false' ?>,
-            outputFast: 3.5
+            outputVariants: <?= !empty($outputReady) ? 'true' : 'false' ?>
         };
         // ================== 新增的 JS 函數開始 ==================
         

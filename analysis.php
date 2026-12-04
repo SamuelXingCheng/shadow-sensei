@@ -322,15 +322,15 @@ $lessonRows = $s->fetchAll();
         <?php if (!$ov['total']): ?>
             <div class="empty">還沒有輸出模式的秒數紀錄。<a class="btn btn-primary" href="review.php?mode=output">去輸出模式</a></div>
         <?php else: ?>
-            <div class="compare" style="margin-top: 0;"><?= (int)$ov['total'] ?> 題，平均 <strong><?= $ov['sec'] ?> 秒</strong>，<?= OUT_FAST_SEC ?> 秒內說出來 <?= $pct($ov['fast'], $ov['total']) ?>%。其中 <?= (int)$ov['variant'] ?> 題是 AI 換情境的新題。</div>
+            <div class="compare" style="margin-top: 0;"><?= (int)$ov['total'] ?> 題，平均 <strong><?= $ov['sec'] ?> 秒</strong>，在流利門檻內說出來 <?= $pct($ov['fast'], $ov['total']) ?>%（門檻依句子長短，短句約 2.5 秒）。其中 <?= (int)$ov['variant'] ?> 題是 AI 換情境的新題。</div>
             <?php if ($ov['slow']): $maxSec = max(array_column($ov['slow'], 'sec')); ?>
                 <div class="compare">說得比較慢的句型：</div>
                 <div style="margin-top: 6px;">
                 <?php foreach ($ov['slow'] as $p): ?>
-                    <div class="hbar" style="grid-template-columns: 140px 1fr 110px;">
+                    <div class="hbar" style="grid-template-columns: 140px 1fr 130px;">
                         <span><?= $h($p['pattern']) ?></span>
                         <div class="track"><div style="width: <?= $p['sec'] / max(1, $maxSec) * 100 ?>%; background: #00a888;"></div></div>
-                        <span class="num" style="text-align: right;"><?= $p['sec'] ?> 秒・<?= $p['n'] ?> 題</span>
+                        <span class="num" style="text-align: right;" title="這些句子的流利門檻平均 <?= $p['thr'] ?> 秒"><?= $p['sec'] ?> / <?= $p['thr'] ?> 秒・<?= $p['n'] ?> 題</span>
                     </div>
                 <?php endforeach; ?>
                 </div>
