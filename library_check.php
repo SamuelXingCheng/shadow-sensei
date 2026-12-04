@@ -171,7 +171,7 @@ function coverageOf($lid, $vocab, $grammar, $byLesson, $sentences, $pending = []
             if (!lcHasVocab($st, $v)) continue;
             if ((int)$st['lesson_id'] === $lid) $in++; else $other++;
         }
-        $words[] = ['row' => $v, 'in' => $in, 'other' => $other, 'checkable' => (bool)($v['keys'] || $v['rkeys']), 'pending' => $pendingCount($v)];
+        $words[] = ['row' => $v, 'in' => $in, 'other' => $other, 'checkable' => (bool)($v['keys'] || $v['rkeys'] || $in + $other > 0), 'pending' => $pendingCount($v)];
     }
     foreach ($grammar[$lid] ?? [] as $g) {
         $in = 0;
@@ -493,7 +493,7 @@ $pct = fn($a, $b) => $b ? round($a / $b * 100) : null;
             <tr>
                 <td><?= $h($w['row']['word']) ?> <span class="muted"><?= $h($w['row']['reading']) ?></span></td>
                 <td class="hide-m muted"><?= $h($w['row']['meaning']) ?></td>
-                <td class="num"><?php if (!$w['checkable']): ?><span class="muted">無法比對</span><?php elseif ($w['in'] === 0): ?><span class="tag miss">0</span><?php if ($w['pending']): ?><div><span class="tag warn">待歸檔 <?= $w['pending'] ?></span></div><?php endif; ?><?php else: ?><?= $w['in'] ?><?php endif; ?></td>
+                <td class="num"><?php if (!$w['checkable']): ?><span class="muted" title="字太短（例如とる、おく、に），用文字找會到處誤判，只能靠 AI 檢查標記。按上面的「請 AI 檢查這一課」後，AI 標到的句子就會算進來。">要 AI 檢查</span><?php elseif ($w['in'] === 0): ?><span class="tag miss">0</span><?php if ($w['pending']): ?><div><span class="tag warn">待歸檔 <?= $w['pending'] ?></span></div><?php endif; ?><?php else: ?><?= $w['in'] ?><?php endif; ?></td>
                 <td class="num muted"><?= $w['checkable'] ? $w['other'] : '' ?></td>
             </tr>
             <?php endforeach; ?>
