@@ -19,12 +19,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     try {
         if ($action === 'tag_levels') {
             if (!anColumnExists($pdo, 'lesson_grammar', 'level')) throw new Exception('資料庫還沒有句型級數欄位，請先執行 migrations/2026-12-03_add_grammar_level.sql。');
-            $s = $pdo->prepare("SELECT g.id, g.pattern, g.meaning FROM lesson_grammar g JOIN lessons l ON l.id = g.lesson_id WHERE l.target_lang = ? AND (g.level IS NULL OR g.level = '') ORDER BY g.lesson_id, g.sort_order, g.id LIMIT 60");
+            $retag = !empty($_POST['retag']);
+            // 全部重新標：第一批從所有句型拿，AI 成功回來後才清掉舊級數，避免 AI 失敗時級數全不見
+            $where = $retag ? '' : "AND (g.level IS NULL OR g.level = '')";
+            $s = $pdo->prepare("SELECT g.id, g.pattern, g.meaning FROM lesson_grammar g JOIN lessons l ON l.id = g.lesson_id WHERE l.target_lang = ? {$where} ORDER BY g.lesson_id, g.sort_order, g.id LIMIT 60");
             $s->execute([CURRENT_LANG]);
             $batch = [];
             foreach ($s->fetchAll() as $r) $batch[(int)$r['id']] = $r['pattern'] . ($r['meaning'] ? '（' . mb_substr($r['meaning'], 0, 40) . '）' : '');
             if (!$batch) { echo json_encode(['success' => true, 'tagged' => 0, 'left' => 0]); exit; }
             $levels = (new AiService($config))->tagGrammarLevels($batch);
+            if ($retag && $levels) {
+                $pdo->prepare("UPDATE lesson_grammar g JOIN lessons l ON l.id = g.lesson_id SET g.level = NULL WHERE l.target_lang = ?")->execute([CURRENT_LANG]);
+            }
             $upd = $pdo->prepare("UPDATE lesson_grammar SET level = ? WHERE id = ?");
             foreach ($levels as $id => $lv) $upd->execute([$lv, $id]);
             $left = $pdo->prepare("SELECT COUNT(*) FROM lesson_grammar g JOIN lessons l ON l.id = g.lesson_id WHERE l.target_lang = ? AND (g.level IS NULL OR g.level = '')");
@@ -225,10 +231,15 @@ $lessonRows = $s->fetchAll();
     <!-- 2. 句型掌握 -->
     <div class="card">
         <h2>句型掌握 <small>課本資料庫裡的句型，依級數</small></h2>
-        <?php if ($a['hasLevel'] && $a['untagged'] > 0): ?>
+        <?php if ($a['hasLevel'] && $a['patterns']): ?>
             <div class="notice">
-                <span>還有 <strong id="untaggedN"><?= (int)$a['untagged'] ?></strong> 個句型沒有標級數。</span>
-                <button class="btn btn-primary" id="tagBtn">請 AI 標級數</button>
+                <?php if ($a['untagged'] > 0): ?>
+                    <span>還有 <strong id="untaggedN"><?= (int)$a['untagged'] ?></strong> 個句型沒有標級數。課本新增句型後也要按一次。</span>
+                    <button class="btn btn-primary" id="tagBtn">請 AI 標級數</button>
+                <?php else: ?>
+                    <span>全部 <?= count($a['patterns']) ?> 個句型都標好級數了。之後課本新增句型，這裡會提醒你再按；個別標錯可以在下面「看每個句型」改。</span>
+                    <button class="btn" id="tagBtn" data-retag="1">全部重新標</button>
+                <?php endif; ?>
             </div>
         <?php endif; ?>
         <?php if ($noSentenceTotal > 0): ?>
@@ -393,18 +404,21 @@ async function post(data) {
 // AI 標級數：一次 60 個，標到沒有為止
 const tagBtn = document.getElementById('tagBtn');
 if (tagBtn) tagBtn.addEventListener('click', async () => {
+    const retag = tagBtn.dataset.retag === '1';
+    if (retag && !confirm('要清掉所有句型的級數，讓 AI 全部重新標嗎？自己手動改過的級數也會被覆蓋。')) return;
     tagBtn.disabled = true;
     try {
         let left = Infinity, rounds = 0, stuck = 0;
-        while (left > 0 && rounds < 20) {
+        while (left > 0 && rounds < 30) {
             tagBtn.textContent = 'AI 標記中…';
-            const j = await post({ action: 'tag_levels' });
+            const j = await post({ action: 'tag_levels', retag: retag && rounds === 0 ? 1 : 0 });
             left = j.left; rounds++;
-            document.getElementById('untaggedN').textContent = left;
+            const n = document.getElementById('untaggedN');
+            if (n) n.textContent = left;
             if (!j.tagged) { if (++stuck >= 2) break; } else stuck = 0;
         }
         location.reload();
-    } catch (e) { alert(e.message); tagBtn.disabled = false; tagBtn.textContent = '請 AI 標級數'; }
+    } catch (e) { alert(e.message); tagBtn.disabled = false; tagBtn.textContent = retag ? '全部重新標' : '請 AI 標級數'; }
 });
 
 // 手動改級數
