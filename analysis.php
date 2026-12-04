@@ -314,6 +314,31 @@ $lessonRows = $s->fetchAll();
         <?php endif; ?>
     </div>
 
+    <!-- 1d. 輸出速度 -->
+    <?php $ov = $a['output']; ?>
+    <?php if ($ov['ready']): ?>
+    <div class="card">
+        <h2>輸出速度 <small>最近 60 天，輸出模式看中文到說出來的秒數</small></h2>
+        <?php if (!$ov['total']): ?>
+            <div class="empty">還沒有輸出模式的秒數紀錄。<a class="btn btn-primary" href="review.php?mode=output">去輸出模式</a></div>
+        <?php else: ?>
+            <div class="compare" style="margin-top: 0;"><?= (int)$ov['total'] ?> 題，平均 <strong><?= $ov['sec'] ?> 秒</strong>，<?= OUT_FAST_SEC ?> 秒內說出來 <?= $pct($ov['fast'], $ov['total']) ?>%。其中 <?= (int)$ov['variant'] ?> 題是 AI 換情境的新題。</div>
+            <?php if ($ov['slow']): $maxSec = max(array_column($ov['slow'], 'sec')); ?>
+                <div class="compare">說得比較慢的句型：</div>
+                <div style="margin-top: 6px;">
+                <?php foreach ($ov['slow'] as $p): ?>
+                    <div class="hbar" style="grid-template-columns: 140px 1fr 110px;">
+                        <span><?= $h($p['pattern']) ?></span>
+                        <div class="track"><div style="width: <?= $p['sec'] / max(1, $maxSec) * 100 ?>%; background: #00a888;"></div></div>
+                        <span class="num" style="text-align: right;"><?= $p['sec'] ?> 秒・<?= $p['n'] ?> 題</span>
+                    </div>
+                <?php endforeach; ?>
+                </div>
+            <?php endif; ?>
+        <?php endif; ?>
+    </div>
+    <?php endif; ?>
+
     <!-- 2. 句型掌握 -->
     <div class="card">
         <h2>句型掌握 <small>課本資料庫裡的句型，依級數</small></h2>

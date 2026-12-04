@@ -863,6 +863,53 @@ PROMPT;
         return $res;
     }
 
+    /**
+     * 輸出模式：每個原句出幾題「換情境」的中文題，保留原句的句型與結構，讓學生不能背答案
+     * $bases: [句子id => ['jp','tw','patterns'=>[], 'vocab'=>[]]]，$weakWords: 學生常卡的單字
+     * 回傳 [句子id => [['tw','html','text','focus'], ...]]
+     */
+    public function generateOutputVariants(array $bases, array $weakWords, $each = 3) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $L = $this->libLang();
+        $blocks = [];
+        foreach ($bases as $id => $b) {
+            $blocks[] = "[{$id}] {$b['jp']}｜{$b['tw']}\n用到的課本句型：" . ($b['patterns'] ? implode('、', $b['patterns']) : '（沒對到，請自己判斷這句的重點句型）')
+                . "\n同一課的單字（可以換進去）：" . ($b['vocab'] ? implode('、', $b['vocab']) : '（沒有）');
+        }
+        $text = implode("\n\n", $blocks);
+        $weak = $weakWords ? implode('、', $weakWords) : '（沒有）';
+        $html = $L['en'] ? '英文的 html 跟 text 一樣，不要加任何標籤。' : 'html：所有漢字都要用 <ruby>漢<rt>かん</rt></ruby> 標假名，一個漢字一個 ruby 標籤；text 是純文字。';
+        $prompt = <<<PROMPT
+你是{$L['name']}口說老師。學生是{$L['learner']}，正在練「看中文，馬上說出{$L['name']}」。
+下面每個原句他都練過，已經背得出原句，所以要換題目，讓他練到「用同一個句型自己組句子」。
+請每個原句出 {$each} 題：
+- 保留原句的重點句型和句子結構（同樣的文法、同樣的變化形、同樣的禮貌程度），長度差不多。
+- 換情境：人物、地點、時間、物品、動作至少換兩個，{$each} 題彼此也要不一樣。
+- 換進去的單字優先用「同一課的單字」，其次用學生常卡的單字：{$weak}；不要用比原句難的單字。
+- tw 是題目：自然的台灣繁體中文，不要逐字翻譯腔，也不要在中文裡夾{$L['name']}。中文要說得清楚，讓正解只有一種主要說法。
+- {$html}
+- focus 寫這題練的句型（例如「V-てください」），沒有就寫重點單字。
+- 不要用任何表情符號或特殊符號。
+
+{$text}
+
+只回傳 JSON，key 是原句編號：
+{"原句編號": [{"tw": "...", "html": "...", "text": "...", "focus": "..."}]}
+PROMPT;
+        $res = $this->callGeminiApi($prompt);
+        if (!is_array($res)) throw new Exception("AI 出題失敗，回傳格式無法解析。");
+        $out = [];
+        foreach ($bases as $id => $_) {
+            $list = $res[$id] ?? $res[(string)$id] ?? null;
+            if (!is_array($list)) continue;
+            foreach ($list as $v) {
+                if (!is_array($v) || empty($v['tw']) || empty($v['text'])) continue;
+                $out[$id][] = ['tw' => trim($v['tw']), 'html' => trim($v['html'] ?? $v['text']), 'text' => trim($v['text']), 'focus' => trim($v['focus'] ?? '')];
+            }
+        }
+        return $out;
+    }
+
     // 聽解：各級數的長度與說話方式
     private function listeningSpec($level) {
         $map = [

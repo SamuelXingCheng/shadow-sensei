@@ -428,6 +428,15 @@ try {
     $sentences = array_merge($reviewCards, $newCards);
     shuffle($sentences);
     attachCandidateWords($pdo, $sentences);
+    // 輸出模式：有 AI 換情境的題目就用新題（看過的不再出），沒有的在頁面載入後背景出題
+    $outputReady = false;
+    if ($currentMode === 'output') {
+        require_once __DIR__ . '/output_lib.php';
+        $outputReady = ovReady($pdo);
+        $picked = ovPick($pdo, CURRENT_USER_ID, array_column($sentences, 'id'));
+        foreach ($sentences as &$s) $s['variant'] = $picked[(int)$s['id']] ?? null;
+        unset($s);
+    }
 
 } catch (Exception $e) {
     die("資料庫讀取失敗：" . $e->getMessage());

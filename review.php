@@ -150,6 +150,11 @@
         .dictation-toggle-btn.active.pass { background: var(--success-color); color: white; }
         .dictation-toggle-btn.active.fail { background: var(--danger-color); color: white; }
         .srs-panel { margin-top: 10px; display: flex; gap: 10px; justify-content: space-between; display: none; }
+        .out-timer { display: none; text-align: center; font-size: 1.6rem; font-weight: 700; color: var(--text-muted); margin: 10px 0 4px; font-variant-numeric: tabular-nums; }
+        .out-timer.slow { color: var(--btn-hard); }
+        .out-timer small { display: block; font-size: 0.85rem; font-weight: 500; color: var(--text-muted); margin-top: 2px; }
+        .out-orig { display: none; text-align: center; font-size: 0.85rem; color: var(--text-muted); margin-top: 6px; }
+        .srs-btn.sug { outline: 3px solid var(--text-main); outline-offset: 2px; }
         .srs-btn { flex: 1; padding: 14px 0; border: none; border-radius: 4px; color: white; font-weight: 600; font-size: 0.95rem; cursor: pointer; transition: transform 0.1s, filter 0.1s; -webkit-tap-highlight-color: transparent;}
         .btn-again { background-color: var(--btn-again); }
         .btn-hard { background-color: var(--btn-hard); }
@@ -475,6 +480,8 @@
             </div>
             
             <div class="content-tw" id="ui-tw"></div>
+            <div class="out-orig" id="out-orig"></div>
+            <div class="out-timer" id="out-timer"></div>
             
             <div class="tool-bar" onclick="event.stopPropagation()">
                 
@@ -566,7 +573,9 @@
             lessonTotal: <?= $lessonTotalCount ?? 0 ?>,
             lessonReviewed: <?= $lessonReviewedCount ?? 0 ?>,
             lessonNewLeft: <?= $lessonNewRemaining ?? 0 ?>,
-            lessonDueLeft: <?= $dueReviewCount ?? 0 ?>
+            lessonDueLeft: <?= $dueReviewCount ?? 0 ?>,
+            outputVariants: <?= !empty($outputReady) ? 'true' : 'false' ?>,
+            outputFast: 3.5
         };
         // ================== 新增的 JS 函數開始 ==================
         

@@ -149,6 +149,8 @@ function anCompute(PDO $pdo, $lang, $userId, $withVocab = false) {
     $out['listening'] = lsStats($pdo, $lang, $userId);
     require_once __DIR__ . '/fsi_lib.php';
     $out['fsi'] = fsiStats($pdo, $lang, $userId);
+    require_once __DIR__ . '/output_lib.php';
+    $out['output'] = ovStats($pdo, $lang, $userId, $patterns, $sentPatterns);
     $out['lang'] = $lang;
     $out['estimate'] = anEstimate($byLevel, $out['levels'], $out['listening']['levels']);
 
@@ -407,6 +409,12 @@ function anDataText(array $a, array $extra = []) {
         $names = fsiTypes($a['lang'] ?? 'ja');
         foreach ($fs['types'] as $t => $T) $lines[] = ($names[$t][0] ?? $t) . "：{$T['n']} 次，順 " . round($T['smooth'] / $T['n'] * 100) . "%，說錯 {$T['wrong']} 次，平均 {$T['sec']} 秒";
         foreach ($fs['patterns'] as $p) $lines[] = "套用句型 {$p['pattern']}：{$p['n']} 次，順 {$p['smooth']} 次，平均 {$p['sec']} 秒";
+    }
+    $ov = $a['output'] ?? null;
+    if ($ov && $ov['total']) {
+        $lines[] = '';
+        $lines[] = '【輸出模式秒數（最近 60 天，看中文到說出來）】共 ' . $ov['total'] . " 題，平均 {$ov['sec']} 秒，" . OUT_FAST_SEC . ' 秒內 ' . round($ov['fast'] / $ov['total'] * 100) . "%，其中 {$ov['variant']} 題是 AI 換情境的新題";
+        foreach ($ov['slow'] as $p) $lines[] = "說得慢的句型 {$p['pattern']}：{$p['n']} 題，平均 {$p['sec']} 秒";
     }
     $ls = $a['listening'] ?? null;
     if ($ls && $ls['total']) {

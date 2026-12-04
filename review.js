@@ -30,6 +30,55 @@ let userAudioUrl = null;
 
 let practicedThisSessionTotal = [];
 
+// 輸出模式：AI 換情境的題目（有就用，沒有用原句）、看到中文到看答案的秒數
+const isOutput = () => AppConfig.currentMode === 'output';
+function curItem(s = AppConfig.sentences[currentIndex]) {
+    if (s && isOutput() && s.variant) return { jp_plain: s.variant.jp_plain, jp_html: s.variant.jp_html, tw_translation: s.variant.tw, focus: s.variant.focus, isVariant: true };
+    return s;
+}
+let outT0 = 0, outSec = null, outSug = 0, outTick = null;
+function startOutputClock() {
+    clearInterval(outTick);
+    outT0 = performance.now(); outSec = null; outSug = 0;
+    const el = document.getElementById('out-timer');
+    if (!el) return;
+    el.style.display = 'block'; el.classList.remove('slow'); el.innerText = '0.0';
+    outTick = setInterval(() => {
+        const sec = (performance.now() - outT0) / 1000;
+        el.innerText = sec.toFixed(1);
+        el.classList.toggle('slow', sec > AppConfig.outputFast);
+        if (sec > 60) clearInterval(outTick);
+    }, 100);
+}
+function stopOutputClock() {
+    clearInterval(outTick);
+    if (!outT0) return;
+    outSec = Math.min(60, Math.round((performance.now() - outT0) / 100) / 10);
+    outSug = outSec <= AppConfig.outputFast ? 3 : 2;
+    const el = document.getElementById('out-timer');
+    if (el) el.innerHTML = `${outSec.toFixed(1)} 秒<small>${outSug === 3 ? '建議「流利」' : '超過 ' + AppConfig.outputFast + ' 秒，建議「勉強」'}</small>`;
+    markSuggestion(outSug);
+}
+function markSuggestion(score) {
+    document.querySelectorAll('#srs-panel .srs-btn').forEach((b, i) => b.classList.toggle('sug', i + 1 === score));
+}
+// 背景請 AI 幫還沒有新題的句子出題，出好了套到後面還沒出現的卡片
+function prefetchOutputVariants() {
+    if (!isOutput() || !AppConfig.outputVariants) return;
+    const ids = AppConfig.sentences.filter(s => !s.variant).map(s => s.id);
+    if (!ids.length) return;
+    const fd = new FormData();
+    fd.append('action', 'prepare');
+    fd.append('ids', [...new Set(ids)].join(','));
+    fetch('output_variants.php', { method: 'POST', body: fd }).then(r => r.json()).then(j => {
+        if (!j.success) { console.warn(j.error); return; }
+        AppConfig.sentences.forEach((s, i) => {
+            if (s.variant || !j.variants[s.id]) return;
+            if (i > currentIndex) s.variant = j.variants[s.id];
+        });
+    }).catch(e => console.warn(e));
+}
+
 // DOM 元素快取
 const displayEl = document.getElementById('timerDisplay');
 const btnStartTimer = document.getElementById('btnStartTimer');
@@ -241,6 +290,7 @@ function clearDictation(e) {
 window.onload = () => {
     if (AppConfig.sentences.length > 0) {
         loadCard(currentIndex);
+        prefetchOutputVariants();
     } else {
         document.getElementById('card-area').style.display = 'none';
         document.getElementById('srs-panel').style.display = 'none';
@@ -330,7 +380,11 @@ function loadCard(index) {
         dictBox.readOnly = false; // 🚀 新增這行：確實解除鎖定
     }
 
-    setupChunks(AppConfig.sentences[index].jp_plain);
+    setupChunks(curItem(AppConfig.sentences[index]).jp_plain);
+    markSuggestion(0);
+    const outTimer = document.getElementById('out-timer');
+    if (outTimer) outTimer.style.display = 'none';
+    if (isOutput()) startOutputClock();
     updateUIState();
     
     // 輸出與 FSI 模式第一階段「絕對靜音」，逼迫大腦檢索
@@ -361,6 +415,7 @@ function advanceCardState(e) {
         // 🚀 輸出與 FSI 模式：翻面看解答時才播放聲音
         if (cardState === 0) {
             cardState = 1;
+            if (isOutput()) stopOutputClock();
             playAudio(1.0);
         }
     }
@@ -502,27 +557,36 @@ function updateUIState() {
         }
     } else if (AppConfig.currentMode === 'output') {
         dictTogglePanel.style.display = 'none';
+        const c = curItem(s);
+        const orig = document.getElementById('out-orig');
+        if (orig) orig.style.display = 'none';
 
         if (cardState === 0) {
-            // 階段一：純中文極限檢索
-            inst.innerText = "【中翻日直覺檢索】請看中文，在 3 秒內開口說出日文 (點擊看解答)";
-            uiTw.innerText = s.tw_translation;
+            // 階段一：純中文極限檢索（有 AI 換情境的題目就用新題）
+            inst.innerText = c.isVariant
+                ? `【換情境】用練過的句型，看中文馬上說出${AppConfig.currentLang === 'en' ? '英文' : '日文'}（空白鍵或點擊看解答）`
+                : `【中翻${AppConfig.currentLang === 'en' ? '英' : '日'}】看中文，馬上說出來（空白鍵或點擊看解答）`;
+            uiTw.innerText = c.tw_translation;
             uiTw.style.display = 'block'; 
             // 絕對隱藏日文
             uiHtml.style.display = 'none';
             uiPlain.style.display = 'none';
         } else if (cardState === 1) {
             // 階段二：正解確認與跟讀
-            inst.innerText = "【核對與評分】請核對文法與發音，並嚴格評估流暢度";
-            uiTw.innerText = s.tw_translation;
+            inst.innerText = "【核對與評分】已依秒數選好建議分數（Enter 確認），說錯請按困難";
+            uiTw.innerText = c.tw_translation;
             uiTw.style.display = 'block'; 
             
-            if (AppConfig.currentLang === 'ja' && s.jp_html) {
-                uiHtml.innerHTML = s.jp_html; 
+            if (AppConfig.currentLang === 'ja' && c.jp_html) {
+                uiHtml.innerHTML = c.jp_html; 
                 uiHtml.style.display = 'block'; 
             } else {
-                uiPlain.innerText = s.jp_plain;
+                uiPlain.innerText = c.jp_plain;
                 uiPlain.style.display = 'block';
+            }
+            if (orig && c.isVariant) {
+                orig.innerText = (c.focus ? `練習：${c.focus}　` : '') + `原句：${s.jp_plain}`;
+                orig.style.display = 'block';
             }
         }
     } else if (AppConfig.currentMode === 'fsi') {
@@ -589,7 +653,7 @@ function updateUIState() {
 
 async function playAudio(speed = 1.0, customText = null) {
     if(!isTracking) startTimer();
-    const textToPlay = customText || AppConfig.sentences[currentIndex].jp_plain;
+    const textToPlay = customText || curItem().jp_plain;
     const formData = new FormData();
     formData.append('text', textToPlay);
     formData.append('lang', AppConfig.ttsLangCode);
@@ -659,7 +723,7 @@ function openReasonSheet(score) {
     const s = AppConfig.sentences[currentIndex];
     const wordBox = document.getElementById('reason-word-chips');
     wordBox.innerHTML = '';
-    buildWordChoices(s).forEach(w => {
+    buildWordChoices(Object.assign({}, s, { jp_plain: curItem(s).jp_plain })).forEach(w => {
         const b = document.createElement('button');
         b.type = 'button';
         b.className = 'reason-chip';
@@ -836,6 +900,11 @@ function finalizeRating(score, reasons, weakWords) {
     formData.append('reasons', reasons.join(','));
     formData.append('weak_words', weakWords.join('、'));
     formData.append('is_relearn', s._relearnCount ? 1 : 0);
+    if (isOutput()) {
+        if (outSec !== null) formData.append('seconds', outSec);
+        if (s.variant) formData.append('variant_id', s.variant.id);
+    }
+    outT0 = 0;
 
     // 口說模式只選「聽不懂」(跟讀順)：口說照流利排程，這句改排進聽力模式 (srs_api.php 處理)
     const routeToListening = AppConfig.currentMode === 'speaking' && score <= 2 && reasons.length === 1 && reasons[0] === 'listening';
@@ -861,3 +930,16 @@ function finalizeRating(score, reasons, weakWords) {
         if(isTracking) stopAndSaveTimer(true);
     }
 }
+// 輸出模式鍵盤：空白鍵看答案，Enter 確認建議分數，1–4 直接評分
+document.addEventListener('keydown', e => {
+    if (!isOutput() || ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
+    const reasonOpen = document.getElementById('reason-backdrop') && document.getElementById('reason-backdrop').style.display === 'flex';
+    if (reasonOpen) { if (e.key === 'Enter') { e.preventDefault(); confirmReasons(true); } return; }
+    if (document.getElementById('card-area').style.display === 'none') return;
+    if (e.code === 'Space' && cardState === 0) {
+        e.preventDefault();
+        if (!isTracking) startTimer();
+        cardState = 1; stopOutputClock(); playAudio(1.0); updateUIState();
+    } else if (cardState === 1 && e.key === 'Enter' && outSug) { e.preventDefault(); submitRating(outSug); }
+    else if (cardState === 1 && ['1', '2', '3', '4'].includes(e.key)) { e.preventDefault(); submitRating(+e.key); }
+});
