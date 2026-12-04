@@ -18,3 +18,13 @@ CREATE TABLE IF NOT EXISTS `fsi_logs` (
   KEY `user_type` (`user_id`, `target_lang`, `cue_type`),
   KEY `sentence_id` (`sentence_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- FSI 連續變換：學生按「還沒學過」的變換或課本句型，之後出題先不出
+CREATE TABLE IF NOT EXISTS `fsi_skips` (
+  `user_id` int NOT NULL,
+  `target_lang` varchar(10) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'ja',
+  `kind` varchar(10) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT 'type=變換種類, grammar=課本句型',
+  `skip_key` varchar(40) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '變換代號或 lesson_grammar.id',
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`user_id`, `target_lang`, `kind`, `skip_key`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

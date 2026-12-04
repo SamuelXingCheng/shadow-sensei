@@ -17,7 +17,7 @@
 -- 2026-12-03 另套用 migrations/2026-12-03_add_sentence_vocab_tags.sql（句子用到哪些課本單字，附在檔案最後）。
 -- 2026-12-03 另套用 migrations/2026-12-03_add_drill_study_mode.sql（study_logs、daily_stats 的 study_mode 加 drill，已反映在下方）。
 -- 2026-12-04 另套用 migrations/2026-12-04_add_listening_items.sql（聽解練習題目與作答紀錄，附在檔案最後）。
--- 2026-12-04 另套用 migrations/2026-12-04_add_fsi_logs.sql（FSI 連續變換作答紀錄，附在檔案最後）。
+-- 2026-12-04 另套用 migrations/2026-12-04_add_fsi_logs.sql（FSI 連續變換作答紀錄、還沒學過的變換，附在檔案最後）。
 --
 -- 之後若在主機上改了資料表結構，請重新匯出覆蓋這份檔案，保持一致。
 -- =====================================================================
@@ -769,6 +769,17 @@ CREATE TABLE IF NOT EXISTS `fsi_logs` (
   PRIMARY KEY (`id`),
   KEY `user_type` (`user_id`, `target_lang`, `cue_type`),
   KEY `sentence_id` (`sentence_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+
+-- FSI 連續變換：學生按「還沒學過」的變換或課本句型，之後出題先不出
+CREATE TABLE IF NOT EXISTS `fsi_skips` (
+  `user_id` int NOT NULL,
+  `target_lang` varchar(10) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'ja',
+  `kind` varchar(10) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT 'type=變換種類, grammar=課本句型',
+  `skip_key` varchar(40) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '變換代號或 lesson_grammar.id',
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`user_id`, `target_lang`, `kind`, `skip_key`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 COMMIT;

@@ -342,7 +342,7 @@ function anDataText(array $a, array $extra = []) {
     foreach ($extra as $k => $v) $lines[] = "{$k}：{$v}";
     $lines[] = '';
     $lines[] = '【各模式】學過的句子／已掌握';
-    foreach (AN_SHOW_MODES + ['fsi' => 'FSI'] as $m => $name) {
+    foreach (AN_SHOW_MODES as $m => $name) {
         $c = $a['modeCards'][$m] ?? ['learned' => 0, 'mature' => 0];
         $lines[] = "{$name}：學過 {$c['learned']} 句，掌握 {$c['mature']} 句";
     }

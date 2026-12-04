@@ -441,13 +441,19 @@ $lessonRows = $s->fetchAll();
                 <div class="t-num"><?= (int)$lsT['correct'] ?><small> / 答 <?= (int)$lsT['total'] ?> 題</small></div>
                 <div class="t-bar"><div style="width: <?= $pct($lsT['correct'], $lsT['total']) ?>%"></div></div>
             </div>
-            <?php foreach ($showModes + ['fsi' => 'FSI'] as $m => $name): $c = $a['modeCards'][$m]; ?>
+            <?php foreach ($showModes as $m => $name): $c = $a['modeCards'][$m]; ?>
                 <div class="tile">
                     <div class="t-name"><?= $name ?></div>
                     <div class="t-num"><?= (int)$c['mature'] ?><small> / 學過 <?= (int)$c['learned'] ?></small></div>
                     <div class="t-bar"><div style="width: <?= $pct($c['mature'], $c['learned']) ?>%"></div></div>
                 </div>
             <?php endforeach; ?>
+            <?php $fsT = $a['fsi']; ?>
+            <div class="tile" title="最近 60 天 FSI 連續變換，說得順的提示數">
+                <div class="t-name">FSI 連續變換</div>
+                <div class="t-num"><?= (int)$fsT['smooth'] ?><small> / 練 <?= (int)$fsT['total'] ?> 個提示</small></div>
+                <div class="t-bar"><div style="width: <?= $pct($fsT['smooth'], $fsT['total']) ?>%"></div></div>
+            </div>
         </div>
     </div>
 

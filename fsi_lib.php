@@ -47,6 +47,22 @@ function fsiReady(PDO $pdo) {
 }
 
 /**
+ * 學生按「還沒學過」的變換與課本句型：['type' => [代號...], 'grammar' => [id => 句型]]
+ */
+function fsiSkips(PDO $pdo, $lang, $userId) {
+    $out = ['type' => [], 'grammar' => []];
+    if (!anTableExists($pdo, 'fsi_skips')) return $out;
+    $st = $pdo->prepare("SELECT k.kind, k.skip_key, g.pattern FROM fsi_skips k LEFT JOIN lesson_grammar g ON k.kind = 'grammar' AND g.id = k.skip_key
+        WHERE k.user_id = ? AND k.target_lang = ? ORDER BY k.created_at");
+    $st->execute([$userId, $lang]);
+    foreach ($st->fetchAll() as $r) {
+        if ($r['kind'] === 'grammar') $out['grammar'][(int)$r['skip_key']] = (string)$r['pattern'];
+        else $out['type'][] = $r['skip_key'];
+    }
+    return $out;
+}
+
+/**
  * 作答統計：types[代號] = [n, smooth(順的次數), wrong, sec(平均秒數)]，patterns[句型id] = 同上＋pattern 名稱
  * weak = 比較弱的變換（至少 3 次），依「不順比例＋秒數」排序
  */
@@ -82,6 +98,7 @@ function fsiStats(PDO $pdo, $lang, $userId, $days = 60) {
     // 比較弱：不順比例 + 每慢 1 秒加 0.1
     $weak = [];
     foreach ($out['types'] as $t => $T) if ($T['n'] >= 3) $weak[$t] = (1 - $T['smooth'] / $T['n']) + $T['sec'] / 10;
+    $weak = array_diff_key($weak, array_flip(fsiSkips($pdo, $lang, $userId)['type']));
     arsort($weak);
     $out['weak'] = array_slice(array_keys($weak), 0, 3);
     return $out;

@@ -116,6 +116,8 @@ if (($_GET['mode'] ?? '') === 'listening' && $_SERVER['REQUEST_METHOD'] === 'GET
     exit;
 }
 $currentMode = $_GET['mode'] ?? 'speaking';
+// 舊的 FSI 一題一卡模式已封存，改到 FSI 連續變換
+if ($currentMode === 'fsi') { header('Location: fsi.php'); exit; }
 if (!in_array($currentMode, ['speaking', 'output', 'fsi'])) {
     $currentMode = 'speaking';
 }

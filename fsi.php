@@ -40,9 +40,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $in = implode(',', array_unique($lessonIds));
                 foreach ($pdo->query("SELECT id, pattern FROM lesson_grammar WHERE lesson_id IN ({$in}) ORDER BY RAND() LIMIT 15")->fetchAll() as $g) $patterns[(int)$g['id']] = $g['pattern'];
             }
+            // 還沒學過的變換與句型先不出
+            $skips = fsiSkips($pdo, $lang, $uid);
+            $patterns = array_diff_key($patterns, $skips['grammar']);
+            $useTypes = array_diff_key($types, array_flip($skips['type']));
+            if (!$patterns) unset($useTypes['pattern']);
             $stats = fsiStats($pdo, $lang, $uid);
-            $focus = fsiFocusTypes($stats, fsiWeakVerbForms($pdo, $uid), $lang);
-            $typeDesc = array_map(fn($t) => $t[1], $types);
+            $focus = array_values(array_filter(fsiFocusTypes($stats, fsiWeakVerbForms($pdo, $uid), $lang), fn($t) => isset($useTypes[$t])));
+            $typeDesc = array_map(fn($t) => $t[1], $useTypes);
             $chains = (new AiService($config))->generateFsiChains($bases, $typeDesc, $focus, $patterns, FSI_STEPS);
             $out = [];
             foreach ($rows as $r) {
@@ -69,6 +74,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             echo json_encode(['success' => true]);
             exit;
         }
+        if ($action === 'skip' || $action === 'unskip') {
+            if (!anTableExists($pdo, 'fsi_skips')) throw new Exception('請先重新執行 migrations/2026-12-04_add_fsi_logs.sql（新增 fsi_skips）。');
+            $kind = ($_POST['kind'] ?? '') === 'grammar' ? 'grammar' : 'type';
+            $key = (string)($_POST['key'] ?? '');
+            if ($kind === 'grammar') { $key = (string)(int)$key; if ($key === '0') throw new Exception('句型不正確'); }
+            elseif (!isset($types[$key]) || $key === 'substitute') throw new Exception('變換種類不正確');
+            if ($action === 'skip') $pdo->prepare("INSERT IGNORE INTO fsi_skips (user_id, target_lang, kind, skip_key) VALUES (?,?,?,?)")->execute([$uid, $lang, $kind, $key]);
+            else $pdo->prepare("DELETE FROM fsi_skips WHERE user_id = ? AND target_lang = ? AND kind = ? AND skip_key = ?")->execute([$uid, $lang, $kind, $key]);
+            echo json_encode(['success' => true]);
+            exit;
+        }
         throw new Exception('未知的動作');
     } catch (Exception $e) {
         echo json_encode(['success' => false, 'error' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
@@ -77,6 +93,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $stats = fsiStats($pdo, $lang, $uid);
+$skips = $ready ? fsiSkips($pdo, $lang, $uid) : ['type' => [], 'grammar' => []];
 $st = $pdo->prepare("SELECT l.id, l.title, t.title book, (SELECT COUNT(*) FROM sentences s WHERE s.lesson_id = l.id AND s.is_drill = 0) n FROM lessons l LEFT JOIN textbooks t ON t.id = l.textbook_id WHERE l.target_lang = ? ORDER BY l.textbook_id IS NULL, l.textbook_id, l.id");
 $st->execute([$lang]);
 $lessonRows = array_filter($st->fetchAll(), fn($r) => $r['n'] > 0);
@@ -110,7 +127,7 @@ $pct = fn($a, $b) => $b ? round($a / $b * 100) : 0;
 
         .steps { display: flex; gap: 4px; margin-bottom: 12px; }
         .steps i { flex: 1; height: 6px; border-radius: 3px; background: var(--light-bg-1); }
-        .steps i.s3 { background: #36b37e; } .steps i.s2 { background: #ffab00; } .steps i.s1 { background: #ff5630; } .steps i.cur { background: #338ced; }
+        .steps i.s3 { background: #36b37e; } .steps i.s2 { background: #ffab00; } .steps i.s1 { background: #ff5630; } .steps i.cur { background: #338ced; } .steps i.s0 { background: var(--text-muted); opacity: .5; }
         .meta { display: flex; justify-content: space-between; font-size: 0.8rem; color: var(--text-muted); margin-bottom: 10px; gap: 8px; flex-wrap: wrap; }
         .cur-label { font-size: 0.78rem; color: var(--text-muted); }
         .cur-sent { font-size: 1.25rem; line-height: 1.9; margin: 2px 0 14px; }
@@ -126,6 +143,11 @@ $pct = fn($a, $b) => $b ? round($a / $b * 100) : 0;
         .rate { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
         .rate button { padding: 12px 6px; border-radius: 8px; border: 1px solid var(--border-color); background: transparent; color: var(--text-main); font-size: 0.95rem; cursor: pointer; font-family: inherit; }
         .rate button small { display: block; font-size: 0.72rem; color: var(--text-muted); margin-top: 2px; }
+        .skip-row { display: flex; justify-content: flex-end; margin-top: 8px; }
+        .skip-btn { background: none; border: none; color: var(--text-muted); font-size: 0.85rem; cursor: pointer; text-decoration: underline; font-family: inherit; padding: 4px 0; }
+        .skips { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 0.85rem; }
+        .skip-chip { border: 1px solid var(--border-color); background: transparent; color: var(--text-main); border-radius: 999px; padding: 3px 10px; font-size: 0.8rem; cursor: pointer; font-family: inherit; }
+        .skip-chip:hover { border-color: var(--primary-color); }
         .rate button.sug { outline: 2px solid var(--primary-color); }
         .rate button[data-s="3"]:hover, .rate button[data-s="3"].sug { background: rgba(54,179,126,0.15); }
         .rate button[data-s="2"]:hover, .rate button[data-s="2"].sug { background: rgba(255,171,0,0.12); }
@@ -142,8 +164,7 @@ $pct = fn($a, $b) => $b ? round($a / $b * 100) : 0;
 <?php include 'nav.php'; ?>
 <div class="wrap">
     <h1>FSI 連續變換</h1>
-    <div class="sub">一個母句連續 <?= FSI_STEPS ?> 個提示，每個提示都在上一步的句子上變換。看到提示就馬上說出來，再按「看答案」。系統記錄你花幾秒，<?= FSI_FAST_SEC ?> 秒內建議「順」，超過建議「卡住」，說錯自己改。每輪由 AI 重新出提示，優先出你比較弱的變換和主題特訓常錯的變化形，不會背到答案。
-        <br>原本一題一張卡的 FSI 變形題在 <a href="review.php?mode=fsi">智能複習的 FSI 模式</a>。</div>
+    <div class="sub">一個母句連續 <?= FSI_STEPS ?> 個提示，每個提示都在上一步的句子上變換。看到提示就馬上說出來，再按「看答案」。系統記錄你花幾秒，<?= FSI_FAST_SEC ?> 秒內建議「順」，超過建議「卡住」，說錯自己改。每輪由 AI 重新出提示，優先出你比較弱的變換和主題特訓常錯的變化形，不會背到答案。遇到還沒學過的文法，按「還沒學過」（或 0），不記分，之後也先不出。</div>
 
     <?php if (!$ready): ?>
         <div class="card">還沒有 FSI 作答紀錄表。請先在 phpMyAdmin 執行 <code>migrations/2026-12-04_add_fsi_logs.sql</code>。</div>
@@ -161,6 +182,11 @@ $pct = fn($a, $b) => $b ? round($a / $b * 100) : 0;
             <label class="chk"><input type="checkbox" id="playPrompt"> 每一步先播放現在的句子（聽完才開始計時）</label>
         </div>
         <?php if ($stats['weak']): ?><div class="muted" style="margin-top: 8px;">這次會多出：<?= $h(implode('、', array_map(fn($t) => $types[$t][0] ?? $t, $stats['weak']))) ?>（最近比較慢或比較常卡）</div><?php endif; ?>
+        <div class="skips" id="skipList"<?= ($skips['type'] || $skips['grammar']) ? '' : ' hidden' ?>>
+            <span class="muted">還沒學過，先不出：</span>
+            <?php foreach ($skips['type'] as $t): ?><button class="skip-chip" data-kind="type" data-key="<?= $h($t) ?>" title="點一下恢復"><?= $h($types[$t][0] ?? $t) ?> 恢復</button><?php endforeach; ?>
+            <?php foreach ($skips['grammar'] as $gid => $pt): ?><button class="skip-chip" data-kind="grammar" data-key="<?= (int)$gid ?>" title="點一下恢復"><?= $h($pt ?: '句型 ' . $gid) ?> 恢復</button><?php endforeach; ?>
+        </div>
         <div class="err" id="genErr" hidden></div>
     </div>
 
@@ -266,13 +292,17 @@ if (READY) (function () {
         $('drill').innerHTML = `
             <div class="steps">${c.steps.map((_, k) => { const r = results.find(x => x.ci === ci && x.si === k); return `<i class="${r ? 's' + r.score : k === si ? 'cur' : ''}"></i>`; }).join('')}</div>
             <div class="meta"><span>母句 ${ci + 1} / ${chains.length}・第 ${si + 1} / ${c.steps.length} 步</span><span>全部 ${done} / ${total}</span></div>
+            ${flash ? `<div class="muted" style="margin-bottom: 8px;">${esc(flash)}</div>` : ''}
             <div class="cur-label">${si === 0 ? '母句' : '現在的句子'}</div>
             <div class="cur-sent">${cur.html}</div>
             <div class="cue-box"><div class="cue-type">${esc(s.typeName)}${s.pattern ? '・' + esc(s.pattern) : ''}</div><div class="cue">${esc(s.cue || s.typeName)}</div></div>
             <div class="timer" id="timer">0.0</div>
             <button class="btn btn-primary main-btn" id="revealBtn">看答案（空白鍵）</button>
-            <div id="ansArea"></div>`;
+            <div id="ansArea"></div>
+            <div class="skip-row"><button class="skip-btn" id="skipBtn" title="不記分，直接看答案接著練">${esc(skipLabel(s))}（按 0）</button></div>`;
+        flash = '';
         $('revealBtn').onclick = reveal;
+        $('skipBtn').onclick = skip;
         if ($('playPrompt').checked) { $('timer').textContent = '播放中'; await play(cur.text); if (chains[ci] !== c || revealed) return; }
         t0 = performance.now();
         timerId = setInterval(() => {
@@ -303,6 +333,55 @@ if (READY) (function () {
         $('replayBtn').onclick = () => play(s.jp_plain);
         play(s.jp_plain);
     }
+    // 還沒學過：不記分。課本句型記住那個句型、其他變換記住種類，之後出題先不出；換單字只跳過這一題
+    const skipKind = s => s.type === 'pattern' && s.grammar_id ? 'grammar' : (s.type === 'substitute' ? '' : 'type');
+    const skipName = s => s.type === 'pattern' && s.grammar_id ? (s.pattern || s.cue) : s.typeName;
+    const skipLabel = s => skipKind(s) ? `還沒學過「${skipName(s)}」，先不出` : '這題跳過';
+    function skip() {
+        if (saving || !chains[ci]) return;
+        const c = chains[ci], s = c.steps[si], kind = skipKind(s);
+        results.push({ ci, si, score: 0, sec: 0, type: s.typeName, skipped: true });
+        if (kind) {
+            const key = kind === 'grammar' ? s.grammar_id : s.type, name = skipName(s);
+            post({ action: 'skip', kind, key }).then(() => addSkipChip(kind, key, name)).catch(e => console.warn(e));
+            notice = `已記住：還沒學過「${name}」，之後先不出。可以在開始的地方恢復。`;
+        } else notice = '';
+        if (!revealed) { showSkipped(s); return; }
+        flash = notice;
+        advance();
+    }
+    // 沒看答案就跳過時，先給他看一下這一步的句子（下一步要接著變）
+    function showSkipped(s) {
+        revealed = true; clearInterval(timerId);
+        $('timer').textContent = '跳過';
+        $('revealBtn').remove(); $('skipBtn').remove();
+        $('ansArea').innerHTML = `<div class="answer"><div class="ans-label">這一步的句子</div><div class="ans">${s.jp_html}</div><div class="ans-tw">${esc(s.tw)}</div>
+            ${notice ? `<div class="muted" style="margin-top: 8px;">${esc(notice)}</div>` : ''}
+            <div class="row" style="margin-top: 10px;"><button class="btn btn-primary" id="nextBtn">下一步（Enter）</button></div></div>`;
+        $('nextBtn').onclick = advance;
+        sug = 0; play(s.jp_plain);
+    }
+    let notice = '', flash = '';
+    function addSkipChip(kind, key, name) {
+        const box = $('skipList');
+        if (box.querySelector(`[data-kind="${kind}"][data-key="${key}"]`)) return;
+        const b = document.createElement('button');
+        b.className = 'skip-chip'; b.dataset.kind = kind; b.dataset.key = key; b.title = '點一下恢復'; b.textContent = name + ' 恢復';
+        box.appendChild(b); box.hidden = false;
+    }
+    $('skipList').addEventListener('click', async e => {
+        const b = e.target.closest('.skip-chip'); if (!b) return;
+        b.disabled = true;
+        try { await post({ action: 'unskip', kind: b.dataset.kind, key: b.dataset.key }); b.remove(); if (!$('skipList').querySelector('.skip-chip')) $('skipList').hidden = true; }
+        catch (err) { b.disabled = false; alert(err.message); }
+    });
+    function advance() {
+        audio.pause();
+        si++;
+        if (si >= chains[ci].steps.length) { ci++; si = 0; }
+        t0 = 0; saving = false;
+        renderStep();
+    }
     let saving = false;
     async function rate(score) {
         if (!revealed || saving) return;
@@ -311,27 +390,26 @@ if (READY) (function () {
         results.push({ ci, si, score, sec: curSec, type: s.typeName });
         post({ action: 'log', session, sentence_id: c.id, step: si, cue_type: s.type, grammar_id: s.grammar_id || 0, cue: s.cue, prompt_text: cur.text, answer_text: s.jp_plain, seconds: curSec, score })
             .catch(e => console.warn(e));
-        audio.pause();
-        si++;
-        if (si >= c.steps.length) { ci++; si = 0; }
-        t0 = 0; saving = false;
-        renderStep();
+        advance();
     }
     document.addEventListener('keydown', e => {
         if ($('drill').hidden || ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
         if (e.code === 'Space' && !revealed && t0) { e.preventDefault(); reveal(); }
-        else if (revealed && e.key === 'Enter') { e.preventDefault(); rate(sug); }
-        else if (revealed && ['1', '2', '3'].includes(e.key)) rate(+e.key);
+        else if (e.key === '0' && $('skipBtn')) { e.preventDefault(); skip(); }
+        else if (revealed && e.key === 'Enter') { e.preventDefault(); sug ? rate(sug) : advance(); }
+        else if (revealed && sug && ['1', '2', '3'].includes(e.key)) rate(+e.key);
     });
     function renderSummary() {
         running = false; saveTime(false);
+        const skipped = results.filter(r => r.skipped).length;
+        results = results.filter(r => !r.skipped);
         const byType = {};
         results.forEach(r => { const b = byType[r.type] = byType[r.type] || { n: 0, ok: 0, sec: 0 }; b.n++; b.ok += r.score === 3; b.sec += r.sec; });
         const rows = Object.entries(byType).sort((a, b) => b[1].sec / b[1].n - a[1].sec / a[1].n)
             .map(([t, b]) => `<tr><td>${esc(t)}</td><td class="num">${b.n}</td><td class="num">${b.ok}</td><td class="num">${(b.sec / b.n).toFixed(1)}</td></tr>`).join('');
         const ok = results.filter(r => r.score === 3).length;
         const avg = results.length ? results.reduce((a, r) => a + r.sec, 0) / results.length : 0;
-        $('drill').innerHTML = `<h2>這一輪 ${results.length} 個提示，順 ${ok} 個，平均 ${avg.toFixed(1)} 秒</h2>
+        $('drill').innerHTML = `<h2>這一輪 ${results.length} 個提示，順 ${ok} 個，平均 ${avg.toFixed(1)} 秒${skipped ? `，跳過 ${skipped} 個` : ''}</h2>
             <table><tr><th>變換</th><th class="num">次數</th><th class="num">順</th><th class="num">平均秒數</th></tr>${rows}</table>
             <div class="row" style="margin-top: 12px;"><button class="btn btn-primary" id="againBtn">再一輪</button><a class="btn" href="analysis.php">看弱點分析</a></div>`;
         $('againBtn').onclick = () => $('genBtn').click();
