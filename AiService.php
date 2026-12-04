@@ -1022,15 +1022,20 @@ PROMPT;
 - correct：意思和參考答案一樣，文法、用字都自然正確（換個說法、換同義詞、語序不同都可以）。
 - ok：意思對、母語人士聽得懂，但有小地方不自然或禮貌程度不同。
 - wrong：意思不對、漏掉重要資訊，或有明顯的文法錯誤。
-欄位：heard 是學生說的內容（打字時照抄）；fixed 是把學生的說法改成正確自然的版本（盡量保留他的說法，correct 時照抄）；explain 用繁體中文一兩句說明差在哪、為什麼可以或不行。不要用表情符號。
+欄位：heard 是學生說的內容（打字時照抄）；fixed 是把學生的說法改成正確自然的版本（盡量保留他的說法，correct 時照抄）；explain 用繁體中文一兩句說明差在哪、為什麼可以或不行。
+reasons：學生的問題出在哪，可複選，correct 時給空陣列：vocab（單字用錯、想不到或漏掉單字）、grammar（文法、變化形、助詞、時態錯）、recall（句子結構組不出來、漏掉一大段）。
+weak_words：他用錯或漏掉的單字，寫參考答案裡的寫法（動詞寫原本在句子裡的形），最多 4 個，沒有就給空陣列。不要用表情符號。
 
-只回傳 JSON：{"heard": "...", "verdict": "correct", "fixed": "...", "explain": "..."}
+只回傳 JSON：{"heard": "...", "verdict": "correct", "fixed": "...", "explain": "...", "reasons": [], "weak_words": []}
 PROMPT;
         $parts = $audio ? [["inlineData" => ["mimeType" => $audio['mime'], "data" => $audio['data']]]] : [];
         $res = $this->callGeminiApi($prompt, $parts);
         if (!is_array($res) || empty($res['verdict'])) throw new Exception("AI 判斷失敗，請再試一次。");
         $v = in_array($res['verdict'], ['correct', 'ok', 'wrong'], true) ? $res['verdict'] : 'ok';
-        return ['heard' => trim((string)($res['heard'] ?? $said)), 'verdict' => $v, 'fixed' => trim((string)($res['fixed'] ?? '')), 'explain' => trim((string)($res['explain'] ?? ''))];
+        $reasons = $v === 'correct' ? [] : array_values(array_intersect(['vocab', 'grammar', 'recall'], (array)($res['reasons'] ?? [])));
+        $words = $v === 'correct' ? [] : array_slice(array_values(array_filter(array_map(fn($w) => mb_substr(trim((string)$w), 0, 40), (array)($res['weak_words'] ?? [])), 'strlen')), 0, 4);
+        if ($words && !in_array('vocab', $reasons, true)) $reasons[] = 'vocab';
+        return ['heard' => trim((string)($res['heard'] ?? $said)), 'verdict' => $v, 'fixed' => trim((string)($res['fixed'] ?? '')), 'explain' => trim((string)($res['explain'] ?? '')), 'reasons' => $reasons, 'weak_words' => $words];
     }
 
     // 聽解：各級數的長度與說話方式

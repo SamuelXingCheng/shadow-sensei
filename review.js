@@ -82,7 +82,11 @@ function setupOutputPanel() {
 function outputRate(kind) {
     if (cardState === 0) { cardState = 1; stopOutputClock(); updateUIState(); return; } // 還沒看答案就按：先翻面
     if (kind === 'wrong') return submitRating(1);
-    if (kind === 'ok') return finalizeRating(outSec !== null && outSec > outThr ? 2 : 3, [], []);
+    if (kind === 'ok') {
+        // 說對但 AI 說可以更自然：照秒數評分，AI 找到的問題和單字一樣記進弱點
+        const j = ojLast && ojLast.sid === AppConfig.sentences[currentIndex].id ? ojLast : null;
+        return finalizeRating(outSec !== null && outSec > outThr ? 2 : 3, j ? j.reasons : [], j ? j.words : []);
+    }
     const s = AppConfig.sentences[currentIndex];
     finalizeRating(4, [], []);
     postArchive('archive', s.id).then(res => {
@@ -90,8 +94,10 @@ function outputRate(kind) {
     }).catch(() => {});
 }
 // 我的說法不一樣：打字或錄音，請 AI 判斷（評分照樣用看答案時的秒數）
-let ojRecorder = null, ojChunks = [];
+let ojRecorder = null, ojChunks = [], ojLast = null; // ojLast：這張卡 AI 判斷的結果（卡在哪、哪些單字），評分時一起記進弱點
+const OJ_REASON_NAMES = { vocab: '單字', grammar: '文法', recall: '組句' };
 function resetJudge() {
+    ojLast = null;
     const t = document.getElementById('oj-text'), r = document.getElementById('oj-result');
     if (t) t.value = '';
     if (r) r.innerHTML = '';
@@ -113,7 +119,12 @@ async function sendJudge(fd) {
             <div><span class="m">你說的：</span>${esc(j.heard)}</div>
             ${j.fixed && j.fixed !== j.heard ? `<div><span class="m">改成：</span>${esc(j.fixed)}</div>` : ''}
             <div class="m">${esc(j.explain)}</div>`;
+        ojLast = { sid: s.id, verdict: j.verdict, reasons: j.reasons || [], words: j.weak_words || [] };
+        if (ojLast.reasons.length || ojLast.words.length) {
+            box.insertAdjacentHTML('beforeend', `<div class="m">評分時會記進弱點分析：${ojLast.reasons.map(r => OJ_REASON_NAMES[r] || r).join('、')}${ojLast.words.length ? '（' + esc(ojLast.words.join('、')) + '）' : ''}</div>`);
+        }
         markSuggestion(j.verdict === 'wrong' ? 1 : 2);
+        const ti = document.getElementById('oj-text'); if (ti) ti.blur(); // 判斷完 Enter／1 直接評分
     } catch (e) { box.innerHTML = `<span class="v wrong">${e.message}</span>`; }
 }
 function judgeOutput() {
@@ -820,6 +831,16 @@ function openReasonSheet(score) {
     });
     document.getElementById('reason-word-input').value = '';
     document.getElementById('reason-words').style.display = 'none';
+    // 輸出模式有 AI 判斷過：先幫忙勾好卡在哪和單字，可以再改
+    if (isOutput() && ojLast && ojLast.sid === s.id) {
+        ojLast.reasons.forEach(r => { const c = document.querySelector(`#reason-chips .reason-chip[data-r="${r}"]`); if (c) c.classList.add('on'); });
+        ojLast.words.forEach(w => {
+            let b = [...wordBox.children].find(x => x.dataset.word === w);
+            if (!b) { b = document.createElement('button'); b.type = 'button'; b.className = 'reason-chip'; b.dataset.word = w; b.innerText = w; b.onclick = () => b.classList.toggle('on'); wordBox.prepend(b); }
+            b.classList.add('on');
+        });
+        if (ojLast.reasons.includes('vocab')) document.getElementById('reason-words').style.display = 'block';
+    }
     document.getElementById('reason-backdrop').style.display = 'flex';
 }
 
