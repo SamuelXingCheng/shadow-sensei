@@ -133,7 +133,7 @@ function lsHints(PDO $pdo, $lang, $userId, $level) {
         $grammar = $st->fetchAll(PDO::FETCH_COLUMN);
     } catch (Exception $e) {}
     if (lsReady($pdo)) {
-        $st = $pdo->prepare("SELECT DISTINCT scene FROM listening_items WHERE user_id = ? AND target_lang = ? AND scene IS NOT NULL ORDER BY id DESC LIMIT 30");
+        $st = $pdo->prepare("SELECT scene FROM listening_items WHERE user_id = ? AND target_lang = ? AND scene IS NOT NULL AND scene <> '' GROUP BY scene ORDER BY MAX(id) DESC LIMIT 30");
         $st->execute([$userId, $lang]);
         $scenes = $st->fetchAll(PDO::FETCH_COLUMN);
     }
