@@ -173,7 +173,7 @@
         .btn-good { background-color: var(--btn-good); }
         .btn-easy { background-color: var(--btn-easy); }
         .skip-panel { margin-top: 12px; display: flex; justify-content: center; flex-wrap: wrap; gap: 4px; }
-        .archive-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #172b4d; color: #fff; padding: 10px 16px; border-radius: 6px; font-size: 0.9rem; display: none; align-items: center; gap: 12px; z-index: 9000; box-shadow: 0 4px 12px rgba(0,0,0,0.3); max-width: calc(100% - 32px); }
+        .archive-toast { position: fixed; left: 50%; top: 16px; transform: translateX(-50%); background: #172b4d; color: #fff; padding: 10px 16px; border-radius: 6px; font-size: 0.9rem; display: none; align-items: center; gap: 12px; z-index: 9000; box-shadow: 0 4px 12px rgba(0,0,0,0.3); max-width: calc(100% - 32px); }
         .archive-toast button { background: transparent; border: 1px solid #fff; color: #fff; border-radius: 4px; padding: 4px 10px; font-weight: 600; cursor: pointer; flex-shrink: 0; }
         .reason-backdrop { display: none; position: fixed; inset: 0; background: rgba(9, 30, 66, 0.45); z-index: 9500; align-items: flex-end; justify-content: center; }
         .reason-sheet { background: var(--card-bg); width: 100%; max-width: 560px; border-radius: 12px 12px 0 0; padding: 18px 16px 22px; box-sizing: border-box; box-shadow: 0 -4px 16px rgba(0,0,0,0.2); max-height: 85vh; overflow-y: auto; }

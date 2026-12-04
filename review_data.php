@@ -329,7 +329,10 @@ if ($currentMode === 'listening') {
     // 口說模式：只抓取一般母句，取消聽力門檻，新卡片可直接練習
     $prereqSql = " AND s.is_drill = 0 "; 
 } elseif ($currentMode === 'output') {
-    $prereqSql = " AND s.is_drill = 0 AND EXISTS (SELECT 1 FROM user_progress up_req WHERE up_req.sentence_id = s.id AND up_req.review_mode = 'speaking' AND up_req.ease_factor >= 2.3 AND up_req.user_id = " . CURRENT_USER_ID . ") ";
+    // 輸出模式：口說最近練穩了才出（複習間隔已到 3 天以上，按困難會歸零），或口說按過「太簡單」封存
+    $uidO = (int)CURRENT_USER_ID;
+    $prereqSql = " AND s.is_drill = 0 AND (EXISTS (SELECT 1 FROM user_progress up_req WHERE up_req.sentence_id = s.id AND up_req.review_mode = 'speaking' AND up_req.interval_days >= 3 AND up_req.user_id = {$uidO})"
+        . " OR EXISTS (SELECT 1 FROM sentence_archives sa_req WHERE sa_req.sentence_id = s.id AND sa_req.review_mode = 'speaking' AND sa_req.user_id = {$uidO})) ";
 } elseif ($currentMode === 'fsi') {
     // FSI模式：這裡是變形題的唯一主場，只抓取變形題
     $prereqSql = " AND s.is_drill = 1 ";
