@@ -109,9 +109,15 @@ $stmtWl->execute([CURRENT_LANG]);
 $waitlistCount = $stmtWl->fetchColumn();
 
 // 支援 4 種核心學習模式
-$currentMode = $_GET['mode'] ?? 'listening'; 
-if (!in_array($currentMode, ['speaking', 'listening', 'output', 'fsi'])) {
-    $currentMode = 'listening';
+// 聽力模式已改成「連續聽」(listen.php)：舊連結轉過去，預設改成口說
+if (($_GET['mode'] ?? '') === 'listening' && $_SERVER['REQUEST_METHOD'] === 'GET') {
+    $lid = (int)($_GET['lesson_id'] ?? 0);
+    header('Location: listen.php' . ($lid ? '?lesson_id=' . $lid : ''));
+    exit;
+}
+$currentMode = $_GET['mode'] ?? 'speaking';
+if (!in_array($currentMode, ['speaking', 'output', 'fsi'])) {
+    $currentMode = 'speaking';
 }
 $modeNameTw = ($currentMode === 'listening') ? '聽力' : (($currentMode === 'speaking') ? '口說' : (($currentMode === 'output') ? '輸出' : 'FSI'));
 
