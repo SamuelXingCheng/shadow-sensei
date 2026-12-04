@@ -42,7 +42,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $pdo->prepare("UPDATE lesson_grammar SET level = ? WHERE id = ?")->execute([$lv ?: null, (int)($_POST['id'] ?? 0)]);
             echo json_encode(['success' => true]);
         } elseif ($action === 'diagnose') {
-            $a = anCompute($pdo, CURRENT_LANG, CURRENT_USER_ID);
+            $a = anCompute($pdo, CURRENT_LANG, CURRENT_USER_ID, true);
             $st = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND user_id = ?");
             $st->execute([CURRENT_LANG, CURRENT_USER_ID]);
             $total = (int)$st->fetchColumn();
@@ -67,7 +67,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     exit;
 }
 
-$a = anCompute($pdo, CURRENT_LANG, CURRENT_USER_ID);
+$a = anCompute($pdo, CURRENT_LANG, CURRENT_USER_ID, true);
 $levels = $a['levels'];
 $est = $a['estimate'];
 
@@ -279,6 +279,44 @@ $lessonRows = $s->fetchAll();
         <?php endif; ?>
     </div>
 
+    <!-- 2b. 單字掌握 -->
+    <?php $V = $a['vocab'] ?? null; if ($V): $vt = $V['totals']; ?>
+    <div class="card">
+        <h2>單字掌握 <small>課本資料庫裡的單字，含這個字的句子有 <?= AN_PATTERN_MIN_MASTERED ?> 句掌握就算會</small></h2>
+        <?php if (!$vt['total'] && !$vt['noSentence']): ?>
+            <div class="empty">課本資料庫還沒有單字。先到課本資料庫上傳單字頁。</div>
+        <?php else: ?>
+            <?php if ($vt['noSentence']): ?>
+                <div class="notice"><span><?= (int)$vt['noSentence'] ?> 個單字還沒有練習句，不算進下面的比例。</span><a class="btn" href="library_check.php">去句庫健檢補句 →</a></div>
+            <?php endif; ?>
+            <div class="lv-legend"><span><i class="c-mastered"></i>掌握</span><span><i class="c-learning"></i>學習中</span><span><i style="background: var(--light-bg-1);"></i>還沒練</span></div>
+            <div class="lv-row head"><span></span><?php foreach (AN_MODES as $name): ?><span><?= $name ?></span><?php endforeach; ?></div>
+            <?php
+            $vRows = ['__all' => ['total' => $vt['total'], 'modes' => []]];
+            foreach (AN_MODES as $m => $_) {
+                $vRows['__all']['modes'][$m]['mastered'] = $vt['modes'][$m] ?? 0;
+                $vRows['__all']['modes'][$m]['learning'] = array_sum(array_map(fn($b) => $b['modes'][$m]['learning'] ?? 0, $V['byLesson']));
+            }
+            foreach ($V['byLesson'] as $lid => $b) if (!empty($b['total'])) $vRows[$lid] = $b;
+            $vi = 0;
+            foreach ($vRows as $lid => $b): $vi++; ?>
+                <?php if ($vi === 2): ?><details class="pat"><summary>看每一課</summary><?php endif; ?>
+                <div class="lv-row">
+                    <div class="lv-name"><?= $lid === '__all' ? '全部' : $h($a['lessons'][$lid] ?? '') ?><small><?= (int)$b['total'] ?> 個單字</small></div>
+                    <?php foreach (AN_MODES as $m => $name):
+                        $mm = $b['modes'][$m]['mastered'] ?? 0; $ml = $b['modes'][$m]['learning'] ?? 0; ?>
+                        <div class="lv-cell" title="<?= $name ?>：掌握 <?= $mm ?>、學習中 <?= $ml ?>、還沒練 <?= $b['total'] - $mm - $ml ?>">
+                            <div class="bar"><?php if ($mm): ?><b class="c-mastered" style="width: <?= $mm / $b['total'] * 100 ?>%"></b><?php endif; ?><?php if ($ml): ?><b class="c-learning" style="width: <?= $ml / $b['total'] * 100 ?>%"></b><?php endif; ?></div>
+                            <span class="mlabel"><?= $name ?></span><strong><?= $pct($mm, $b['total']) ?>%</strong> 掌握<?= $ml ? "・{$ml} 個學習中" : '' ?>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+            <?php endforeach; ?>
+            <?php if ($vi >= 2): ?></details><?php endif; ?>
+        <?php endif; ?>
+    </div>
+    <?php endif; ?>
+
     <!-- 3. 各模式 -->
     <div class="card">
         <h2>各模式掌握的句子 <small>共 <?= (int)$a['totalSentences'] ?> 句</small></h2>
@@ -321,6 +359,29 @@ $lessonRows = $s->fetchAll();
             </div>
         <?php endif; ?>
     </div>
+
+    <?php if (!empty($a['vocab'])): ?>
+    <div class="card">
+        <h2>比較弱的單字 <small>自己標不熟的次數，以及含這個字的句子困難或勉強的比例</small></h2>
+        <?php if (!$a['vocab']['weak']): ?><div class="empty">最近 30 天沒有特別弱的課本單字。按「困難／勉強」時在卡在哪點選不熟的單字，這裡就會累積。</div><?php endif; ?>
+        <?php foreach ($a['vocab']['weak'] as $w): ?>
+            <div class="weak-item">
+                <div class="wi-main">
+                    <div class="wi-title"><?= $h($w['word']) ?><?php if ($w['reading'] && $w['reading'] !== $w['word']): ?> <span class="muted" style="font-weight: 400;"><?= $h($w['reading']) ?></span><?php endif; ?><?php if ($w['n']): ?><span class="rate"><?= $pct($w['hard'], $w['n']) ?>%</span><?php endif; ?></div>
+                    <div class="wi-sub"><?= $h(implode('・', array_filter([$w['meaning'], $w['title'], $w['marks'] ? "標不熟 {$w['marks']} 次" : '', $w['n'] ? "含這個字的句子 {$w['n']} 次中 {$w['hard']} 次困難或勉強" : '', "{$w['sentences']} 句練習句"]))) ?></div>
+                </div>
+                <form class="fill-form" method="post" action="dashboard.php" onsubmit="return fillWord(this)">
+                    <input type="hidden" name="word" value="<?= $h($w['word']) ?>">
+                    <input type="hidden" name="meaning" value="<?= $h($w['meaning']) ?>">
+                    <select name="return_lesson">
+                        <?php foreach ($lessonRows as $lr): ?><option value="<?= $lr['id'] ?>" <?= (int)$lr['id'] === $w['lesson'] ? 'selected' : '' ?>><?= $h(($lr['book'] ? $lr['book'] . '・' : '') . $lr['title']) ?></option><?php endforeach; ?>
+                    </select>
+                    <button class="btn" type="submit">補 6 句</button>
+                </form>
+            </div>
+        <?php endforeach; ?>
+    </div>
+    <?php endif; ?>
 
     <div class="two">
         <div class="card">
@@ -436,6 +497,17 @@ function fillPattern(form) {
     add('plan_pattern[]', form.pattern.value);
     add('plan_count[]', 6);
     add('custom_prompt', '目的：這個句型最近常答錯，需要更多練習。句子要短、日常、好跟讀，用不同的情境和動詞。' + (form.meaning.value ? '\n句型意思：' + form.meaning.value : ''));
+    return true;
+}
+
+function fillWord(form) {
+    const add = (n, v) => { const i = document.createElement('input'); i.type = 'hidden'; i.name = n; i.value = v; form.appendChild(i); };
+    add('action', 'textbook_combo');
+    add('lesson_context', form.return_lesson.selectedOptions[0].text);
+    add('return_to', 'analysis');
+    add('generate_count', 6);
+    add('vocab_words[]', form.word.value);
+    add('custom_prompt', '目的：「' + form.word.value + '」這個單字最近常卡住，需要更多練習。每一句都要用到這個字（可以變化），句子要短、日常、好跟讀，情境和句型都不一樣。' + (form.meaning.value ? '\n意思：' + form.meaning.value : ''));
     return true;
 }
 

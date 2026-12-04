@@ -45,7 +45,7 @@ function anColumnExists(PDO $pdo, $table, $col) {
 /**
  * 算出弱點分析頁要的所有數據
  */
-function anCompute(PDO $pdo, $lang, $userId) {
+function anCompute(PDO $pdo, $lang, $userId, $withVocab = false) {
     $out = [
         'levels' => anLevels($lang),
         'hasLevel' => anColumnExists($pdo, 'lesson_grammar', 'level'),
@@ -54,12 +54,16 @@ function anCompute(PDO $pdo, $lang, $userId) {
     ];
 
     // 句子（同語言）
-    $s = $pdo->prepare("SELECT id, lesson_id, jp_plain FROM sentences WHERE target_lang = ?");
+    $s = $pdo->prepare("SELECT id, lesson_id, jp_plain, jp_html FROM sentences WHERE target_lang = ?");
     $s->execute([$lang]);
     $sentences = [];
     $byLesson = [];
     foreach ($s->fetchAll() as $r) {
         $sentences[(int)$r['id']] = ['lesson' => (int)$r['lesson_id'], 'text' => lcNormalize($r['jp_plain'])];
+        if ($withVocab) {
+            $sentences[(int)$r['id']]['raw'] = trim((string)$r['jp_plain']);
+            $sentences[(int)$r['id']]['kana'] = lcKanaText($r['jp_html'], $r['jp_plain']);
+        }
         $byLesson[(int)$r['lesson_id']][] = (int)$r['id'];
     }
 
@@ -140,12 +144,70 @@ function anCompute(PDO $pdo, $lang, $userId) {
     $out['untagged'] = $untagged;
     $out['estimate'] = anEstimate($byLevel, $out['levels']);
 
+    // 單字掌握（只有弱點分析頁要，智能複習不算，省時間）
+    $sentVocab = [];
+    $vocabRows = [];
+    if ($withVocab) {
+        try {
+            foreach ($pdo->query("SELECT sentence_id, word, lesson_vocab_id FROM sentence_vocab_tags")->fetchAll() as $t) {
+                $sid = (int)$t['sentence_id'];
+                if (!isset($sentences[$sid])) continue;
+                if (strpos($t['word'], '__checked__:') === 0) { $sentences[$sid]['checked'][] = (int)substr($t['word'], 12); continue; }
+                $sentences[$sid]['tags'][] = ['word' => $t['word'], 'vid' => $t['lesson_vocab_id'] !== null ? (int)$t['lesson_vocab_id'] : null];
+            }
+        } catch (PDOException $e) {}
+        $s = $pdo->prepare("SELECT v.* FROM lesson_vocab v JOIN lessons l ON l.id = v.lesson_id WHERE l.target_lang = ? AND l.textbook_id IS NOT NULL ORDER BY v.lesson_id, v.sort_order, v.id");
+        $s->execute([$lang]);
+        $vocab = [];
+        $vByLesson = [];
+        foreach ($s->fetchAll() as $v) {
+            $v['keys'] = lcVocabKeys($v);
+            $v['rkeys'] = lcReadingKeys($v);
+            $vocabRows[] = $v;
+            $ids = [];
+            foreach ($sentences as $sid => $st) {
+                if (lcHasVocab(['text' => $st['raw'], 'kana' => $st['kana'], 'tags' => $st['tags'] ?? [], 'checked' => $st['checked'] ?? []], $v)) $ids[] = $sid;
+            }
+            $w = ['id' => (int)$v['id'], 'lesson' => (int)$v['lesson_id'], 'word' => $v['word'], 'reading' => (string)$v['reading'], 'meaning' => (string)$v['meaning'],
+                  'sentences' => count($ids), 'mastered' => [], 'learning' => []];
+            foreach (AN_MODES as $m => $_) {
+                $mat = 0; $seen = 0;
+                foreach ($ids as $sid) {
+                    if (!isset($prog[$sid][$m])) continue;
+                    $seen++;
+                    if ($prog[$sid][$m] >= AN_MATURE_DAYS) $mat++;
+                }
+                $need = min(AN_PATTERN_MIN_MASTERED, count($ids));
+                $w['mastered'][$m] = $need > 0 && $mat >= $need;
+                $w['learning'][$m] = !$w['mastered'][$m] && $seen > 0;
+            }
+            $vocab[$w['id']] = $w;
+            foreach ($ids as $sid) $sentVocab[$sid][] = $w['id'];
+            $b = &$vByLesson[$w['lesson']];
+            $b['words'] = ($b['words'] ?? 0) + 1;
+            if (!$w['sentences']) { $b['noSentence'] = ($b['noSentence'] ?? 0) + 1; unset($b); continue; }
+            $b['total'] = ($b['total'] ?? 0) + 1;
+            foreach (AN_MODES as $m => $_) {
+                $b['modes'][$m]['mastered'] = ($b['modes'][$m]['mastered'] ?? 0) + ($w['mastered'][$m] ? 1 : 0);
+                $b['modes'][$m]['learning'] = ($b['modes'][$m]['learning'] ?? 0) + ($w['learning'][$m] ? 1 : 0);
+            }
+            unset($b);
+        }
+        $totals = ['total' => 0, 'noSentence' => 0, 'modes' => []];
+        foreach ($vByLesson as $b) {
+            $totals['total'] += $b['total'] ?? 0;
+            $totals['noSentence'] += $b['noSentence'] ?? 0;
+            foreach (AN_MODES as $m => $_) $totals['modes'][$m] = ($totals['modes'][$m] ?? 0) + ($b['modes'][$m]['mastered'] ?? 0);
+        }
+        $out['vocab'] = ['words' => $vocab, 'byLesson' => $vByLesson, 'totals' => $totals, 'weak' => []];
+    }
+
     // 最近 30 天評分
     $out['recent'] = ['modes' => [], 'reasons' => [], 'words' => [], 'lessons' => [], 'patterns' => [], 'total' => 0];
     if ($out['hasLogs']) {
         $s = $pdo->prepare("SELECT r.sentence_id, r.review_mode, r.score, r.reasons, r.weak_words FROM review_logs r JOIN sentences s ON s.id = r.sentence_id WHERE r.user_id = ? AND s.target_lang = ? AND r.created_at >= NOW() - INTERVAL 30 DAY AND r.is_relearn = 0");
         $s->execute([$userId, $lang]);
-        $modes = []; $reasons = []; $words = []; $lessonStat = []; $patStat = [];
+        $modes = []; $reasons = []; $words = []; $lessonStat = []; $patStat = []; $vocabStat = []; $wordToVid = [];
         foreach ($s->fetchAll() as $r) {
             $out['recent']['total']++;
             $m = $r['review_mode'];
@@ -156,14 +218,26 @@ function anCompute(PDO $pdo, $lang, $userId) {
             foreach (array_filter(explode(',', (string)$r['reasons'])) as $rs) {
                 $reasons[$rs][$m] = ($reasons[$rs][$m] ?? 0) + 1;
             }
+            $sid = (int)$r['sentence_id'];
             foreach (array_filter(array_map('trim', explode('、', (string)$r['weak_words']))) as $w) {
                 $words[$w] = ($words[$w] ?? 0) + 1;
+                if ($vocabRows) {
+                    // 標記的單字對到課本單字：先找這句用到的課本單字，再找全部
+                    if (!array_key_exists($w, $wordToVid)) {
+                        $cand = array_values(array_filter($vocabRows, fn($v) => in_array((int)$v['id'], $sentVocab[$sid] ?? [], true)));
+                        $wordToVid[$w] = lcResolveVocabId($w, $cand) ?? lcResolveVocabId($w, $vocabRows);
+                    }
+                    if ($wordToVid[$w]) $vocabStat[$wordToVid[$w]]['marks'] = ($vocabStat[$wordToVid[$w]]['marks'] ?? 0) + 1;
+                }
             }
-            $sid = (int)$r['sentence_id'];
             $lid = $sentences[$sid]['lesson'] ?? 0;
             $lessonStat[$lid]['n'] = ($lessonStat[$lid]['n'] ?? 0) + 1;
             $lessonStat[$lid]['hard'] = ($lessonStat[$lid]['hard'] ?? 0) + ($hard ? 1 : 0);
             $lessonStat[$lid]['modes'][$m] = ($lessonStat[$lid]['modes'][$m] ?? 0) + ($hard ? 1 : 0);
+            foreach ($sentVocab[$sid] ?? [] as $vid) {
+                $vocabStat[$vid]['n'] = ($vocabStat[$vid]['n'] ?? 0) + 1;
+                $vocabStat[$vid]['hard'] = ($vocabStat[$vid]['hard'] ?? 0) + ($hard ? 1 : 0);
+            }
             foreach ($sentPatterns[$sid] ?? [] as $pid) {
                 $patStat[$pid]['n'] = ($patStat[$pid]['n'] ?? 0) + 1;
                 $patStat[$pid]['hard'] = ($patStat[$pid]['hard'] ?? 0) + ($hard ? 1 : 0);
@@ -174,6 +248,19 @@ function anCompute(PDO $pdo, $lang, $userId) {
         $out['recent']['reasons'] = $reasons;
         arsort($words);
         $out['recent']['words'] = array_slice($words, 0, 15, true);
+
+        // 比較弱的單字：自己標不熟 ≥2 次，或含這個字的句子 ≥3 次評分裡有 40% 以上困難／勉強
+        if (!empty($out['vocab'])) {
+            $wv = [];
+            foreach ($vocabStat as $vid => $st) {
+                $marks = $st['marks'] ?? 0; $n = $st['n'] ?? 0; $hardN = $st['hard'] ?? 0;
+                if ($marks < 2 && !($n >= 3 && $hardN / $n >= 0.4)) continue;
+                $w = $out['vocab']['words'][$vid];
+                $wv[] = $w + ['marks' => $marks, 'n' => $n, 'hard' => $hardN, 'rate' => $n ? $hardN / $n : 0, 'score' => $marks * 2 + $hardN, 'title' => $lessons[$w['lesson']] ?? ''];
+            }
+            usort($wv, fn($a, $b) => $b['score'] - $a['score']);
+            $out['vocab']['weak'] = array_slice($wv, 0, 12);
+        }
 
         $wl = [];
         foreach ($lessonStat as $lid => $st) {
@@ -250,6 +337,16 @@ function anDataText(array $a, array $extra = []) {
         $parts = [];
         foreach (AN_MODES as $m => $name) $parts[] = "{$name} " . ($b['modes'][$m]['mastered'] ?? 0) . '/' . $b['total'];
         $lines[] = "{$lv}：" . implode('，', $parts) . ($b['noSentence'] ? "（另有 {$b['noSentence']} 個句型還沒有練習句）" : '');
+    }
+    if (!empty($a['vocab'])) {
+        $t = $a['vocab']['totals'];
+        $parts = [];
+        foreach (AN_MODES as $m => $name) $parts[] = "{$name} " . ($t['modes'][$m] ?? 0) . '/' . $t['total'];
+        $lines[] = '';
+        $lines[] = '【課本單字掌握】' . implode('，', $parts) . ($t['noSentence'] ? "（另有 {$t['noSentence']} 個單字還沒有練習句）" : '');
+        foreach ($a['vocab']['weak'] as $w) {
+            $lines[] = "比較弱的單字：{$w['word']}（{$w['meaning']}），自己標不熟 {$w['marks']} 次，含這個字的句子 {$w['n']} 次評分中 {$w['hard']} 次困難或勉強";
+        }
     }
     $lines[] = '';
     $lines[] = '【最近 30 天評分】共 ' . $a['recent']['total'] . ' 次';
