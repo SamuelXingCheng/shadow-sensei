@@ -132,9 +132,18 @@ async function sendJudge(fd) {
         const ti = document.getElementById('oj-text'); if (ti) ti.blur(); // 判斷完 Enter／1 直接評分
     } catch (e) { box.innerHTML = `<span class="v wrong">${e.message}</span>`; }
 }
+// 還沒看答案就送判斷：先停表（秒數算到開口或開始打字為止）再翻面
+function ojFlipIfFront() {
+    if (cardState !== 0) return;
+    if (!isTracking) startTimer();
+    if (outSec === null) stopOutputClock();
+    cardState = 1; playAudio(1.0); updateUIState();
+}
+function ojTyping() { if (isOutput() && cardState === 0 && outSec === null) { if (!isTracking) startTimer(); stopOutputClock(); } }
 function judgeOutput() {
     const t = document.getElementById('oj-text').value.trim();
     if (!t) { document.getElementById('oj-text').focus(); return; }
+    ojFlipIfFront();
     const fd = new FormData(); fd.append('said', t); sendJudge(fd);
 }
 async function judgeRecord() {
@@ -147,12 +156,14 @@ async function judgeRecord() {
         ojRecorder.onstop = () => {
             stream.getTracks().forEach(t => t.stop());
             btn.innerText = '錄音判斷'; btn.classList.remove('recording');
+            ojFlipIfFront();
             const mime = ojRecorder.mimeType || 'audio/webm';
             const fd = new FormData();
             fd.append('audio', new Blob(ojChunks, { type: mime }), 'said');
             fd.append('audio_mime', mime);
             sendJudge(fd);
         };
+        if (isOutput() && cardState === 0 && outSec === null) { if (!isTracking) startTimer(); stopOutputClock(); } // 秒數算到開口
         ojRecorder.start(); btn.innerText = '說完按這裡'; btn.classList.add('recording');
     } catch (e) { alert('麥克風存取失敗。'); }
 }
@@ -666,7 +677,8 @@ function updateUIState() {
         const c = curItem(s);
         const orig = document.getElementById('out-orig');
         if (orig) orig.style.display = 'none';
-        if (cardState === 0) { const judge = document.getElementById('out-judge'); if (judge) judge.style.display = 'none'; }
+        // 錄音判斷一開始就顯示：可以先說（或打）再看答案
+        { const judge = document.getElementById('out-judge'); if (judge) judge.style.display = 'block'; }
 
         if (cardState === 0) {
             // 階段一：純中文極限檢索（有 AI 換情境的題目就用新題）

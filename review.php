@@ -577,7 +577,7 @@
             <div class="out-timer" id="out-timer"></div>
             <div class="out-judge" id="out-judge" onclick="event.stopPropagation()">
                 <div class="oj-row">
-                    <input type="text" id="oj-text" placeholder="我的說法不一樣：打出來給 AI 判斷" onkeydown="if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); judgeOutput(); }">
+                    <input type="text" id="oj-text" placeholder="打出你的說法給 AI 判斷" oninput="ojTyping()" onkeydown="if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); judgeOutput(); }">
                     <button type="button" class="oj-btn" onclick="judgeOutput()">判斷</button>
                     <button type="button" class="oj-btn" id="oj-rec" onclick="judgeRecord()">錄音判斷</button>
                 </div>
