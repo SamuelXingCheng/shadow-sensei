@@ -904,27 +904,75 @@ PROMPT;
      * 一段話口說：出一個題目（$type 題型代號，$desc 題型說明，$avoid 最近出過的題目標題，$level 目標等級）
      * 回傳 ['title', 'prompt', 'points' => [...], 'prompt_tw']
      */
+    // 一段話口說各等級要用到的表達與題目範圍（日文用 JLPT，英文用 CEFR）
+    private function speechLevelSpec($level) {
+        $spec = [
+            'N5' => '只用最基本的：です／ます（現在、過去、否定）、〜が好きです、〜があります／います、〜たいです、〜に行きます、は／が／を／に／で 等基本助詞、N5 單字。題目只能是自己身邊的事（自我介紹、家人、一天的作息、喜歡的食物、週末做了什麼、住的地方）。講 3 到 5 句短句就夠。',
+            'N4' => '可以用：て形連接動作、〜から（理由）、〜たことがあります、〜と思います、〜より〜のほうが、〜つもりです、〜たり〜たり、N4 單字。題目是生活經驗、計畫、簡單的喜好和理由（旅行、打工、學校生活、日本和台灣的不同）。講 5 到 8 句。',
+            'N3' => '可以用：〜ために、〜ようにしています、〜し〜し、〜ば／〜たら、〜そうです、〜ばかり、〜ことにしました、N3 單字。題目是日常意見和經驗說明（生活習慣、學習方法、選擇的理由），要有理由和一個例子。',
+            'N2' => '要用到說明理由、舉例、比較、讓步（〜ものの、〜とはいえ）、下結論（〜というわけです）等 N2 表達，題目可以是學校、研究或社會議題。',
+            'N1' => '要用到抽象、正式、學術的表達（〜に関して、〜を踏まえて、〜と言わざるを得ない），題目可以是研究或社會議題，要有清楚的論證。',
+            'A2' => '只用簡單句和常見連接詞（and、but、because），現在式、過去式、will。題目是自己身邊的事（家人、作息、喜歡的東西、上週做了什麼）。講 4 到 6 句。',
+        ];
+        return $spec[$level] ?? "需要用到 {$level} 程度的表達（說明理由、舉例、比較、讓步、下結論），題目可以跟生活、學校、研究或社會議題有關。";
+    }
+
+    // 低程度（N5、N4、A2）題目、提示用最簡單的說法，並附開頭可以用的句型
+    private function speechIsLow($level) { return in_array($level, ['N5', 'N4', 'A2'], true); }
+
+    // 只留振假名標籤
+    private function rubyOnly($v, $plain) {
+        $v = trim((string)$v);
+        if ($v === '' || strip_tags($v) === '' || stripos($v, '<ruby') === false) return htmlspecialchars((string)$plain, ENT_QUOTES, 'UTF-8');
+        $v = strip_tags($v, '<ruby><rt>');
+        return mb_substr(preg_replace('/<(ruby|rt)\b[^>]*>/i', '<$1>', $v), 0, 2000);
+    }
+
     public function generateSpeechTopic($type, $desc, array $avoid, $level) {
         if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
         $L = $this->libLang();
         $avoidText = $avoid ? implode('、', $avoid) : '（無）';
+        $scale = $L['en'] ? "CEFR {$level}" : "JLPT {$level}";
+        $spec = $this->speechLevelSpec($level);
+        $low = $this->speechIsLow($level);
+        $length = $low ? '講 30 秒到 1 分鐘' : '講 1 到 2 分鐘';
+        $ruby = $L['en'] ? '' : "\n- prompt_html、starters 的 html：日文所有漢字逐字用 <ruby>漢<rt>かん</rt></ruby> 標平假名（一個漢字一個 ruby）。英文不用。";
+        $starterRule = $low
+            ? "- starters：給 3 到 4 個這題開口就能用的句型或句子開頭（{$L['name']}，例如「わたしは〜が好きです」「週末は〜ました」），tw 是中文意思，html 是加振假名的版本。"
+            : "- starters：給 2 到 3 個這題用得到、這個程度的表達（{$L['name']}），tw 是中文意思與用法，html 是加振假名的版本。";
         $prompt = <<<PROMPT
-你是{$L['name']}口說考官。學生是在日本念書的台灣學生，平常要用{$L['name']}跟人溝通，也要做學術報告。目標等級是 CEFR {$level}。
-請出一個「講 1 到 2 分鐘」的口說題目，題型：{$desc}
-- 題目要具體、跟生活、學校、研究或社會議題有關，讓學生有東西可講，而且需要用到 {$level} 程度的表達（說明理由、舉例、比較、讓步、下結論）。
+你是{$L['name']}口說老師。學生是在日本念書的台灣學生，目標等級是 {$scale}。
+請出一個「{$length}」的口說題目，題型：{$desc}
+【這個等級】{$spec}
+- 題型對這個等級太難時，改成這個等級做得到的版本（例如「表達立場」變成「喜歡還是不喜歡、為什麼」，「比較」變成「A 和 B 哪個好、為什麼」）。
+- 題目和提示只能用這個等級學過的單字和句型，學生要看得懂。
 - 不要跟這些最近出過的題目重複：{$avoidText}
-- points 是 3 個提示，告訴學生可以講哪些面向（用{$L['name']}，每個不超過 12 個字）。
-- prompt 用{$L['name']}寫，1 到 3 句；prompt_tw 是繁體中文翻譯。title 是 3 到 8 個字的簡短標題（{$L['name']}）。不要用表情符號。
+- points 是 3 個提示，告訴學生可以講哪些內容（用{$L['name']}，每個不超過 12 個字），points_tw 是對應的繁體中文。
+- prompt 用{$L['name']}寫，1 到 3 句；prompt_tw 是繁體中文翻譯。title 是 3 到 8 個字的簡短標題（{$L['name']}）。
+{$starterRule}{$ruby}
+- 不要用表情符號。
 
-只回傳 JSON：{"title": "...", "prompt": "...", "points": ["...", "...", "..."], "prompt_tw": "..."}
+只回傳 JSON：{"title": "...", "prompt": "...", "prompt_html": "...", "points": ["...", "...", "..."], "points_tw": ["...", "...", "..."], "prompt_tw": "...", "starters": [{"text": "...", "html": "...", "tw": "..."}]}
 PROMPT;
         $res = $this->callGeminiApi($prompt);
         if (!is_array($res) || empty($res['prompt'])) throw new Exception("AI 出題失敗，請再試一次。");
+        $prompt = mb_substr(trim((string)$res['prompt']), 0, 600);
+        $starters = [];
+        foreach ((array)($res['starters'] ?? []) as $x) {
+            if (!is_array($x) || trim((string)($x['text'] ?? '')) === '') continue;
+            $t = mb_substr(trim((string)$x['text']), 0, 120);
+            $starters[] = ['text' => $t, 'html' => $L['en'] ? htmlspecialchars($t, ENT_QUOTES, 'UTF-8') : $this->rubyOnly($x['html'] ?? '', $t), 'tw' => mb_substr(trim((string)($x['tw'] ?? '')), 0, 120)];
+            if (count($starters) >= 4) break;
+        }
+        $clean = fn($arr) => array_slice(array_values(array_filter(array_map(fn($p) => mb_substr(trim((string)$p), 0, 80), (array)$arr), 'strlen')), 0, 4);
         return [
             'title' => mb_substr(trim((string)($res['title'] ?? '')), 0, 80),
-            'prompt' => mb_substr(trim((string)$res['prompt']), 0, 600),
-            'points' => array_slice(array_values(array_filter(array_map(fn($p) => mb_substr(trim((string)$p), 0, 80), (array)($res['points'] ?? [])), 'strlen')), 0, 4),
+            'prompt' => $prompt,
+            'prompt_html' => $L['en'] ? '' : $this->rubyOnly($res['prompt_html'] ?? '', $prompt),
+            'points' => $clean($res['points'] ?? []),
+            'points_tw' => $clean($res['points_tw'] ?? []),
             'prompt_tw' => mb_substr(trim((string)($res['prompt_tw'] ?? '')), 0, 400),
+            'starters' => $starters,
         ];
     }
 
@@ -936,11 +984,17 @@ PROMPT;
         if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
         $L = $this->libLang();
         $points = implode(' / ', $topic['points'] ?? []);
+        $spec = $this->speechLevelSpec($level);
+        $scaleName = $L['en'] ? ' CEFR 口說標準' : ' JLPT 等級（N5 到 N1）對應的口說程度';
+        $scaleList = $L['en'] ? 'A1、A2、B1、B2、C1、C2' : 'N5、N4、N3、N2、N1（還不到 N5 就給 N5 並在 focus 說明）';
+        $plusEx = $L['en'] ? 'B2+' : 'N4+';
+        $strict = $L['en'] ? '只有用字精準、句型多變、很少錯誤、流暢自然、組織清楚才算 C1。' : '依學生實際用出來的句型和單字判斷，例如只會用ます形和基本助詞是 N5，會用て形、から、たことがある並且大致正確是 N4。';
         $langRule = $L['en']
             ? "- 英文欄位不要用任何 HTML 標籤，html 欄位跟 fix 一樣放純文字。"
             : "- 日文的 html 欄位：所有漢字逐字用 <ruby>漢<rt>かん</rt></ruby> 標平假名（一個漢字一個 ruby），其他欄位放純文字不加標籤。\n- 日文特別注意：敬體常體混用、助詞（は／が、に／で、を）、動詞變化、自然的語序，發音注意長音、促音、拗音、ん、高低音調。\n- 逐字稿用假名漢字照聽到的寫，聽不清楚的字用（？）。";
         $prompt = <<<PROMPT
-你是嚴格但友善的{$L['name']}口說老師，用 CEFR 口說標準評分。學生是{$L['learner']}，這次目標是 {$level}。附上的錄音是學生針對下面題目講的一段話（約 {$sec} 秒）。
+你是嚴格但友善的{$L['name']}口說老師，用{$scaleName}評分。學生是{$L['learner']}，這次目標是 {$level}。
+【這個等級】{$spec}附上的錄音是學生針對下面題目講的一段話（約 {$sec} 秒）。
 題目：{$topic['prompt']}
 提示：{$points}
 
@@ -951,8 +1005,8 @@ PROMPT;
 
 請直接聽錄音評分（發音、語調、停頓、流暢度都要從聲音判斷，不要只看內容）：
 1. transcript：把學生說的話原樣聽寫下來，說錯、重複、口頭禪（um、uh、えーと）也照實寫，不要幫他修正。
-2. overall：整體 CEFR 等級（A1、A2、B1、B2、C1、C2，可以加 + 表示接近上一級，例如 B2+）。要嚴格：只有用字精準、句型多變、很少錯誤、流暢自然、組織清楚才算 C1。
-3. criteria：五個項目各給等級和一兩句繁體中文評語（具體指出聽到的問題或優點）：
+2. overall：整體等級，用 {$scaleList}，可以加 + 表示接近上一級（例如 {$plusEx}）。要嚴格：{$strict}
+3. criteria：五個項目各給等級（同樣用 {$scaleList}）和一兩句繁體中文評語（具體指出聽到的問題或優點）：
    range（用字與句型的廣度）、accuracy（文法正確度）、fluency（流暢度、停頓、找字）、coherence（組織與連接詞）、pronunciation（發音、重音、語調）。
 4. corrections：最多 6 個，挑「最常犯、最容易改、改了效果最大」的，先挑會影響理解或等級的錯。每個：
    - original：他說的那一句（照聽寫，可以只取有問題的那一段，但要是完整的意思單位）
@@ -979,7 +1033,8 @@ PROMPT;
 PROMPT;
         $res = $this->callGeminiApi($prompt, [["inlineData" => ["mimeType" => $audio['mime'], "data" => $audio['data']]]]);
         if (!is_array($res) || !isset($res['transcript'])) throw new Exception("AI 評分失敗，請再送一次。");
-        $lv = fn($v) => preg_match('/^(A1|A2|B1|B2|C1|C2)\+?$/', strtoupper(trim((string)$v))) ? strtoupper(trim((string)$v)) : null;
+        $lvRe = $L['en'] ? '/^(A1|A2|B1|B2|C1|C2)\+?$/' : '/^(N5|N4|N3|N2|N1)\+?$/';
+        $lv = fn($v) => preg_match($lvRe, strtoupper(trim((string)$v))) ? strtoupper(trim((string)$v)) : null;
         $txt = fn($v, $n = 600) => mb_substr(trim((string)$v), 0, $n);
         // 振假名只留 ruby/rt，英文不留任何標籤
         $html = function ($v, $plain) use ($L) {
