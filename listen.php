@@ -242,7 +242,7 @@ $pct = fn($c, $n) => $n ? round($c / $n * 100) : 0;
                 <option value="0.85">速度 0.85</option><option value="1">速度 1</option><option value="1.15">速度 1.15</option>
             </select>
         </div>
-        <div class="muted" style="margin-top: 8px;">自動會出你還沒穩固的最低一級。一個級數最近 20 題答對 70% 以上（至少 10 題）就算穩固，變化題不算進程度。</div>
+        <div class="muted" style="margin-top: 8px;">自動會出你穩固的最高級數的上一級（比它低的級數做夠 10 題卻沒到 70% 時，先回去補那一級）。題目做到一半離開，答過的題目已經記好，沒答的下次打開會先接著做。一個級數最近 20 題答對 70% 以上（至少 10 題）就算穩固，變化題不算進程度。</div>
         <div class="err" id="genErr" hidden></div>
     </div>
 

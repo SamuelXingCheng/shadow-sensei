@@ -84,10 +84,18 @@ function lsStats(PDO $pdo, $lang, $userId) {
         elseif ($L['n'] > 0) $L['status'] = 'learning';
     }
     unset($L);
+    // 程度＝穩固的最高級數（低級數題目做得少不會擋住）；下一個要練的是它的上一級。
+    // 但比它低的級數如果已經答夠題目、答對率卻不到門檻，先回去補那一級
+    $top = -1;
+    foreach ($levels as $i => $lv) if ($out['levels'][$lv]['status'] === 'solid') $top = $i;
+    if ($top >= 0) {
+        $out['level'] = $levels[$top];
+        $out['next'] = $levels[$top + 1] ?? $levels[$top];
+    }
     foreach ($levels as $i => $lv) {
-        if ($out['levels'][$lv]['status'] !== 'solid') { $out['next'] = $lv; break; }
-        $out['level'] = $lv;
-        $out['next'] = $levels[$i + 1] ?? $lv;
+        if ($i >= $top) break;
+        $L = $out['levels'][$lv];
+        if ($L['status'] !== 'solid' && $L['recentN'] >= LS_SOLID_MIN) { $out['next'] = $lv; break; }
     }
 
     $st = $pdo->prepare("SELECT COUNT(*) FROM listening_logs g WHERE g.user_id = ? AND g.target_lang = ? AND g.is_correct = 0
