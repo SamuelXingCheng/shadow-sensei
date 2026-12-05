@@ -126,6 +126,18 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
         .option:disabled { cursor: default; }
         .feedback { margin-top: 16px; padding: 12px 14px; border-radius: 6px; font-size: 0.92rem; display: none; }
         .feedback.ok { background: rgba(54, 179, 126, 0.15); color: #57d9a3; }
+        .vr { color: var(--text-main); }
+        .vr-head { font-weight: 700; margin-bottom: 4px; display: flex; gap: 8px; align-items: center; }
+        .vr-tag { background: var(--border-color); border-radius: 4px; padding: 1px 8px; font-size: 0.85rem; }
+        .vr-line { font-family: Georgia, 'Times New Roman', serif; border: 1px solid var(--border-color); border-radius: 4px; padding: 3px 10px; display: inline-block; margin-bottom: 6px; }
+        .vr-ex { font-size: 1.05rem; margin-bottom: 6px; }
+        .vr-table { display: grid; gap: 2px; }
+        .vr-row { display: grid; grid-template-columns: minmax(110px, auto) 24px auto; align-items: center; padding: 2px 8px; border-radius: 4px; color: var(--text-muted); font-size: 0.92rem; justify-content: start; }
+        .vr-row.on { background: rgba(76, 154, 255, 0.18); color: var(--text-main); font-weight: 600; }
+        .vr-arrow { text-align: center; }
+        .vr-box { display: inline-block; border: 1px solid currentColor; border-radius: 3px; padding: 0 3px; margin: 0 1px; line-height: 1.3; }
+        .vr-note { margin-top: 6px; font-size: 0.85rem; color: var(--text-muted); }
+        .vr-on-text { color: var(--text-main); }
         .feedback.ng { background: rgba(255, 171, 0, 0.15); color: #ffc400; }
         .answer-big { font-size: 1.6rem; font-weight: 700; text-align: center; margin: 6px 0; }
         .speak-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
