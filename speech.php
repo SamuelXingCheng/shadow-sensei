@@ -70,7 +70,66 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $st->execute([(int)($_POST['id'] ?? 0), $uid]);
             $row = $st->fetch();
             if (!$row) throw new Exception('找不到這筆紀錄。');
-            echo json_encode(['success' => true, 'topic' => json_decode($row['topic'], true), 'result' => json_decode($row['result'], true), 'seconds' => (int)$row['duration_sec']], JSON_UNESCAPED_UNICODE);
+            echo json_encode(['success' => true, 'id' => (int)($_POST['id'] ?? 0), 'topic' => json_decode($row['topic'], true), 'result' => json_decode($row['result'], true), 'seconds' => (int)$row['duration_sec']], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+        // 把修正句、表達例句加入口說複習（存成句子），不會的字存到弱點分析的不熟單字
+        if ($action === 'save') {
+            $kind = $_POST['kind'] ?? '';
+            $idx = (int)($_POST['idx'] ?? -1);
+            $st = $pdo->prepare("SELECT id, topic, result FROM speech_logs WHERE id = ? AND user_id = ?");
+            $st->execute([(int)($_POST['id'] ?? 0), $uid]);
+            $row = $st->fetch();
+            if (!$row) throw new Exception('找不到這筆紀錄。');
+            $r = json_decode($row['result'], true) ?: [];
+            $tp = json_decode($row['topic'], true) ?: [];
+            $key = $kind . $idx;
+            $out = ['success' => true];
+            if ($kind === 'fix' || $kind === 'phrase') {
+                $x = ($kind === 'fix' ? ($r['corrections'] ?? []) : ($r['phrases'] ?? []))[$idx] ?? null;
+                if (!$x) throw new Exception('找不到這一項。');
+                if ($kind === 'fix') {
+                    $plain = $x['fix'] ?? ($x['better'] ?? '');
+                    $html = $x['html'] ?? '';
+                    $tw = $x['tw'] ?? '';
+                    $exp = implode("\n", array_filter(['一段話口說的修正', '原本：' . $x['original'], !empty($x['why']) ? '為什麼：' . $x['why'] : '', !empty($x['tip']) ? '記法：' . $x['tip'] : '', !empty($x['natural']) ? '參考說法：' . $x['natural'] : '']));
+                } else {
+                    $plain = ($x['example'] ?? '') !== '' ? $x['example'] : $x['expr'];
+                    $html = ($x['example'] ?? '') !== '' ? ($x['example_html'] ?? '') : '';
+                    $tw = ($x['example'] ?? '') !== '' ? ($x['example_tw'] ?? '') : ($x['tw'] ?? '');
+                    $exp = implode("\n", array_filter(['一段話口說的表達', '表達：' . $x['expr'] . (!empty($x['tw']) ? '（' . $x['tw'] . '）' : ''), !empty($x['said']) ? '你原本說：' . $x['said'] : '']));
+                }
+                if (trim($plain) === '') throw new Exception('這一項沒有句子可以存。');
+                if ($html === '') $html = $h($plain);
+                $title = '一段話口說（' . (CURRENT_USER_ID === 2 ? '倚恩' : '信呈') . '）';
+                $sl = $pdo->prepare("SELECT id FROM lessons WHERE title = ? AND target_lang = ? LIMIT 1");
+                $sl->execute([$title, $lang]);
+                $lessonId = (int)$sl->fetchColumn();
+                if (!$lessonId) {
+                    $pdo->prepare("INSERT INTO lessons (target_lang, textbook_id, title, description, status) VALUES (?, NULL, ?, '一段話口說評分後存下的修正句和表達例句', 1)")->execute([$lang, $title]);
+                    $lessonId = (int)$pdo->lastInsertId();
+                }
+                $dup = $pdo->prepare("SELECT id FROM sentences WHERE lesson_id = ? AND jp_plain = ? LIMIT 1");
+                $dup->execute([$lessonId, $plain]);
+                if (!$dup->fetchColumn()) {
+                    $pdo->prepare("INSERT INTO sentences (lesson_id, target_lang, jp_plain, jp_html, tw_translation, ai_explanation, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?)")
+                        ->execute([$lessonId, $lang, $plain, $html, $tw, $exp, time() % 1000000]);
+                }
+                $out['lesson'] = $lessonId;
+            } elseif ($kind === 'word') {
+                $x = ($r['vocab'] ?? [])[$idx] ?? null;
+                if (!$x) throw new Exception('找不到這個字。');
+                if (!anTableExists($pdo, 'listening_words')) throw new Exception('請先在 phpMyAdmin 執行 migrations/2026-12-05_add_listening_comprehension.sql。');
+                $ctx = mb_substr('一段話口說：' . ($tp['title'] ?? ''), 0, 500);
+                $ctw = mb_substr(implode('。', array_filter([$x['tw'] ?? '', $x['note'] ?? ''])), 0, 500);
+                $pdo->prepare("INSERT INTO listening_words (user_id, target_lang, word, context, context_tw, item_id) VALUES (?,?,?,?,?,NULL) ON DUPLICATE KEY UPDATE context = VALUES(context), context_tw = VALUES(context_tw), item_id = NULL")
+                    ->execute([$uid, $lang, mb_substr($x['word'], 0, 100), $ctx, $ctw]);
+            } else {
+                throw new Exception('不知道要存什麼。');
+            }
+            $r['saved'][$key] = true;
+            $pdo->prepare("UPDATE speech_logs SET result = ? WHERE id = ?")->execute([json_encode($r, JSON_UNESCAPED_UNICODE), $row['id']]);
+            echo json_encode($out, JSON_UNESCAPED_UNICODE);
             exit;
         }
         throw new Exception('未知的動作');
@@ -139,6 +198,15 @@ if ($recent) {
         .fix .o { color: #ff8f73; text-decoration: line-through; text-decoration-thickness: 1px; }
         .fix .b { color: #57d9a3; }
         .fix .w { font-size: 0.8rem; color: var(--text-muted); }
+        .fx-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px; }
+        .fx-line { display: grid; grid-template-columns: 38px 1fr; gap: 6px; }
+        .fx-l { font-size: 0.75rem; color: var(--text-muted); padding-top: 3px; }
+        mark.del { background: rgba(255, 86, 48, 0.22); color: #ff8f73; text-decoration: line-through; border-radius: 3px; padding: 0 2px; }
+        mark.add { background: rgba(54, 179, 126, 0.22); color: #57d9a3; border-radius: 3px; padding: 0 2px; font-weight: 600; }
+        .fix .tip { font-size: 0.82rem; color: var(--primary-color); margin-top: 2px; }
+        .ruby { font-size: 1rem; line-height: 2.1; }
+        .btn-sm { padding: 3px 10px; font-size: 0.78rem; }
+        .plan { margin: 0; padding-left: 20px; font-size: 0.92rem; line-height: 1.8; }
         .model, .transcript { font-size: 0.95rem; line-height: 1.8; white-space: pre-wrap; }
         .hist { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
         .hist td, .hist th { text-align: left; padding: 6px 4px; border-top: 1px solid var(--border-color); }
@@ -153,7 +221,7 @@ if ($recent) {
 <?php include 'nav.php'; ?>
 <div class="wrap">
     <h1>一段話口說</h1>
-    <div class="sub">給一個題目，準備 30 秒後講 1 到 2 分鐘。錄音直接交給 AI 聽（不先轉文字），依 CEFR 口說標準評五個項目：用字句型、文法、流暢度、組織、發音，再告訴你哪些句子可以怎麼改，並用你自己的內容改寫成目標等級的範例說法。練習時間算進口說時數。</div>
+    <div class="sub">給一個題目，準備 30 秒後講 1 到 2 分鐘。錄音直接交給 AI 聽（不先轉文字），依 CEFR 口說標準評五個項目：用字句型、文法、流暢度、組織、發音，再從你自己的講法出發給最小的改法和記法、下次可以換用的表達；修正句和表達可以加入口說複習，不會的字可以存到弱點分析。練習時間算進口說時數。</div>
 
     <?php if (!$ready): ?>
         <div class="card">還沒有一段話口說的資料表。請先在 phpMyAdmin 執行 <code>migrations/2026-12-05_add_speech_logs.sql</code>。</div>
@@ -161,7 +229,7 @@ if ($recent) {
     <div class="card" id="startCard">
         <div class="row">
             <select id="typePick"><?php foreach (SP_TYPES as $k => $t): ?><option value="<?= $k ?>"><?= $h($t['name']) ?></option><?php endforeach; ?></select>
-            <select id="levelPick"><?php foreach (SP_LEVELS as $lv): ?><option value="<?= $lv ?>">目標 <?= $lv ?></option><?php endforeach; ?></select>
+            <select id="levelPick"><?php foreach (SP_LEVELS as $lv): ?><option value="<?= $lv ?>">目標 <?= $lv ?><?= $lang === 'ja' ? '（約 ' . ['A2' => 'N4', 'B1' => 'N3', 'B2' => 'N2', 'C1' => 'N1', 'C2' => 'N1 以上'][$lv] . '）' : '' ?></option><?php endforeach; ?></select>
             <select id="lenPick"><option value="60">講 1 分鐘</option><option value="120" selected>講 2 分鐘</option></select>
             <button class="btn btn-primary" id="topicBtn">出題</button>
         </div>
@@ -323,7 +391,7 @@ if (READY) (function () {
         $('result').scrollIntoView({ behavior: 'smooth', block: 'start' });
         try {
             const j = await post({ action: 'evaluate', type, level, topic: JSON.stringify(topic), seconds: recSec, audio_mime: recMime }, { blob: recBlob });
-            renderResult(j.topic, j.result, recSec);
+            curId = j.id; renderResult(j.topic, j.result, recSec);
             saveTime(false); clock.start(); // 看評分的時間也算
         } catch (e) {
             $('result').innerHTML = `<div class="err">${esc(e.message)}</div>`;
@@ -331,23 +399,81 @@ if (READY) (function () {
         }
     }
 
+    // 找出兩句話差在哪：英文以單字比，日文以字比（LCS），讓你一眼看到只改了哪裡
+    const toks = str => LANG === 'en' ? (String(str).match(/[\w'’-]+|\s+|[^\s\w]/g) || []) : Array.from(String(str));
+    function diff(a, b) {
+        const A = toks(a), B = toks(b), n = A.length, m = B.length;
+        if (n * m > 40000) return { o: esc(a), f: esc(b) };
+        const norm = x => LANG === 'en' ? x.toLowerCase().replace(/’/g, "'") : x;
+        const L = Array.from({ length: n + 1 }, () => new Int16Array(m + 1));
+        for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = norm(A[i]) === norm(B[j]) ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+        let i = 0, j = 0, o = '', f = '';
+        const ws = x => /^\s+$/.test(x);
+        while (i < n || j < m) {
+            if (i < n && j < m && norm(A[i]) === norm(B[j])) { o += esc(A[i]); f += esc(B[j]); i++; j++; }
+            else if (j < m && (i >= n || L[i][j + 1] >= L[i + 1][j])) { f += ws(B[j]) ? B[j] : `<mark class="add">${esc(B[j])}</mark>`; j++; }
+            else { o += ws(A[i]) ? A[i] : `<mark class="del">${esc(A[i])}</mark>`; i++; }
+        }
+        return { o: o.replace(/<\/mark>(\s*)<mark class="(add|del)">/g, '$1'), f: f.replace(/<\/mark>(\s*)<mark class="(add|del)">/g, '$1') };
+    }
+    const KIND = { grammar: '文法', word: '用字', natural: '不自然', missing: '少了東西' };
+    let curId = 0;
+    const saveBtn = (r, key, label) => r.saved?.[key] ? `<button class="btn btn-sm" disabled>已${label}</button>` : `<button class="btn btn-sm sv" data-key="${key}">${label}</button>`;
+
     function renderResult(t, r, sec) {
         const c = r.criteria || {};
+        const hasRuby = h => /<ruby>/i.test(h || '');
+        const fixes = (r.corrections || []).map((f, i) => {
+            const fix = f.fix || f.better || '';
+            const d = diff(f.original, fix);
+            return `<div class="fix">
+                <div class="fx-head"><span class="tag">${esc(KIND[f.kind] || '修正')}</span>${curId ? saveBtn(r, 'fix' + i, '加入口說複習') : ''}</div>
+                <div class="fx-line"><span class="fx-l">你說</span><span class="o2">${d.o}</span></div>
+                <div class="fx-line"><span class="fx-l">改成</span><span class="b2">${d.f}</span></div>
+                ${LANG !== 'en' && hasRuby(f.html) ? `<div class="fx-line"><span class="fx-l">讀音</span><span class="ruby">${f.html}</span></div>` : ''}
+                ${f.tw ? `<div class="w">${esc(f.tw)}</div>` : ''}
+                ${f.why ? `<div class="w">為什麼：${esc(f.why)}</div>` : ''}
+                ${f.tip ? `<div class="tip">記法：${esc(f.tip)}</div>` : ''}
+                ${f.natural ? `<div class="w">參考（更道地的說法）：${esc(f.natural)}</div>` : ''}
+            </div>`;
+        }).join('');
+        const phrases = (r.phrases || []).map((p, i) => `<div class="fix">
+                <div class="fx-head"><span><b>${esc(p.expr)}</b></span>${curId && (p.example || p.expr) ? saveBtn(r, 'phrase' + i, '加入口說複習') : ''}</div>
+                ${p.said ? `<div class="w">你這次說：${esc(p.said)}</div>` : ''}
+                ${p.tw ? `<div class="w">${esc(p.tw)}</div>` : ''}
+                ${p.example ? `<div class="fx-line" style="margin-top: 4px;"><span class="fx-l">例句</span><span>${LANG !== 'en' && hasRuby(p.example_html) ? `<span class="ruby">${p.example_html}</span>` : esc(p.example)}${p.example_tw ? `<div class="w">${esc(p.example_tw)}</div>` : ''}</span></div>` : ''}
+            </div>`).join('');
+        const vocab = (r.vocab || []).map((v, i) => `<div class="fix"><div class="fx-head"><span><b>${esc(v.word)}</b>　${esc(v.tw)}</span>${curId ? saveBtn(r, 'word' + i, '存到不熟單字') : ''}</div>${v.note ? `<div class="w">${esc(v.note)}</div>` : ''}</div>`).join('');
         $('result').hidden = false;
         $('result').innerHTML = `
             <div class="overall"><span class="muted">整體</span><b>${esc(r.overall || '無法判斷')}</b><span class="muted">目標 ${esc(r.level || '')}・${fmt(sec || 0)}</span></div>
             ${r.strengths ? `<div class="muted"><b>做得好：</b>${esc(r.strengths)}</div>` : ''}
             ${r.focus ? `<div class="muted" style="margin-bottom: 8px;"><b>下次加強：</b>${esc(r.focus)}</div>` : ''}
             ${Object.keys(CRIT).map(k => `<div class="crit"><span>${CRIT[k]}</span><span class="lv">${esc(c[k]?.level || '-')}</span><span>${esc(c[k]?.comment || '')}</span></div>`).join('')}
-            ${(r.corrections || []).length ? `<h2 style="margin-top: 16px;">可以這樣改</h2>` + r.corrections.map(f => `<div class="fix"><div class="o">${esc(f.original)}</div><div class="b">${esc(f.better)}</div><div class="w">${esc(f.why)}</div></div>`).join('') : ''}
-            ${(r.pronunciation_notes || []).length ? `<h2 style="margin-top: 16px;">發音</h2>` + r.pronunciation_notes.map(p => `<div class="fix"><b>${esc(p.word)}</b>：${esc(p.issue)}</div>`).join('') : ''}
-            ${(r.phrases || []).length ? `<h2 style="margin-top: 16px;">值得學的表達</h2>` + r.phrases.map(p => `<div class="fix"><b>${esc(p.expr)}</b><div class="w">${esc(p.tw)}</div></div>`).join('') : ''}
-            ${r.model ? `<h2 style="margin-top: 16px;">${esc(r.level || '')} 範例說法（用你的內容改寫）</h2><div class="model">${esc(r.model)}</div>` : ''}
-            <details style="margin-top: 14px;"><summary class="muted">AI 聽到的內容（逐字稿）</summary><div class="transcript" style="margin-top: 6px;">${esc(r.transcript)}</div></details>
+            ${fixes ? `<h2 style="margin-top: 16px;">從你的講法改起</h2><div class="muted">只改必要的地方，紅色是要拿掉或換掉的，綠色是改上去的。</div>` + fixes : ''}
+            ${phrases ? `<h2 style="margin-top: 16px;">下次可以這樣講</h2><div class="muted">把你這次比較簡單的說法換成這些，例句用的是你自己的內容。</div>` + phrases : ''}
+            ${vocab ? `<h2 style="margin-top: 16px;">想講但不會的字</h2>` + vocab : ''}
+            ${(r.pronunciation_notes || []).length ? `<h2 style="margin-top: 16px;">發音</h2>` + r.pronunciation_notes.map(p => `<div class="fix"><b>${esc(p.word)}</b>：${esc(p.issue)}${p.tip ? `<div class="tip">練法：${esc(p.tip)}</div>` : ''}</div>`).join('') : ''}
+            ${(r.plan || []).length ? `<h2 style="margin-top: 16px;">同一題再講一次，可以這樣做</h2><ol class="plan">${r.plan.map(p => `<li>${esc(p)}</li>`).join('')}</ol>` : ''}
+            ${r.model ? `<details style="margin-top: 14px;"><summary class="muted">參考：${esc(r.level || '')} 程度的完整說法（用你的內容改寫，不用照背）</summary><div class="model" style="margin-top: 6px;">${esc(r.model)}</div></details>` : ''}
+            <details style="margin-top: 8px;"><summary class="muted">AI 聽到的內容（逐字稿）</summary><div class="transcript" style="margin-top: 6px;">${esc(r.transcript)}</div></details>
             <details style="margin-top: 8px;"><summary class="muted">題目</summary><div style="margin-top: 6px;">${topicHtml(t)}</div></details>
+            <div class="muted" id="saveNote" style="margin-top: 10px;"></div>
             <div class="row" style="margin-top: 14px;"><button class="btn btn-primary" id="nextTopic">再一題</button>${recBlob ? '<button class="btn" id="retry">同一題再講一次</button>' : ''}</div>`;
         $('nextTopic').onclick = () => { $('startCard').scrollIntoView({ behavior: 'smooth' }); $('topicBtn').click(); };
         if ($('retry')) $('retry').onclick = () => { topic = t; recBlob = null; clock.start(); renderTask(); $('result').hidden = true; $('task').scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+        $('result').querySelectorAll('.sv').forEach(b => b.onclick = async () => {
+            const key = b.dataset.key, kind = key.replace(/\d+$/, ''), idx = key.slice(kind.length);
+            b.disabled = true;
+            try {
+                const j = await post({ action: 'save', id: curId, kind, idx });
+                r.saved = r.saved || {}; r.saved[key] = true;
+                b.textContent = kind === 'word' ? '已存到不熟單字' : '已加入口說複習';
+                $('saveNote').innerHTML = kind === 'word'
+                    ? '不熟的字在 <a href="analysis.php#lsWords">弱點分析</a>，可以補例句練。'
+                    : `存好的句子在「一段話口說」這一課，<a href="review.php?lesson_id=${j.lesson}&mode=speaking">去口說複習</a>。`;
+            } catch (e) { b.disabled = false; alert(e.message); }
+        });
     }
 
     // 看以前的評分
@@ -355,7 +481,7 @@ if (READY) (function () {
         $('result').hidden = false; $('result').innerHTML = '<div class="loading">載入中…</div>';
         try {
             const j = await post({ action: 'load', id: tr.dataset.id });
-            recBlob = null; type = '';
+            recBlob = null; type = ''; curId = j.id;
             renderResult(j.topic, j.result, j.seconds);
             $('result').scrollIntoView({ behavior: 'smooth', block: 'start' });
         } catch (e) { $('result').innerHTML = `<div class="err">${esc(e.message)}</div>`; }

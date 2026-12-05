@@ -104,7 +104,7 @@ $lessonRows = $s->fetchAll();
 // 聽解看解答時點選的不懂單字
 $lsWords = [];
 if (anTableExists($pdo, 'listening_words')) {
-    $s = $pdo->prepare("SELECT word, context, context_tw FROM listening_words WHERE user_id = ? AND target_lang = ? ORDER BY created_at DESC LIMIT 30");
+    $s = $pdo->prepare("SELECT word, context, context_tw, item_id FROM listening_words WHERE user_id = ? AND target_lang = ? ORDER BY created_at DESC LIMIT 30");
     $s->execute([CURRENT_USER_ID, CURRENT_LANG]);
     $lsWords = $s->fetchAll();
 }
@@ -521,7 +521,7 @@ if (anTableExists($pdo, 'listening_words')) {
 
     <?php if ($lsWords): ?>
     <div class="card" id="lsWords">
-        <h2>聽解不懂的單字 <small>在聽解看解答時點選的字，可以補例句練；會了就按「會了」拿掉</small></h2>
+        <h2>不熟的單字 <small>聽解看解答時點選的字、一段話口說存下的字，可以補例句練；會了就按「會了」拿掉</small></h2>
         <?php foreach ($lsWords as $w): ?>
             <div class="weak-item">
                 <div class="wi-main">
@@ -530,7 +530,7 @@ if (anTableExists($pdo, 'listening_words')) {
                 </div>
                 <form class="fill-form" method="post" action="dashboard.php" onsubmit="return fillWord(this)">
                     <input type="hidden" name="word" value="<?= $h($w['word']) ?>">
-                    <input type="hidden" name="meaning" value="<?= $h('在聽解這句裡出現：' . $w['context'] . ($w['context_tw'] ? '（' . $w['context_tw'] . '）' : '')) ?>">
+                    <input type="hidden" name="meaning" value="<?= $h($w['item_id'] === null && strpos((string)$w['context'], '一段話口說') === 0 ? (string)$w['context_tw'] : '在聽解這句裡出現：' . $w['context'] . ($w['context_tw'] ? '（' . $w['context_tw'] . '）' : '')) ?>">
                     <select name="return_lesson">
                         <?php foreach ($lessonRows as $lr): ?><option value="<?= $lr['id'] ?>"><?= $h(($lr['book'] ? $lr['book'] . '・' : '') . $lr['title']) ?></option><?php endforeach; ?>
                     </select>

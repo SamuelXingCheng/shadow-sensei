@@ -936,31 +936,59 @@ PROMPT;
         if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
         $L = $this->libLang();
         $points = implode(' / ', $topic['points'] ?? []);
+        $langRule = $L['en']
+            ? "- 英文欄位不要用任何 HTML 標籤，html 欄位跟 fix 一樣放純文字。"
+            : "- 日文的 html 欄位：所有漢字逐字用 <ruby>漢<rt>かん</rt></ruby> 標平假名（一個漢字一個 ruby），其他欄位放純文字不加標籤。\n- 日文特別注意：敬體常體混用、助詞（は／が、に／で、を）、動詞變化、自然的語序，發音注意長音、促音、拗音、ん、高低音調。\n- 逐字稿用假名漢字照聽到的寫，聽不清楚的字用（？）。";
         $prompt = <<<PROMPT
-你是嚴格但友善的{$L['name']}口說考官，用 CEFR 口說標準評分。學生的目標是 {$level}。附上的錄音是學生針對下面題目講的一段話（約 {$sec} 秒）。
+你是嚴格但友善的{$L['name']}口說老師，用 CEFR 口說標準評分。學生是{$L['learner']}，這次目標是 {$level}。附上的錄音是學生針對下面題目講的一段話（約 {$sec} 秒）。
 題目：{$topic['prompt']}
 提示：{$points}
 
+教學原則（很重要）：學生要的是「從自己現在的講法出發、最容易學會的改法」，不是直接換成完美的句子。
+- 修正時保留他的用字、句型和意思，只改「不改就錯或聽起來很怪」的地方，改動越少越好。改完的句子是他下次馬上講得出來的程度（大約比他現在高一點，不要一下子跳到目標等級）。
+- 完美的說法只當參考，另外放。
+- 每個修正都要給一個好記的規則或方法，讓他下次自己會改。
+
 請直接聽錄音評分（發音、語調、停頓、流暢度都要從聲音判斷，不要只看內容）：
-1. transcript：把學生說的話原樣聽寫下來，說錯、重複、口頭禪（um、uh）也照實寫，不要幫他修正。
+1. transcript：把學生說的話原樣聽寫下來，說錯、重複、口頭禪（um、uh、えーと）也照實寫，不要幫他修正。
 2. overall：整體 CEFR 等級（A1、A2、B1、B2、C1、C2，可以加 + 表示接近上一級，例如 B2+）。要嚴格：只有用字精準、句型多變、很少錯誤、流暢自然、組織清楚才算 C1。
 3. criteria：五個項目各給等級和一兩句繁體中文評語（具體指出聽到的問題或優點）：
    range（用字與句型的廣度）、accuracy（文法正確度）、fluency（流暢度、停頓、找字）、coherence（組織與連接詞）、pronunciation（發音、重音、語調）。
-4. corrections：最多 8 個最值得改的地方，original 是他說的原句（照聽寫）、better 是改成自然正確的說法、why 用繁體中文一句說明（文法錯、用字不自然、太口語、有更精準的說法）。先挑會影響等級的錯。
-5. pronunciation_notes：最多 4 個發音問題，word 是那個字、issue 用繁體中文說明（例如重音位置、th 發成 s、字尾子音不見）。沒有就給空陣列。
-6. model：用學生自己的內容和想法，改寫成 {$level} 程度的範例說法（大約同樣長度），讓他知道同樣的意思可以怎麼講得更好。
-7. phrases：3 到 5 個這次值得學的 {$level} 表達，expr 是表達、tw 是中文意思與用法。
-8. focus：下次最該加強的一件事，繁體中文一兩句。
-9. strengths：做得好的地方，繁體中文一兩句。
-錄音聽不清楚或幾乎沒說話時，overall 給 null，並在 focus 說明。不要用表情符號。
+4. corrections：最多 6 個，挑「最常犯、最容易改、改了效果最大」的，先挑會影響理解或等級的錯。每個：
+   - original：他說的那一句（照聽寫，可以只取有問題的那一段，但要是完整的意思單位）
+   - fix：最小改法。用他原本的句子，只改必要的字，其他照舊。
+   - kind：grammar（文法）、word（用字）、natural（文法對但不自然）、missing（缺連接或主詞等）其中一個
+   - why：繁體中文一句說明錯在哪
+   - tip：繁體中文一句好記的規則或方法（例如「look forward to 後面接 -ing」「先講結論再講理由」）
+   - natural：（選填）程度更高或更道地的說法，只在跟 fix 差很多、值得參考時才給，否則空字串
+   - tw：fix 的繁體中文意思
+   - html：fix 的版本（日文加振假名，英文純文字）
+5. pronunciation_notes：最多 4 個發音問題，word 是那個字、issue 用繁體中文說明（例如重音位置、th 發成 s、字尾子音不見、長音不夠長），tip 是一句練習方法。沒有就給空陣列。
+6. phrases：3 到 5 個「依他這次的講法可以升級」的表達。said 是他這次用的較簡單說法（照聽寫的一小段，沒有對應就空字串），expr 是可以換成的表達或句型（他現在的程度學得會的，大約高半級到一級），tw 是中文意思與什麼時候用，example 是用他這次的內容造的一句例句，example_tw 是例句的中文，example_html 是例句（日文加振假名，英文純文字）。
+7. vocab：最多 5 個他想講但不會講的字（例如停下來找字、用母語或繞一大圈說明的地方），或用錯的字。word 是正確的字，tw 是中文意思，note 是繁體中文說明他當時怎麼講的。沒有就給空陣列。
+8. plan：同一題再講一次時的做法，繁體中文 3 到 4 個短步驟（例如「先用一句講結論」「第一個理由用 First of all 帶出」），要具體到他這個題目。
+9. model：用學生自己的內容和想法，改寫成 {$level} 程度的範例說法（大約同樣長度），當作參考。
+10. focus：下次最該加強的一件事，繁體中文一兩句。
+11. strengths：做得好的地方，繁體中文一兩句。
+錄音聽不清楚或幾乎沒說話時，overall 給 null，並在 focus 說明。
+{$langRule}
+- 不要用表情符號。
 
 只回傳 JSON：
-{"transcript": "...", "overall": "B2", "criteria": {"range": {"level": "B2", "comment": "..."}, "accuracy": {...}, "fluency": {...}, "coherence": {...}, "pronunciation": {...}}, "corrections": [{"original": "...", "better": "...", "why": "..."}], "pronunciation_notes": [{"word": "...", "issue": "..."}], "model": "...", "phrases": [{"expr": "...", "tw": "..."}], "focus": "...", "strengths": "..."}
+{"transcript": "...", "overall": "B2", "criteria": {"range": {"level": "B2", "comment": "..."}, "accuracy": {...}, "fluency": {...}, "coherence": {...}, "pronunciation": {...}}, "corrections": [{"original": "...", "fix": "...", "kind": "grammar", "why": "...", "tip": "...", "natural": "", "tw": "...", "html": "..."}], "pronunciation_notes": [{"word": "...", "issue": "...", "tip": "..."}], "phrases": [{"said": "...", "expr": "...", "tw": "...", "example": "...", "example_tw": "...", "example_html": "..."}], "vocab": [{"word": "...", "tw": "...", "note": "..."}], "plan": ["..."], "model": "...", "focus": "...", "strengths": "..."}
 PROMPT;
         $res = $this->callGeminiApi($prompt, [["inlineData" => ["mimeType" => $audio['mime'], "data" => $audio['data']]]]);
         if (!is_array($res) || !isset($res['transcript'])) throw new Exception("AI 評分失敗，請再送一次。");
         $lv = fn($v) => preg_match('/^(A1|A2|B1|B2|C1|C2)\+?$/', strtoupper(trim((string)$v))) ? strtoupper(trim((string)$v)) : null;
         $txt = fn($v, $n = 600) => mb_substr(trim((string)$v), 0, $n);
+        // 振假名只留 ruby/rt，英文不留任何標籤
+        $html = function ($v, $plain) use ($L) {
+            $v = trim((string)$v);
+            if ($L['en'] || $v === '' || strip_tags($v) === '') return htmlspecialchars($plain, ENT_QUOTES, 'UTF-8');
+            $v = strip_tags($v, '<ruby><rt>');
+            $v = preg_replace('/<(ruby|rt)\b[^>]*>/i', '<$1>', $v);
+            return mb_substr($v, 0, 2000);
+        };
         $crit = [];
         foreach (['range', 'accuracy', 'fluency', 'coherence', 'pronunciation'] as $k) {
             $c = (array)($res['criteria'][$k] ?? []);
@@ -972,14 +1000,36 @@ PROMPT;
             foreach ($keys as $k) $o[$k] = $txt($x[$k] ?? '', 400);
             return $o[$keys[0]] !== '' ? $o : null;
         }, (array)$v))), 0, $max);
+        $fixes = [];
+        foreach ((array)($res['corrections'] ?? []) as $x) {
+            if (!is_array($x)) continue;
+            $fix = $txt($x['fix'] ?? ($x['better'] ?? ''), 400);
+            $orig = $txt($x['original'] ?? '', 400);
+            if ($fix === '' || $orig === '') continue;
+            $nat = $txt($x['natural'] ?? '', 400);
+            $fixes[] = ['original' => $orig, 'fix' => $fix, 'kind' => in_array($x['kind'] ?? '', ['grammar', 'word', 'natural', 'missing'], true) ? $x['kind'] : 'grammar',
+                'why' => $txt($x['why'] ?? '', 300), 'tip' => $txt($x['tip'] ?? '', 200), 'natural' => $nat === $fix ? '' : $nat,
+                'tw' => $txt($x['tw'] ?? '', 300), 'html' => $html($x['html'] ?? '', $fix)];
+            if (count($fixes) >= 6) break;
+        }
+        $phrases = [];
+        foreach ((array)($res['phrases'] ?? []) as $x) {
+            if (!is_array($x) || $txt($x['expr'] ?? '') === '') continue;
+            $ex = $txt($x['example'] ?? '', 400);
+            $phrases[] = ['said' => $txt($x['said'] ?? '', 200), 'expr' => $txt($x['expr'], 200), 'tw' => $txt($x['tw'] ?? '', 300),
+                'example' => $ex, 'example_tw' => $txt($x['example_tw'] ?? '', 300), 'example_html' => $ex === '' ? '' : $html($x['example_html'] ?? '', $ex)];
+            if (count($phrases) >= 5) break;
+        }
         return [
             'transcript' => $txt($res['transcript'], 4000),
             'overall' => $lv($res['overall'] ?? ''),
             'criteria' => $crit,
-            'corrections' => $list($res['corrections'] ?? [], ['original', 'better', 'why'], 8),
-            'pronunciation_notes' => $list($res['pronunciation_notes'] ?? [], ['word', 'issue'], 4),
+            'corrections' => $fixes,
+            'pronunciation_notes' => $list($res['pronunciation_notes'] ?? [], ['word', 'issue', 'tip'], 4),
+            'phrases' => $phrases,
+            'vocab' => $list($res['vocab'] ?? [], ['word', 'tw', 'note'], 5),
+            'plan' => array_slice(array_values(array_filter(array_map(fn($p) => $txt(is_string($p) ? $p : '', 160), (array)($res['plan'] ?? [])))), 0, 4),
             'model' => $txt($res['model'] ?? '', 4000),
-            'phrases' => $list($res['phrases'] ?? [], ['expr', 'tw'], 5),
             'focus' => $txt($res['focus'] ?? '', 400),
             'strengths' => $txt($res['strengths'] ?? '', 400),
         ];
