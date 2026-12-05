@@ -9,8 +9,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     $mode = $_POST['study_mode'] ?? 'listening';
     $duration = intval($_POST['duration_sec'] ?? 0);
     
-    // 防呆：確保存入的模式是我們系統認可的四種之一
-    if (!in_array($mode, ['listening', 'speaking', 'output', 'fsi'])) {
+    // 防呆：確保存入的模式是我們系統認可的模式之一（speech = 一段話口說）
+    if (!in_array($mode, ['listening', 'speaking', 'output', 'fsi', 'speech'], true)) {
         $mode = 'listening'; 
     }
 
@@ -18,7 +18,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         try {
             // 確保你的 study_logs 表有 target_lang, study_mode, duration_sec 這三個欄位
             $stmt = $pdo->prepare("INSERT INTO study_logs (user_id, target_lang, study_mode, duration_sec) VALUES (?, ?, ?, ?)");
-            $stmt->execute([CURRENT_USER_ID, $lang, $mode, $duration]);
+            try {
+                $stmt->execute([CURRENT_USER_ID, $lang, $mode, $duration]);
+            } catch (Exception $e) {
+                // 還沒執行 2026-12-05_add_speech_study_mode.sql 時，一段話先記成口說，時間不會不見
+                if ($mode !== 'speech') throw $e;
+                $stmt->execute([CURRENT_USER_ID, $lang, 'speaking', $duration]);
+            }
         } catch (Exception $e) {
             error_log("儲存時數失敗: " . $e->getMessage()); // 寫入錯誤日誌方便追蹤
         }
@@ -34,7 +40,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'adjus
     try {
         $pdo->beginTransaction();
         foreach ($set as $mode => $min) {
-            if (!in_array($mode, ['listening', 'speaking', 'output', 'fsi', 'drill', 'class'], true)) continue;
+            if (!in_array($mode, ['listening', 'speaking', 'output', 'fsi', 'drill', 'speech', 'class'], true)) continue;
             $sec = (int)round(max(0, min(720, (float)$min)) * 60);
             $pdo->prepare("DELETE FROM study_logs WHERE user_id = ? AND target_lang = ? AND study_mode = ? AND DATE(created_at) = CURDATE()")->execute([CURRENT_USER_ID, CURRENT_LANG, $mode]);
             if ($sec > 0) $pdo->prepare("INSERT INTO study_logs (user_id, target_lang, study_mode, duration_sec) VALUES (?, ?, ?, ?)")->execute([CURRENT_USER_ID, CURRENT_LANG, $mode, $sec]);
@@ -238,7 +244,7 @@ try {
     $remainingHours = max(0, number_format($targetHours - $overallTotalHoursRaw, 1));
 
     // 時數圖表：各模式總秒數、最近 26 週每天每模式秒數、近 30 天平均與達標預估
-    $chartModes = ['listening' => '聽力', 'speaking' => '口說', 'output' => '輸出', 'fsi' => 'FSI', 'drill' => '特訓', 'class' => '上課'];
+    $chartModes = ['listening' => '聽力', 'speaking' => '口說', 'output' => '輸出', 'fsi' => 'FSI', 'drill' => '特訓', 'speech' => '一段話', 'class' => '上課'];
     $modeSeconds = array_fill_keys(array_keys($chartModes), 0);
     $stmtModeSum = $pdo->prepare("SELECT study_mode, SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND user_id = ? GROUP BY study_mode");
     $stmtModeSum->execute([CURRENT_LANG, CURRENT_USER_ID]);
@@ -452,7 +458,7 @@ try {
     $stmtTodayTime = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND user_id = ? AND DATE(created_at) = CURDATE()");
     $stmtTodayTime->execute([CURRENT_LANG, CURRENT_USER_ID]);
     $todaySeconds = (int)$stmtTodayTime->fetchColumn();
-    $todayByMode = ['listening' => 0, 'speaking' => 0, 'output' => 0, 'fsi' => 0, 'drill' => 0, 'class' => 0];
+    $todayByMode = ['listening' => 0, 'speaking' => 0, 'output' => 0, 'fsi' => 0, 'drill' => 0, 'speech' => 0, 'class' => 0];
     $stBM = $pdo->prepare("SELECT study_mode, SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND user_id = ? AND DATE(created_at) = CURDATE() GROUP BY study_mode");
     $stBM->execute([CURRENT_LANG, CURRENT_USER_ID]);
     foreach ($stBM->fetchAll(PDO::FETCH_KEY_PAIR) as $k => $v) if (isset($todayByMode[$k])) $todayByMode[$k] = (int)$v;

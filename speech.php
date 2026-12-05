@@ -3,7 +3,7 @@
 // 一段話口說：給一個題目講 1–2 分鐘，錄音直接交給 AI 聽（不先轉文字），依 CEFR 口說標準評分。
 //   - 五個項目各自給等級：用字句型、文法、流暢度、組織、發音
 //   - 逐句修正、發音問題、用自己的內容改寫成目標等級的範例說法、值得學的表達
-//   - 時間記成口說時數
+//   - 時間記成「一段話」（study_mode speech，獨立一類）
 require_once 'db.php';
 require_once 'analysis_lib.php';
 require_once 'AiService.php';
@@ -221,7 +221,7 @@ if ($recent) {
 <?php include 'nav.php'; ?>
 <div class="wrap">
     <h1>一段話口說</h1>
-    <div class="sub">給一個題目，準備 30 秒後講 1 到 2 分鐘。錄音直接交給 AI 聽（不先轉文字），依 CEFR 口說標準評五個項目：用字句型、文法、流暢度、組織、發音，再從你自己的講法出發給最小的改法和記法、下次可以換用的表達；修正句和表達可以加入口說複習，不會的字可以存到弱點分析。練習時間算進口說時數。</div>
+    <div class="sub">給一個題目，準備 30 秒後講 1 到 2 分鐘。錄音直接交給 AI 聽（不先轉文字），依 CEFR 口說標準評五個項目：用字句型、文法、流暢度、組織、發音，再從你自己的講法出發給最小的改法和記法、下次可以換用的表達；修正句和表達可以加入口說複習，不會的字可以存到弱點分析。練習時間在時數圖單獨算成「一段話」。</div>
 
     <?php if (!$ready): ?>
         <div class="card">還沒有一段話口說的資料表。請先在 phpMyAdmin 執行 <code>migrations/2026-12-05_add_speech_logs.sql</code>。</div>
@@ -287,7 +287,7 @@ if (READY) (function () {
         clock.stop();
         if (clock.peek() < 5) return;
         const fd = new FormData();
-        fd.append('action', 'save_time'); fd.append('target_lang', LANG); fd.append('study_mode', 'speaking'); fd.append('duration_sec', clock.take());
+        fd.append('action', 'save_time'); fd.append('target_lang', LANG); fd.append('study_mode', 'speech'); fd.append('duration_sec', clock.take());
         if (beacon && navigator.sendBeacon) navigator.sendBeacon('review.php', fd); else fetch('review.php', { method: 'POST', body: fd }).catch(() => {});
     }
     window.addEventListener('pagehide', () => saveTime(true));

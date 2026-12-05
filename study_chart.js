@@ -2,7 +2,7 @@
 (function () {
     const C = window.STUDY_CHART;
     if (!C) return;
-    const COLORS = { listening: '#338ced', speaking: '#e76624', output: '#00a888', fsi: '#d28e05', drill: '#9887ef', class: '#8a94a6' };
+    const COLORS = { listening: '#338ced', speaking: '#e76624', output: '#00a888', fsi: '#d28e05', drill: '#9887ef', speech: '#d6459b', class: '#8a94a6' };
     const modes = Object.keys(C.modes);
     const tip = document.getElementById('spTip');
     const pad = n => String(n).padStart(2, '0');
