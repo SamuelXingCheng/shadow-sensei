@@ -901,6 +901,91 @@ PROMPT;
     }
 
     /**
+     * 一段話口說：出一個題目（$type 題型代號，$desc 題型說明，$avoid 最近出過的題目標題，$level 目標等級）
+     * 回傳 ['title', 'prompt', 'points' => [...], 'prompt_tw']
+     */
+    public function generateSpeechTopic($type, $desc, array $avoid, $level) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $L = $this->libLang();
+        $avoidText = $avoid ? implode('、', $avoid) : '（無）';
+        $prompt = <<<PROMPT
+你是{$L['name']}口說考官。學生是在日本念書的台灣學生，平常要用{$L['name']}跟人溝通，也要做學術報告。目標等級是 CEFR {$level}。
+請出一個「講 1 到 2 分鐘」的口說題目，題型：{$desc}
+- 題目要具體、跟生活、學校、研究或社會議題有關，讓學生有東西可講，而且需要用到 {$level} 程度的表達（說明理由、舉例、比較、讓步、下結論）。
+- 不要跟這些最近出過的題目重複：{$avoidText}
+- points 是 3 個提示，告訴學生可以講哪些面向（用{$L['name']}，每個不超過 12 個字）。
+- prompt 用{$L['name']}寫，1 到 3 句；prompt_tw 是繁體中文翻譯。title 是 3 到 8 個字的簡短標題（{$L['name']}）。不要用表情符號。
+
+只回傳 JSON：{"title": "...", "prompt": "...", "points": ["...", "...", "..."], "prompt_tw": "..."}
+PROMPT;
+        $res = $this->callGeminiApi($prompt);
+        if (!is_array($res) || empty($res['prompt'])) throw new Exception("AI 出題失敗，請再試一次。");
+        return [
+            'title' => mb_substr(trim((string)($res['title'] ?? '')), 0, 80),
+            'prompt' => mb_substr(trim((string)$res['prompt']), 0, 600),
+            'points' => array_slice(array_values(array_filter(array_map(fn($p) => mb_substr(trim((string)$p), 0, 80), (array)($res['points'] ?? [])), 'strlen')), 0, 4),
+            'prompt_tw' => mb_substr(trim((string)($res['prompt_tw'] ?? '')), 0, 400),
+        ];
+    }
+
+    /**
+     * 一段話口說評分：直接聽錄音（不先轉文字），依 CEFR 口說標準給各項等級、修正和範例說法
+     * $topic: generateSpeechTopic 的結果，$audio: ['mime', 'data'(base64)]，$sec: 錄音秒數，$level: 學生的目標等級
+     */
+    public function evaluateSpeech(array $topic, array $audio, $sec, $level) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $L = $this->libLang();
+        $points = implode(' / ', $topic['points'] ?? []);
+        $prompt = <<<PROMPT
+你是嚴格但友善的{$L['name']}口說考官，用 CEFR 口說標準評分。學生的目標是 {$level}。附上的錄音是學生針對下面題目講的一段話（約 {$sec} 秒）。
+題目：{$topic['prompt']}
+提示：{$points}
+
+請直接聽錄音評分（發音、語調、停頓、流暢度都要從聲音判斷，不要只看內容）：
+1. transcript：把學生說的話原樣聽寫下來，說錯、重複、口頭禪（um、uh）也照實寫，不要幫他修正。
+2. overall：整體 CEFR 等級（A1、A2、B1、B2、C1、C2，可以加 + 表示接近上一級，例如 B2+）。要嚴格：只有用字精準、句型多變、很少錯誤、流暢自然、組織清楚才算 C1。
+3. criteria：五個項目各給等級和一兩句繁體中文評語（具體指出聽到的問題或優點）：
+   range（用字與句型的廣度）、accuracy（文法正確度）、fluency（流暢度、停頓、找字）、coherence（組織與連接詞）、pronunciation（發音、重音、語調）。
+4. corrections：最多 8 個最值得改的地方，original 是他說的原句（照聽寫）、better 是改成自然正確的說法、why 用繁體中文一句說明（文法錯、用字不自然、太口語、有更精準的說法）。先挑會影響等級的錯。
+5. pronunciation_notes：最多 4 個發音問題，word 是那個字、issue 用繁體中文說明（例如重音位置、th 發成 s、字尾子音不見）。沒有就給空陣列。
+6. model：用學生自己的內容和想法，改寫成 {$level} 程度的範例說法（大約同樣長度），讓他知道同樣的意思可以怎麼講得更好。
+7. phrases：3 到 5 個這次值得學的 {$level} 表達，expr 是表達、tw 是中文意思與用法。
+8. focus：下次最該加強的一件事，繁體中文一兩句。
+9. strengths：做得好的地方，繁體中文一兩句。
+錄音聽不清楚或幾乎沒說話時，overall 給 null，並在 focus 說明。不要用表情符號。
+
+只回傳 JSON：
+{"transcript": "...", "overall": "B2", "criteria": {"range": {"level": "B2", "comment": "..."}, "accuracy": {...}, "fluency": {...}, "coherence": {...}, "pronunciation": {...}}, "corrections": [{"original": "...", "better": "...", "why": "..."}], "pronunciation_notes": [{"word": "...", "issue": "..."}], "model": "...", "phrases": [{"expr": "...", "tw": "..."}], "focus": "...", "strengths": "..."}
+PROMPT;
+        $res = $this->callGeminiApi($prompt, [["inlineData" => ["mimeType" => $audio['mime'], "data" => $audio['data']]]]);
+        if (!is_array($res) || !isset($res['transcript'])) throw new Exception("AI 評分失敗，請再送一次。");
+        $lv = fn($v) => preg_match('/^(A1|A2|B1|B2|C1|C2)\+?$/', strtoupper(trim((string)$v))) ? strtoupper(trim((string)$v)) : null;
+        $txt = fn($v, $n = 600) => mb_substr(trim((string)$v), 0, $n);
+        $crit = [];
+        foreach (['range', 'accuracy', 'fluency', 'coherence', 'pronunciation'] as $k) {
+            $c = (array)($res['criteria'][$k] ?? []);
+            $crit[$k] = ['level' => $lv($c['level'] ?? ''), 'comment' => $txt($c['comment'] ?? '', 300)];
+        }
+        $list = fn($v, $keys, $max) => array_slice(array_values(array_filter(array_map(function ($x) use ($keys, $txt) {
+            if (!is_array($x)) return null;
+            $o = [];
+            foreach ($keys as $k) $o[$k] = $txt($x[$k] ?? '', 400);
+            return $o[$keys[0]] !== '' ? $o : null;
+        }, (array)$v))), 0, $max);
+        return [
+            'transcript' => $txt($res['transcript'], 4000),
+            'overall' => $lv($res['overall'] ?? ''),
+            'criteria' => $crit,
+            'corrections' => $list($res['corrections'] ?? [], ['original', 'better', 'why'], 8),
+            'pronunciation_notes' => $list($res['pronunciation_notes'] ?? [], ['word', 'issue'], 4),
+            'model' => $txt($res['model'] ?? '', 4000),
+            'phrases' => $list($res['phrases'] ?? [], ['expr', 'tw'], 5),
+            'focus' => $txt($res['focus'] ?? '', 400),
+            'strengths' => $txt($res['strengths'] ?? '', 400),
+        ];
+    }
+
+    /**
      * 聽解練習：一次出四題（抓重點、接下來做什麼、廣播、即時回應各一題）
      * $skills: [題型 => 訓練目的說明]，$hints: lsHints() 的結果
      * 回傳 [題型 => 原始題目陣列]，格式由 lsNormalizeItem() 檢查
