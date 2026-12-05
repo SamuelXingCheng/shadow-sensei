@@ -100,6 +100,14 @@ $pct = fn($n, $d) => $d ? round($n / $d * 100) : 0;
 $s = $pdo->prepare("SELECT l.id, l.title, t.title book FROM lessons l LEFT JOIN textbooks t ON t.id = l.textbook_id WHERE l.target_lang = ? ORDER BY l.textbook_id IS NULL, l.textbook_id, l.id");
 $s->execute([CURRENT_LANG]);
 $lessonRows = $s->fetchAll();
+
+// 聽解看解答時點選的不懂單字
+$lsWords = [];
+if (anTableExists($pdo, 'listening_words')) {
+    $s = $pdo->prepare("SELECT word, context, context_tw, item_id FROM listening_words WHERE user_id = ? AND target_lang = ? ORDER BY created_at DESC LIMIT 30");
+    $s->execute([CURRENT_USER_ID, CURRENT_LANG]);
+    $lsWords = $s->fetchAll();
+}
 ?>
 <!DOCTYPE html>
 <html lang="zh-TW">
@@ -236,7 +244,7 @@ $lessonRows = $s->fetchAll();
                 <?php else: ?>
                     <div class="lh-big">還沒做</div>
                 <?php endif; ?>
-                <div class="lh-note">一級最近 <?= LS_RECENT ?> 題答對 70% 以上（至少 <?= LS_SOLID_MIN ?> 題）算穩固。<a href="listen.php" style="color: var(--primary-color);">去聽解練習</a></div>
+                <div class="lh-note">一級最近 <?= LS_RECENT ?> 題裡答對而且至少大概聽懂的有 70% 以上（至少 <?= LS_SOLID_MIN ?> 題）算穩固。<a href="listen.php" style="color: var(--primary-color);">去聽解練習</a></div>
             </div>
             <div class="lh-box">
                 <div class="lh-label">依練習時數</div>
@@ -262,7 +270,7 @@ $lessonRows = $s->fetchAll();
         <?php if (!$ls['total']): ?>
             <div class="empty">還沒有聽解作答紀錄。<a class="btn btn-primary" href="listen.php">去聽解練習</a></div>
         <?php else: ?>
-            <?php foreach ($ls['levels'] as $lv => $L): if (!$L['n']) continue; $p = $pct($L['recentCorrect'], $L['recentN']); ?>
+            <?php foreach ($ls['levels'] as $lv => $L): if (!$L['n']) continue; $p = $pct($L['recentUnderstood'], $L['recentN']); ?>
                 <div class="hbar" style="grid-template-columns: 50px 1fr 90px;" title="全部 <?= $L['n'] ?> 題答對 <?= $L['correct'] ?> 題">
                     <span><?= $h($lv) ?></span>
                     <div class="track"><div style="width: <?= $p ?>%; <?= $L['status'] === 'solid' ? 'background: #36b37e;' : '' ?>"></div></div>
@@ -511,6 +519,29 @@ $lessonRows = $s->fetchAll();
         <?php endif; ?>
     </div>
 
+    <?php if ($lsWords): ?>
+    <div class="card" id="lsWords">
+        <h2>不熟的單字 <small>聽解看解答時點選的字、一段話口說存下的字，可以補例句練；會了就按「會了」拿掉</small></h2>
+        <?php foreach ($lsWords as $w): ?>
+            <div class="weak-item">
+                <div class="wi-main">
+                    <div class="wi-title"><?= $h($w['word']) ?></div>
+                    <div class="wi-sub"><?= $h($w['context']) ?><?= $w['context_tw'] ? '（' . $h($w['context_tw']) . '）' : '' ?></div>
+                </div>
+                <form class="fill-form" method="post" action="dashboard.php" onsubmit="return fillWord(this)">
+                    <input type="hidden" name="word" value="<?= $h($w['word']) ?>">
+                    <input type="hidden" name="meaning" value="<?= $h($w['item_id'] === null && strpos((string)$w['context'], '一段話口說') === 0 ? (string)$w['context_tw'] : '在聽解這句裡出現：' . $w['context'] . ($w['context_tw'] ? '（' . $w['context_tw'] . '）' : '')) ?>">
+                    <select name="return_lesson">
+                        <?php foreach ($lessonRows as $lr): ?><option value="<?= $lr['id'] ?>"><?= $h(($lr['book'] ? $lr['book'] . '・' : '') . $lr['title']) ?></option><?php endforeach; ?>
+                    </select>
+                    <button class="btn" type="submit">補 6 句</button>
+                    <button class="btn ls-done" type="button" data-w="<?= $h($w['word']) ?>">會了</button>
+                </form>
+            </div>
+        <?php endforeach; ?>
+    </div>
+    <?php endif; ?>
+
     <?php if (!empty($a['vocab'])): ?>
     <div class="card">
         <h2>比較弱的單字 <small>自己標不熟的次數，以及含這個字的句子困難或勉強的比例</small></h2>
@@ -639,6 +670,18 @@ document.querySelectorAll('.lv-pick').forEach(sel => sel.addEventListener('chang
     catch (e) { alert(e.message); }
 }));
 
+// 聽解不懂的單字：會了就拿掉
+document.querySelectorAll('.ls-done').forEach(b => b.addEventListener('click', async () => {
+    b.disabled = true;
+    const fd = new FormData(); fd.append('action', 'word'); fd.append('op', 'remove'); fd.append('word', b.dataset.w);
+    try {
+        const j = await (await fetch('listen.php', { method: 'POST', body: fd })).json();
+        if (!j.success) throw new Error(j.error || '失敗');
+        b.closest('.weak-item').remove();
+        if (!document.querySelector('#lsWords .weak-item')) document.getElementById('lsWords').remove();
+    } catch (e) { b.disabled = false; alert(e.message); }
+}));
+
 // 補練習句：帶句型去內容解析台生成，存入後回到這裡
 function fillPattern(form) {
     const add = (n, v) => { const i = document.createElement('input'); i.type = 'hidden'; i.name = n; i.value = v; form.appendChild(i); };
@@ -658,7 +701,7 @@ function fillWord(form) {
     add('return_to', 'analysis');
     add('generate_count', 6);
     add('vocab_words[]', form.word.value);
-    add('custom_prompt', '目的：「' + form.word.value + '」這個單字最近常卡住，需要更多練習。每一句都要用到這個字（可以變化），句子要短、日常、好跟讀，情境和句型都不一樣。' + (form.meaning.value ? '\n意思：' + form.meaning.value : ''));
+    add('custom_prompt', '目的：「' + form.word.value + '」這個單字最近常卡住，需要更多練習。每一句都要用到這個字（可以變化），句子要短、日常、好跟讀，情境和句型都不一樣。' + (form.meaning.value ? (form.meaning.value.startsWith('在聽解') ? '\n' : '\n意思：') + form.meaning.value : ''));
     return true;
 }
 

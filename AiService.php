@@ -730,6 +730,29 @@ PROMPT;
         $pText = $pLines ? implode("\n", $pLines) : '（沒有）';
         $fText = $focus ? implode('、', $focus) : '（沒有特別指定）';
         $html = $L['en'] ? '英文欄位 html 跟 text 一樣，不要加任何標籤。' : 'html 欄位：所有漢字都要用 <ruby>漢<rt>かん</rt></ruby> 標假名，一個漢字一個 ruby 標籤；text 欄位是純文字。';
+        $langRules = $L['en'] ? <<<'RULES'
+- 不要選句子已經是的形：已經是問句不選 question、已經是過去式不選 past、已經是進行式不選 progressive、已經有完成式不選 perfect、已經有這個句型就不要選這個 pattern。
+- 有兩個子句的句子（because / when / if / but 連接）只改主要子句的動詞，從屬子句不動；cue 要寫出改哪個動詞，例如「finish → present perfect」。
+- substitute：cue 寫要換進去的英文詞，例如 "the library"；這個詞一定要原樣出現在 text 裡，而且要換掉名詞、地點、時間或人，不要用疑問詞，換完句子仍要合理。
+- 其他 type 的 cue 寫具體目標形，讓學生看了只有一個答案，不要只寫 "have done"、"will" 這種文法名。例如 "finish → past"、"hasn't been able to"、"ask with Why"、"use should"、"she → they"、"going to + V"。
+- cue 最多 25 個字元，只寫目標形，不要解釋、不要把答案整句寫出來；cue 裡寫的英文詞一定要出現在答案裡。
+- 每一步只改提示說的那一個地方，其他用字保持原樣；但改了之後搭配不起來要一起調整（例如 already/yet、時間副詞 yesterday/tomorrow 跟著時態改）。
+- 每一句都要文法完全正確：冠詞（a / the）、單複數、第三人稱 -s 都要對。前一步如果有錯，不要沿用。
+- modal 要選意思合理的：must not 是「禁止」，不能拿來表示推測；推測過去用 must have / can't have / might have。改完意思說不通就換別的 type。
+- negative：肯定改否定；已經是否定就改回肯定，cue 寫 "make it affirmative"，時態不變。
+- 出完每一步先自己念一遍，確認是英文母語人士真的會說、意思說得通的句子；tw 要跟答案意思一致。
+RULES
+            : <<<'RULES'
+- 句子已經是問句就不要選 question；已經是普通形就不要選 plain；選了請求、邀請、たい 之後，後面不要再改時態。
+- 母句太短或只是附和（例如「うん。いつごろ？」）時，先用 substitute 或 pattern 把它補成完整的一句，再做其他變換。
+- type 是 substitute 時，cue 寫要換進去的日文詞，例如「図書館」；這個詞一定要原樣出現在變換後的 text 裡，而且要換掉名詞、地點、時間或人，不要用疑問詞。
+- 其他 type 的 cue 寫具體要說成什麼樣子，讓學生看了只有一個答案，不要只寫文法名稱。例如「〜ませんでした」「對朋友說（普通形）」「用 どこ 問」「〜てください」「〜たいです」。
+- cue 最多 12 個字，只寫目標形，不要解釋、不要把答案整句寫出來。
+- 每一步只改提示說的那一個地方：時態、用字（平假名或漢字）保持原樣。但如果改了之後跟句子裡其他詞搭不起來，要一起改到自然，例如「まだ〜ていません」改肯定要變成「もう〜ました」；搭配「おかげさまで」的句子不能改成壞消息。真的改不自然就換別的 type。
+- cue 裡寫的語尾（例如「〜ました」）一定要出現在答案裡，tw 要跟答案的意思一致。出完每一步先自己念一遍，確認是日本人真的會說的句子。
+- negative：句子是肯定就改否定；句子已經是否定就改回肯定，cue 寫「改成肯定（〜でした）」這類，時態不變。
+- substitute 換進去的詞要讓句子仍然合理（醫院可以換成診所，不要換成讓句子意思不通的詞）。
+RULES;
         $prompt = <<<PROMPT
 你是 FSI（美國外交學院）句型操練老師。學生是{$L['learner']}，要練「聽到提示，馬上把句子變換說出來」。
 請幫下面每個母句設計連續 {$steps} 個變換提示，像真正的 FSI 操練一樣一個接一個：
@@ -737,18 +760,10 @@ PROMPT;
 - 每一步只改一個地方，學生 2–3 秒內要能說出來；變換後的句子要自然、像母語人士會說的。
 - 每一步的 type 從【變換種類】選；同一個母句裡不要連續兩步用同一種。
 - 每一步都要真的讓句子變得不一樣，而且不能把句子變回前面出現過的樣子（不要這步改成問句、下一步又改回來）。
-- 句子已經是問句就不要選 question；已經是普通形就不要選 plain；選了請求、邀請、たい 之後，後面不要再改時態。
-- 母句太短或只是附和（例如「うん。いつごろ？」）時，先用 substitute 或 pattern 把它補成完整的一句，再做其他變換。
+{$langRules}
 - 優先多用這些 type（學生比較弱）：{$fText}
 - 每個母句至少用一次 pattern（有標「還沒練過」的優先），除非真的套不上去。
-- type 是 pattern 時，從【課本句型】選一個能自然套用的，grammar_id 填句型編號，cue 寫句型；用不上就不要選 pattern。
-- type 是 substitute 時，cue 寫要換進去的詞（{$L['name']}），例如「図書館」；這個詞一定要原樣出現在變換後的 text 裡，而且要換掉名詞、地點、時間或人，不要用疑問詞。
-- 其他 type 的 cue 寫具體要說成什麼樣子，讓學生看了只有一個答案，不要只寫文法名稱。例如「〜ませんでした」「對朋友說（普通形）」「用 どこ 問」「〜てください」「〜たいです」。
-- cue 最多 12 個字，只寫目標形，不要解釋、不要把答案整句寫出來。
-- 每一步只改提示說的那一個地方：時態、用字（平假名或漢字）保持原樣。但如果改了之後跟句子裡其他詞搭不起來，要一起改到自然，例如「まだ〜ていません」改肯定要變成「もう〜ました」；搭配「おかげさまで」的句子不能改成壞消息。真的改不自然就換別的 type。
-- cue 裡寫的語尾（例如「〜ました」）一定要出現在答案裡，tw 要跟答案的意思一致。出完每一步先自己念一遍，確認是日本人真的會說的句子。
-- negative：句子是肯定就改否定；句子已經是否定就改回肯定，cue 寫「改成肯定（〜でした）」這類，時態不變。
-- substitute 換進去的詞要讓句子仍然合理（醫院可以換成診所，不要換成讓句子意思不通的詞）。
+- type 是 pattern 時，從【課本句型】選一個能自然套用的，grammar_id 填句型編號，cue 寫句型；句子裡本來就有這個句型的不算套用；用不上就不要選 pattern。
 - {$html}
 - tw 是變換後句子的繁體中文翻譯。不要用任何表情符號。
 
@@ -773,6 +788,7 @@ PROMPT;
             // 檢查連續變換：句子沒變、變回前面出現過的句子、換單字的詞沒出現在答案裡，就從這一步截斷（後面的步驟是接著它變的）
             $norm = fn($t) => preg_replace('/[\s、。，,.？?！!「」]/u', '', mb_strtolower((string)$t));
             $seen = [$norm($bases[$id]['jp'] ?? '')];
+            $prevText = (string)($bases[$id]['jp'] ?? '');
             foreach ($steps_ as $st) {
                 if (!is_array($st) || trim((string)($st['text'] ?? '')) === '') break;
                 $nt = $norm($st['text']);
@@ -780,9 +796,11 @@ PROMPT;
                 if (($st['type'] ?? '') === 'substitute' && ($c = $norm($st['cue'] ?? '')) !== '' && mb_strpos($nt, $c) === false) break;
                 // 提示寫了語尾（〜ました、〜くないです），答案裡就要有，否則提示和答案對不起來
                 if (preg_match('/[〜~]([\p{Hiragana}\p{Katakana}ー]{2,})/u', (string)($st['cue'] ?? ''), $em) && mb_strpos($nt, $norm($em[1])) === false) break;
+                if ($L['en'] && !$this->fsiEnStepOk($st, $prevText)) break;
                 $seen[] = $nt;
+                $prevText = (string)$st['text'];
                 // 提示太長通常是在解釋或把答案寫出來了，改用種類名稱
-                if (mb_strlen((string)($st['cue'] ?? '')) > 16 && ($st['type'] ?? '') !== 'pattern') $st['cue'] = '';
+                if (mb_strlen((string)($st['cue'] ?? '')) > ($L['en'] ? 30 : 16) && ($st['type'] ?? '') !== 'pattern') $st['cue'] = '';
                 $type = (string)($st['type'] ?? '');
                 if (!isset($types[$type])) $type = 'substitute';
                 $gid = (int)($st['grammar_id'] ?? 0);
@@ -796,6 +814,225 @@ PROMPT;
             if (isset($out[$id]) && count($out[$id]) < 2) unset($out[$id]);
         }
         return $out;
+    }
+
+    /**
+     * FSI 單一變換連發：每個母句都做同一種變換（從母句直接變，不累積），提示用中文說要表達的意思
+     * $type: 變換代號，$typeDesc: 說明，$pattern: type 是 pattern 時的課本句型（[id, 句型]）
+     * 回傳 [母句編號 => ['form', 'cue', 'jp_html', 'jp_plain', 'tw']]，不適合這種變換的母句不回傳
+     */
+    public function generateFsiFocus(array $bases, $type, $typeDesc, array $pattern = []) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $L = $this->libLang();
+        $bLines = [];
+        foreach ($bases as $id => $b) $bLines[] = "{$id}: {$b['jp']}｜{$b['tw']}";
+        $bText = implode("\n", $bLines);
+        $what = $type === 'pattern' && $pattern ? "套用課本句型「{$pattern[1]}」" : "{$type}（{$typeDesc}）";
+        $html = $L['en'] ? '英文欄位 html 跟 text 一樣，不要加任何標籤。' : 'html 欄位：所有漢字都要用 <ruby>漢<rt>かん</rt></ruby> 標假名，一個漢字一個 ruby 標籤；text 欄位是純文字。';
+        $form = $L['en']
+            ? 'form 寫具體目標形，例如 "didn\'t + V"、"have been -ing"、"should + V"，最多 25 個字元；form 裡的英文詞要出現在答案裡。'
+            : 'form 寫具體目標形，例如「〜ませんでした」「〜てください」「〜たいです」，最多 12 個字；form 裡的語尾一定要出現在答案裡。';
+        $extra = $L['en']
+            ? '有兩個子句的句子只改主要子句的動詞。答案要文法完全正確（冠詞、單複數、第三人稱 -s），modal 意思要合理（must not 是禁止，不是推測）。'
+            : '改了之後跟句子裡其他詞搭不起來要一起改到自然（例如「まだ〜ていません」改肯定要變成「もう〜ました」）。時態、用字（平假名或漢字）其他地方保持原樣。';
+        $prompt = <<<PROMPT
+你是 FSI（美國外交學院）句型操練老師。學生是{$L['learner']}。這一組操練只練一種變換，連續很多句，讓學生練到反射。
+這組要練的變換：{$what}
+
+請把下面每個母句都做這個變換（每句都從母句直接變，不是接著上一句）：
+- 母句已經是這個形、或做這個變換會不自然的，就不要回傳那個母句。
+- 只改這個變換需要改的地方，其他保持原樣；變換後要是{$L['native']}真的會說的句子。{$extra}
+- cue 是給學生看的中文提示：用一句很短的中文說「要表達什麼意思」，讓學生要懂意思才說得出來，例如「（說你昨天沒去）」「（請對方等一下）」「（問他為什麼遲到）」。最多 15 個字，用全形括號包起來；不要寫文法名稱，也不要把整句答案翻譯出來。
+- {$form}
+- {$html}
+- tw 是變換後句子的繁體中文翻譯，要跟答案的意思一致。不要用任何表情符號。
+
+【母句】(編號: {$L['name']}｜中文)
+{$bText}
+
+只回傳 JSON，key 是母句編號：
+{"母句編號": {"form": "...", "cue": "（...）", "html": "...", "text": "...", "tw": "..."}}
+PROMPT;
+        $res = $this->callGeminiApi($prompt);
+        if (!is_array($res)) throw new Exception("AI 出題失敗，回傳格式無法解析。");
+        $norm = fn($t) => preg_replace('/[\s、。，,.？?！!「」]/u', '', mb_strtolower((string)$t));
+        $out = [];
+        foreach ($bases as $id => $b) {
+            $st = $res[$id] ?? $res[(string)$id] ?? null;
+            if (!is_array($st) || trim((string)($st['text'] ?? '')) === '') continue;
+            $nt = $norm($st['text']);
+            if ($nt === '' || $nt === $norm($b['jp'])) continue;
+            $formTxt = (string)($st['form'] ?? '');
+            if (preg_match('/[〜~]([\p{Hiragana}\p{Katakana}ー]{2,})/u', $formTxt, $em) && mb_strpos($nt, $norm($em[1])) === false) continue;
+            if ($L['en'] && !$this->fsiEnStepOk(['type' => $type, 'text' => $st['text']], (string)$b['jp'])) continue;
+            $cue = trim((string)($st['cue'] ?? ''));
+            if (mb_strlen($cue) > 24) $cue = '';
+            $out[$id] = [
+                'form' => mb_substr(trim($formTxt), 0, 40), 'cue' => $cue,
+                'jp_html' => trim((string)($st['html'] ?? $st['text'])), 'jp_plain' => trim((string)$st['text']), 'tw' => trim((string)($st['tw'] ?? '')),
+            ];
+        }
+        return $out;
+    }
+
+    /**
+     * 英文 FSI 每一步的基本檢查：答案要真的是這個種類的形（future 要有 will / going to 等），
+     * 句型步驟不能只是換一個字（母句本來就有這個句型時 AI 常這樣交差）
+     */
+    private function fsiEnStepOk(array $st, $prevText) {
+        $t = ' ' . strtolower((string)($st['text'] ?? '')) . ' ';
+        $type = (string)($st['type'] ?? '');
+        $need = [
+            'future' => "/\b(will|won't|going to)\b|'ll\b/",
+            'progressive' => "/\b(am|is|are|was|were|be|been|isn't|aren't|wasn't|weren't)\b.*\b\w{2,}ing\b|'(m|s|re)\s+(not\s+)?\w{2,}ing\b/",
+            'perfect' => "/\b(have|has|had|haven't|hasn't|hadn't)\b|'ve\b/",
+            'modal' => "/\b(can|can't|cannot|could|couldn't|should|shouldn't|must|mustn't|might|may|would|wouldn't|will|won't)\b/",
+        ];
+        if (isset($need[$type]) && !preg_match($need[$type], $t)) return false;
+        if ($type === 'question' && !preg_match('/\?\s*$/', trim($t))) return false;
+        if ($type === 'pattern') {
+            $tok = fn($x) => preg_split('/\s+/', trim(preg_replace("/[^a-z0-9' ]/", ' ', strtolower($x))), -1, PREG_SPLIT_NO_EMPTY);
+            $a = $tok($prevText); $b = $tok($t);
+            // 兩句只差一個字（或更少）就不算套用了句型
+            $diff = max(count(array_diff($a, $b)), count(array_diff($b, $a)));
+            if ($diff <= 1 && abs(count($a) - count($b)) <= 1) return false;
+        }
+        return true;
+    }
+
+    /**
+     * 一段話口說：出一個題目（$type 題型代號，$desc 題型說明，$avoid 最近出過的題目標題，$level 目標等級）
+     * 回傳 ['title', 'prompt', 'points' => [...], 'prompt_tw']
+     */
+    public function generateSpeechTopic($type, $desc, array $avoid, $level) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $L = $this->libLang();
+        $avoidText = $avoid ? implode('、', $avoid) : '（無）';
+        $prompt = <<<PROMPT
+你是{$L['name']}口說考官。學生是在日本念書的台灣學生，平常要用{$L['name']}跟人溝通，也要做學術報告。目標等級是 CEFR {$level}。
+請出一個「講 1 到 2 分鐘」的口說題目，題型：{$desc}
+- 題目要具體、跟生活、學校、研究或社會議題有關，讓學生有東西可講，而且需要用到 {$level} 程度的表達（說明理由、舉例、比較、讓步、下結論）。
+- 不要跟這些最近出過的題目重複：{$avoidText}
+- points 是 3 個提示，告訴學生可以講哪些面向（用{$L['name']}，每個不超過 12 個字）。
+- prompt 用{$L['name']}寫，1 到 3 句；prompt_tw 是繁體中文翻譯。title 是 3 到 8 個字的簡短標題（{$L['name']}）。不要用表情符號。
+
+只回傳 JSON：{"title": "...", "prompt": "...", "points": ["...", "...", "..."], "prompt_tw": "..."}
+PROMPT;
+        $res = $this->callGeminiApi($prompt);
+        if (!is_array($res) || empty($res['prompt'])) throw new Exception("AI 出題失敗，請再試一次。");
+        return [
+            'title' => mb_substr(trim((string)($res['title'] ?? '')), 0, 80),
+            'prompt' => mb_substr(trim((string)$res['prompt']), 0, 600),
+            'points' => array_slice(array_values(array_filter(array_map(fn($p) => mb_substr(trim((string)$p), 0, 80), (array)($res['points'] ?? [])), 'strlen')), 0, 4),
+            'prompt_tw' => mb_substr(trim((string)($res['prompt_tw'] ?? '')), 0, 400),
+        ];
+    }
+
+    /**
+     * 一段話口說評分：直接聽錄音（不先轉文字），依 CEFR 口說標準給各項等級、修正和範例說法
+     * $topic: generateSpeechTopic 的結果，$audio: ['mime', 'data'(base64)]，$sec: 錄音秒數，$level: 學生的目標等級
+     */
+    public function evaluateSpeech(array $topic, array $audio, $sec, $level) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $L = $this->libLang();
+        $points = implode(' / ', $topic['points'] ?? []);
+        $langRule = $L['en']
+            ? "- 英文欄位不要用任何 HTML 標籤，html 欄位跟 fix 一樣放純文字。"
+            : "- 日文的 html 欄位：所有漢字逐字用 <ruby>漢<rt>かん</rt></ruby> 標平假名（一個漢字一個 ruby），其他欄位放純文字不加標籤。\n- 日文特別注意：敬體常體混用、助詞（は／が、に／で、を）、動詞變化、自然的語序，發音注意長音、促音、拗音、ん、高低音調。\n- 逐字稿用假名漢字照聽到的寫，聽不清楚的字用（？）。";
+        $prompt = <<<PROMPT
+你是嚴格但友善的{$L['name']}口說老師，用 CEFR 口說標準評分。學生是{$L['learner']}，這次目標是 {$level}。附上的錄音是學生針對下面題目講的一段話（約 {$sec} 秒）。
+題目：{$topic['prompt']}
+提示：{$points}
+
+教學原則（很重要）：學生要的是「從自己現在的講法出發、最容易學會的改法」，不是直接換成完美的句子。
+- 修正時保留他的用字、句型和意思，只改「不改就錯或聽起來很怪」的地方，改動越少越好。改完的句子是他下次馬上講得出來的程度（大約比他現在高一點，不要一下子跳到目標等級）。
+- 完美的說法只當參考，另外放。
+- 每個修正都要給一個好記的規則或方法，讓他下次自己會改。
+
+請直接聽錄音評分（發音、語調、停頓、流暢度都要從聲音判斷，不要只看內容）：
+1. transcript：把學生說的話原樣聽寫下來，說錯、重複、口頭禪（um、uh、えーと）也照實寫，不要幫他修正。
+2. overall：整體 CEFR 等級（A1、A2、B1、B2、C1、C2，可以加 + 表示接近上一級，例如 B2+）。要嚴格：只有用字精準、句型多變、很少錯誤、流暢自然、組織清楚才算 C1。
+3. criteria：五個項目各給等級和一兩句繁體中文評語（具體指出聽到的問題或優點）：
+   range（用字與句型的廣度）、accuracy（文法正確度）、fluency（流暢度、停頓、找字）、coherence（組織與連接詞）、pronunciation（發音、重音、語調）。
+4. corrections：最多 6 個，挑「最常犯、最容易改、改了效果最大」的，先挑會影響理解或等級的錯。每個：
+   - original：他說的那一句（照聽寫，可以只取有問題的那一段，但要是完整的意思單位）
+   - fix：最小改法。用他原本的句子，只改必要的字，其他照舊。
+   - kind：grammar（文法）、word（用字）、natural（文法對但不自然）、missing（缺連接或主詞等）其中一個
+   - why：繁體中文一句說明錯在哪
+   - tip：繁體中文一句好記的規則或方法（例如「look forward to 後面接 -ing」「先講結論再講理由」）
+   - natural：（選填）程度更高或更道地的說法，只在跟 fix 差很多、值得參考時才給，否則空字串
+   - tw：fix 的繁體中文意思
+   - html：fix 的版本（日文加振假名，英文純文字）
+5. pronunciation_notes：最多 4 個發音問題，word 是那個字、issue 用繁體中文說明（例如重音位置、th 發成 s、字尾子音不見、長音不夠長），tip 是一句練習方法。沒有就給空陣列。
+6. phrases：3 到 5 個「依他這次的講法可以升級」的表達。said 是他這次用的較簡單說法（照聽寫的一小段，沒有對應就空字串），expr 是可以換成的表達或句型（他現在的程度學得會的，大約高半級到一級），tw 是中文意思與什麼時候用，example 是用他這次的內容造的一句例句，example_tw 是例句的中文，example_html 是例句（日文加振假名，英文純文字）。
+7. vocab：最多 5 個他想講但不會講的字（例如停下來找字、用母語或繞一大圈說明的地方），或用錯的字。word 是正確的字，tw 是中文意思，note 是繁體中文說明他當時怎麼講的。沒有就給空陣列。
+8. plan：同一題再講一次時的做法，繁體中文 3 到 4 個短步驟（例如「先用一句講結論」「第一個理由用 First of all 帶出」），要具體到他這個題目。
+9. model：用學生自己的內容和想法，改寫成 {$level} 程度的範例說法（大約同樣長度），當作參考。
+10. focus：下次最該加強的一件事，繁體中文一兩句。
+11. strengths：做得好的地方，繁體中文一兩句。
+錄音聽不清楚或幾乎沒說話時，overall 給 null，並在 focus 說明。
+{$langRule}
+- 不要用表情符號。
+
+只回傳 JSON：
+{"transcript": "...", "overall": "B2", "criteria": {"range": {"level": "B2", "comment": "..."}, "accuracy": {...}, "fluency": {...}, "coherence": {...}, "pronunciation": {...}}, "corrections": [{"original": "...", "fix": "...", "kind": "grammar", "why": "...", "tip": "...", "natural": "", "tw": "...", "html": "..."}], "pronunciation_notes": [{"word": "...", "issue": "...", "tip": "..."}], "phrases": [{"said": "...", "expr": "...", "tw": "...", "example": "...", "example_tw": "...", "example_html": "..."}], "vocab": [{"word": "...", "tw": "...", "note": "..."}], "plan": ["..."], "model": "...", "focus": "...", "strengths": "..."}
+PROMPT;
+        $res = $this->callGeminiApi($prompt, [["inlineData" => ["mimeType" => $audio['mime'], "data" => $audio['data']]]]);
+        if (!is_array($res) || !isset($res['transcript'])) throw new Exception("AI 評分失敗，請再送一次。");
+        $lv = fn($v) => preg_match('/^(A1|A2|B1|B2|C1|C2)\+?$/', strtoupper(trim((string)$v))) ? strtoupper(trim((string)$v)) : null;
+        $txt = fn($v, $n = 600) => mb_substr(trim((string)$v), 0, $n);
+        // 振假名只留 ruby/rt，英文不留任何標籤
+        $html = function ($v, $plain) use ($L) {
+            $v = trim((string)$v);
+            if ($L['en'] || $v === '' || strip_tags($v) === '') return htmlspecialchars($plain, ENT_QUOTES, 'UTF-8');
+            $v = strip_tags($v, '<ruby><rt>');
+            $v = preg_replace('/<(ruby|rt)\b[^>]*>/i', '<$1>', $v);
+            return mb_substr($v, 0, 2000);
+        };
+        $crit = [];
+        foreach (['range', 'accuracy', 'fluency', 'coherence', 'pronunciation'] as $k) {
+            $c = (array)($res['criteria'][$k] ?? []);
+            $crit[$k] = ['level' => $lv($c['level'] ?? ''), 'comment' => $txt($c['comment'] ?? '', 300)];
+        }
+        $list = fn($v, $keys, $max) => array_slice(array_values(array_filter(array_map(function ($x) use ($keys, $txt) {
+            if (!is_array($x)) return null;
+            $o = [];
+            foreach ($keys as $k) $o[$k] = $txt($x[$k] ?? '', 400);
+            return $o[$keys[0]] !== '' ? $o : null;
+        }, (array)$v))), 0, $max);
+        $fixes = [];
+        foreach ((array)($res['corrections'] ?? []) as $x) {
+            if (!is_array($x)) continue;
+            $fix = $txt($x['fix'] ?? ($x['better'] ?? ''), 400);
+            $orig = $txt($x['original'] ?? '', 400);
+            if ($fix === '' || $orig === '') continue;
+            $nat = $txt($x['natural'] ?? '', 400);
+            $fixes[] = ['original' => $orig, 'fix' => $fix, 'kind' => in_array($x['kind'] ?? '', ['grammar', 'word', 'natural', 'missing'], true) ? $x['kind'] : 'grammar',
+                'why' => $txt($x['why'] ?? '', 300), 'tip' => $txt($x['tip'] ?? '', 200), 'natural' => $nat === $fix ? '' : $nat,
+                'tw' => $txt($x['tw'] ?? '', 300), 'html' => $html($x['html'] ?? '', $fix)];
+            if (count($fixes) >= 6) break;
+        }
+        $phrases = [];
+        foreach ((array)($res['phrases'] ?? []) as $x) {
+            if (!is_array($x) || $txt($x['expr'] ?? '') === '') continue;
+            $ex = $txt($x['example'] ?? '', 400);
+            $phrases[] = ['said' => $txt($x['said'] ?? '', 200), 'expr' => $txt($x['expr'], 200), 'tw' => $txt($x['tw'] ?? '', 300),
+                'example' => $ex, 'example_tw' => $txt($x['example_tw'] ?? '', 300), 'example_html' => $ex === '' ? '' : $html($x['example_html'] ?? '', $ex)];
+            if (count($phrases) >= 5) break;
+        }
+        return [
+            'transcript' => $txt($res['transcript'], 4000),
+            'overall' => $lv($res['overall'] ?? ''),
+            'criteria' => $crit,
+            'corrections' => $fixes,
+            'pronunciation_notes' => $list($res['pronunciation_notes'] ?? [], ['word', 'issue', 'tip'], 4),
+            'phrases' => $phrases,
+            'vocab' => $list($res['vocab'] ?? [], ['word', 'tw', 'note'], 5),
+            'plan' => array_slice(array_values(array_filter(array_map(fn($p) => $txt(is_string($p) ? $p : '', 160), (array)($res['plan'] ?? [])))), 0, 4),
+            'model' => $txt($res['model'] ?? '', 4000),
+            'focus' => $txt($res['focus'] ?? '', 400),
+            'strengths' => $txt($res['strengths'] ?? '', 400),
+        ];
     }
 
     /**

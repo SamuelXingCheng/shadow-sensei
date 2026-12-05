@@ -1,8 +1,8 @@
-// 智能複習：600 小時計畫圖表（各模式堆疊條、半年熱力圖、最近 14 天長條）
+// 智能複習：時數計畫圖表（日文 960、英文 700 小時到 C2）（各模式堆疊條、半年熱力圖、最近 14 天長條）
 (function () {
     const C = window.STUDY_CHART;
     if (!C) return;
-    const COLORS = { listening: '#338ced', speaking: '#e76624', output: '#00a888', fsi: '#d28e05', drill: '#9887ef' };
+    const COLORS = { listening: '#338ced', speaking: '#e76624', output: '#00a888', fsi: '#d28e05', drill: '#9887ef', speech: '#d6459b', class: '#8a94a6' };
     const modes = Object.keys(C.modes);
     const tip = document.getElementById('spTip');
     const pad = n => String(n).padStart(2, '0');
@@ -38,7 +38,7 @@
             .map(m => `<div class="sp-tip-row"><i style="background:${COLORS[m]}"></i>${C.modes[m]}<b>${fmtMin(byMode[m])}</b></div>`).join('');
     }
 
-    // 1. 各模式堆疊條（以 600 小時為全長，每 100 小時一個刻度）
+    // 1. 各模式堆疊條（以目標時數為全長，每 100 小時一個刻度）
     const stack = document.getElementById('spStack');
     const targetSec = C.target * 3600;
     modes.forEach(m => {
@@ -83,7 +83,7 @@
             html += `<div class="sp-stage-track"><div style="width:${pct}%"></div></div>` +
                 `<div class="next">再練 <b>${(next.h - totalH).toFixed(1)} 小時</b>進入「${next.name}」：${next.can[0]}</div>`;
         } else {
-            html += '<div class="next">600 小時達成！</div>';
+            html += `<div class="next">${C.target} 小時達成！</div>`;
         }
         if (examIdx >= 0) html += `<div class="next">照目前速度，JLPT 前約累積 ${C.hoursByExam} 小時，會到「${stages[examIdx].name}」${stages[examIdx].level ? `（${stages[examIdx].level}）` : ''}。</div>`;
         const SL = C.sentenceLevel;
@@ -92,7 +92,7 @@
             const mat = Object.entries(SL.mature).map(([k, v]) => `${k} ${v}`).join('・');
             html += `<div class="sp-sent">依句子掌握：<b>${SL.tagged ? lv : '句型還沒標級數'}</b><span>已掌握 ${mat} 句</span><a href="analysis.php">看弱點分析</a></div>`;
             const LS = SL.listen;
-            html += `<div class="sp-sent">聽解答對率：<b>${LS ? (LS.level ? `${LS.level} 穩固，正在練 ${LS.next}` : `正在練 ${LS.next}`) : '還沒做'}</b><span>${LS ? `${LS.total} 題・答對 ${LS.rate}%` : '會話與廣播四種題型'}</span><a href="listen.php">去聽解練習</a></div>`;
+            html += `<div class="sp-sent">聽解答對率：<b>${LS ? (LS.level ? `${LS.level} 穩固，正在練 ${LS.next}` : `正在練 ${LS.next}`) : '還沒做'}</b><span>${LS ? `${LS.total} 題・答對 ${LS.rate}%${LS.audioMin ? `・實際聽 ${LS.audioMin} 分鐘` : ''}` : '會話與廣播四種題型'}</span><a href="listen.php">去聽解練習</a></div>`;
         }
         document.getElementById('spStageNow').innerHTML = html;
         document.getElementById('spStages').innerHTML = stages.map((s, i) => {
