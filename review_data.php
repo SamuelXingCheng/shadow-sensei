@@ -423,6 +423,10 @@ try {
     $stBM = $pdo->prepare("SELECT study_mode, SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND user_id = ? AND DATE(created_at) = CURDATE() GROUP BY study_mode");
     $stBM->execute([CURRENT_LANG, CURRENT_USER_ID]);
     foreach ($stBM->fetchAll(PDO::FETCH_KEY_PAIR) as $k => $v) if (isset($todayByMode[$k])) $todayByMode[$k] = (int)$v;
+    // 「現在先做什麼」建議卡
+    require_once __DIR__ . '/coach_lib.php';
+    $coachD = coachData($pdo, CURRENT_LANG, CURRENT_USER_ID, ['speaking' => $statTodayS ?? 0, 'output' => $statTodayO ?? 0], $todayByMode, DEBT_THRESHOLD);
+    $coach = coachAdvice($coachD);
     
     $h = str_pad(floor($todaySeconds / 3600), 2, '0', STR_PAD_LEFT);
     $m = str_pad(floor(($todaySeconds % 3600) / 60), 2, '0', STR_PAD_LEFT);

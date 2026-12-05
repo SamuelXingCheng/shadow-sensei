@@ -173,6 +173,21 @@
         .btn-good { background-color: var(--btn-good); }
         .btn-easy { background-color: var(--btn-easy); }
         .skip-panel { margin-top: 12px; display: flex; justify-content: center; flex-wrap: wrap; gap: 4px; }
+        .coach-card { background: var(--card-bg); border: 1px solid var(--border-color); border-left: 4px solid var(--primary-color); border-radius: 6px; padding: 14px 16px; margin-bottom: 16px; }
+        .coach-label { font-size: 0.75rem; font-weight: 700; color: var(--text-muted); margin-bottom: 4px; }
+        .coach-main { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+        .coach-title { font-size: 1.05rem; font-weight: 700; }
+        .coach-why { font-size: 0.85rem; color: var(--text-muted); margin-top: 2px; line-height: 1.6; }
+        .coach-btn { flex-shrink: 0; background: var(--primary-color); color: #fff; text-decoration: none; padding: 8px 14px; border-radius: 6px; font-weight: 600; font-size: 0.9rem; }
+        .coach-note { font-size: 0.82rem; color: var(--btn-hard, #ffab00); margin-top: 8px; }
+        .coach-more { font-size: 0.85rem; padding: 4px 0; display: flex; flex-direction: column; }
+        .coach-more a { color: var(--primary-color); font-weight: 600; text-decoration: none; }
+        .coach-more span { color: var(--text-muted); font-size: 0.8rem; }
+        .coach-modes { margin-top: 10px; font-size: 0.85rem; }
+        .coach-modes summary { cursor: pointer; color: var(--text-muted); font-size: 0.8rem; }
+        .coach-row { display: flex; gap: 10px; padding: 4px 0; border-top: 1px solid var(--border-color); }
+        .coach-row b { width: 36px; flex-shrink: 0; }
+        .coach-row span { color: var(--text-muted); }
         .archive-toast { position: fixed; left: 50%; top: 16px; transform: translateX(-50%); background: #172b4d; color: #fff; padding: 10px 16px; border-radius: 6px; font-size: 0.9rem; display: none; align-items: center; gap: 12px; z-index: 9000; box-shadow: 0 4px 12px rgba(0,0,0,0.3); max-width: calc(100% - 32px); }
         .archive-toast button { background: transparent; border: 1px solid #fff; color: #fff; border-radius: 4px; padding: 4px 10px; font-weight: 600; cursor: pointer; flex-shrink: 0; }
         .reason-backdrop { display: none; position: fixed; inset: 0; background: rgba(9, 30, 66, 0.45); z-index: 9500; align-items: flex-end; justify-content: center; }
@@ -407,6 +422,34 @@
                 </form>
             </div>
         </div>
+
+        <?php if (!empty($coach)): $cd = $coachD; $hc = fn($t) => htmlspecialchars((string)$t, ENT_QUOTES, 'UTF-8'); ?>
+        <div class="coach-card">
+            <div class="coach-label">現在先做</div>
+            <div class="coach-main">
+                <div>
+                    <div class="coach-title"><?= $hc($coach['main']['title']) ?></div>
+                    <div class="coach-why"><?= $hc($coach['main']['why']) ?></div>
+                </div>
+                <a class="coach-btn" href="<?= $hc($coach['main']['href']) ?>"><?= $hc($coach['main']['btn']) ?></a>
+            </div>
+            <?php if ($coach['balance']): ?><div class="coach-note"><?= $hc($coach['balance']) ?></div><?php endif; ?>
+            <?php if ($coach['more']): ?>
+                <div class="coach-label" style="margin-top: 10px;">接著可以</div>
+                <?php foreach ($coach['more'] as $t): ?>
+                    <div class="coach-more"><a href="<?= $hc($t['href']) ?>"><?= $hc($t['title']) ?></a><span><?= $hc($t['why']) ?></span></div>
+                <?php endforeach; ?>
+            <?php endif; ?>
+            <details class="coach-modes">
+                <summary>各模式狀況</summary>
+                <div class="coach-row"><b>口說</b><span>待複習 <?= $cd['speaking']['due'] ?>・沒練過 <?= $cd['speaking']['new'] ?>・今天 <?= $cd['speaking']['today'] ?> 句・<?= $cd['speaking']['min'] ?> 分</span></div>
+                <div class="coach-row"><b>輸出</b><span>待複習 <?= $cd['output']['due'] ?>・可練新句 <?= $cd['output']['new'] ?>・今天 <?= $cd['output']['today'] ?> 句・<?= $cd['output']['min'] ?> 分</span></div>
+                <div class="coach-row"><b>FSI</b><span>今天 <?= $cd['fsi']['today'] ?> 個提示・<?= $cd['fsi']['min'] ?> 分<?= $cd['fsi']['weak'] ? '・最不順：' . $hc($cd['fsi']['weak']) : '' ?></span></div>
+                <div class="coach-row"><b>聽解</b><span>今天 <?= $cd['listening']['today'] ?> 題・<?= $cd['listening']['min'] ?> 分<?= $cd['listening']['level'] ? '・聽力程度 ' . $hc($cd['listening']['level']) : '' ?><?= $cd['listening']['variants'] ? '・變化題 ' . $cd['listening']['variants'] . ' 題' : '' ?></span></div>
+                <div class="coach-row"><b>特訓</b><span>今天 <?= $cd['drill']['min'] ?> 分<?= $cd['drill']['weak'] ? '・最弱：' . $hc($cd['drill']['weak']) . ' ' . $cd['drill']['weakRate'] . '%' : '' ?></span></div>
+            </details>
+        </div>
+        <?php endif; ?>
 
         <div class="stats-panel" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px;">
             <div class="stat-item">
