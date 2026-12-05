@@ -26,6 +26,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     exit; 
 }
 
+// 修改今日各模式的學習時數（不小心待機讓時數多跑時用）：該模式今天的紀錄換成一筆新的總數
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'adjust_time') {
+    header('Content-Type: application/json; charset=utf-8');
+    $set = json_decode((string)($_POST['minutes'] ?? '{}'), true);
+    if (!is_array($set)) { echo json_encode(['success' => false, 'error' => '格式不對']); exit; }
+    try {
+        $pdo->beginTransaction();
+        foreach ($set as $mode => $min) {
+            if (!in_array($mode, ['listening', 'speaking', 'output', 'fsi', 'drill'], true)) continue;
+            $sec = (int)round(max(0, min(720, (float)$min)) * 60);
+            $pdo->prepare("DELETE FROM study_logs WHERE user_id = ? AND target_lang = ? AND study_mode = ? AND DATE(created_at) = CURDATE()")->execute([CURRENT_USER_ID, CURRENT_LANG, $mode]);
+            if ($sec > 0) $pdo->prepare("INSERT INTO study_logs (user_id, target_lang, study_mode, duration_sec) VALUES (?, ?, ?, ?)")->execute([CURRENT_USER_ID, CURRENT_LANG, $mode, $sec]);
+        }
+        $pdo->commit();
+        echo json_encode(['success' => true]);
+    } catch (Exception $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        echo json_encode(['success' => false, 'error' => '儲存失敗']);
+    }
+    exit;
+}
+
 // 🚀 2. 修復背景發送的「單句完成統計」請求
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'log_stat') {
     $lang = $_POST['target_lang'] ?? 'ja';
@@ -252,6 +274,12 @@ try {
     $stmtTodayL = $pdo->prepare("SELECT COUNT(DISTINCT u.sentence_id) FROM user_progress u INNER JOIN sentences s ON u.sentence_id = s.id WHERE s.target_lang = ? AND u.review_mode = 'listening' AND u.user_id = ? AND DATE(u.last_reviewed_at) = CURDATE()");
     $stmtTodayL->execute([CURRENT_LANG, CURRENT_USER_ID]);
     $statTodayL = (int)$stmtTodayL->fetchColumn();
+    // 聽解練習（listen.php）今天作答的題數
+    try {
+        $st = $pdo->prepare("SELECT COUNT(*) FROM listening_logs WHERE user_id = ? AND target_lang = ? AND DATE(created_at) = CURDATE()");
+        $st->execute([CURRENT_USER_ID, CURRENT_LANG]);
+        $statTodayL += (int)$st->fetchColumn();
+    } catch (PDOException $e) {}
 
     $stmtTodayS = $pdo->prepare("SELECT COUNT(DISTINCT u.sentence_id) FROM user_progress u INNER JOIN sentences s ON u.sentence_id = s.id WHERE s.target_lang = ? AND u.review_mode = 'speaking' AND u.user_id = ? AND DATE(u.last_reviewed_at) = CURDATE()");
     $stmtTodayS->execute([CURRENT_LANG, CURRENT_USER_ID]);
@@ -264,6 +292,12 @@ try {
     $stmtTodayF = $pdo->prepare("SELECT COUNT(DISTINCT u.sentence_id) FROM user_progress u INNER JOIN sentences s ON u.sentence_id = s.id WHERE s.target_lang = ? AND u.review_mode = 'fsi' AND u.user_id = ? AND DATE(u.last_reviewed_at) = CURDATE()");
     $stmtTodayF->execute([CURRENT_LANG, CURRENT_USER_ID]);
     $statTodayF = (int)$stmtTodayF->fetchColumn();
+    // FSI 連續變換（fsi.php）今天作答的提示數
+    try {
+        $st = $pdo->prepare("SELECT COUNT(*) FROM fsi_logs WHERE user_id = ? AND target_lang = ? AND DATE(created_at) = CURDATE()");
+        $st->execute([CURRENT_USER_ID, CURRENT_LANG]);
+        $statTodayF += (int)$st->fetchColumn();
+    } catch (PDOException $e) {}
 
     $stmtTodayTotal = $pdo->prepare("SELECT COUNT(DISTINCT u.sentence_id) FROM user_progress u INNER JOIN sentences s ON u.sentence_id = s.id WHERE s.target_lang = ? AND u.user_id = ? AND DATE(u.last_reviewed_at) = CURDATE()");
     $stmtTodayTotal->execute([CURRENT_LANG, CURRENT_USER_ID]);
@@ -385,6 +419,10 @@ try {
     $stmtTodayTime = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND user_id = ? AND DATE(created_at) = CURDATE()");
     $stmtTodayTime->execute([CURRENT_LANG, CURRENT_USER_ID]);
     $todaySeconds = (int)$stmtTodayTime->fetchColumn();
+    $todayByMode = ['listening' => 0, 'speaking' => 0, 'output' => 0, 'fsi' => 0, 'drill' => 0];
+    $stBM = $pdo->prepare("SELECT study_mode, SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND user_id = ? AND DATE(created_at) = CURDATE() GROUP BY study_mode");
+    $stBM->execute([CURRENT_LANG, CURRENT_USER_ID]);
+    foreach ($stBM->fetchAll(PDO::FETCH_KEY_PAIR) as $k => $v) if (isset($todayByMode[$k])) $todayByMode[$k] = (int)$v;
     
     $h = str_pad(floor($todaySeconds / 3600), 2, '0', STR_PAD_LEFT);
     $m = str_pad(floor(($todaySeconds % 3600) / 60), 2, '0', STR_PAD_LEFT);

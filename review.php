@@ -388,7 +388,23 @@
                     <span>今日累計學習時數</span>
                     <span style="color: var(--btn-hard); font-weight: 800; font-size: 1.1rem;"><?= $todayTotalTimeDisplay ?? '00:00:00' ?></span>
                 </div>
-                <div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 4px;">包含聽、說、輸出、FSI四大模式總投入時間</div>
+                <?php $tmNames = ['listening' => '聽力', 'speaking' => '口說', 'output' => '輸出', 'fsi' => 'FSI', 'drill' => '特訓']; $tmBy = $todayByMode ?? []; ?>
+                <div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 4px;">
+                    <?= implode('・', array_map(fn($k) => $tmNames[$k] . ' ' . round(($tmBy[$k] ?? 0) / 60) . ' 分', array_keys($tmNames))) ?>
+                    <a href="#" onclick="document.getElementById('tm-edit').hidden = !document.getElementById('tm-edit').hidden; return false;" style="color: var(--primary-color); margin-left: 6px;">修改</a>
+                </div>
+                <form id="tm-edit" hidden onsubmit="return saveTodayTime(event)" style="margin-top: 8px; font-size: 0.85rem;">
+                    <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 6px;">
+                        <?php foreach ($tmNames as $k => $n): ?>
+                            <label style="display: flex; align-items: center; gap: 4px;"><?= $n ?>
+                                <input type="number" name="<?= $k ?>" min="0" max="720" step="1" value="<?= round(($tmBy[$k] ?? 0) / 60) ?>" style="width: 56px; padding: 3px 4px; background: var(--light-bg-1); color: var(--text-main); border: 1px solid var(--border-color); border-radius: 4px;"> 分</label>
+                        <?php endforeach; ?>
+                    </div>
+                    <div style="margin-top: 6px; display: flex; gap: 8px; align-items: center;">
+                        <button type="submit" style="padding: 4px 12px; border-radius: 4px; border: 1px solid var(--primary-color); background: var(--primary-color); color: #fff; cursor: pointer;">儲存</button>
+                        <span style="color: var(--text-muted);">只改今天的時數，改好會重新整理。</span>
+                    </div>
+                </form>
             </div>
         </div>
 
@@ -659,6 +675,20 @@
     </script>
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
     <script src="study_chart.js?v=<?= time() ?>"></script>
+    <script>
+    async function saveTodayTime(e) {
+        e.preventDefault();
+        const f = e.target, m = {};
+        f.querySelectorAll('input[type=number]').forEach(i => { if (i.value !== i.defaultValue) m[i.name] = i.value || 0; }); // 只送有改的，沒改的保留原本的秒數
+        const fd = new FormData(); fd.append('action', 'adjust_time'); fd.append('minutes', JSON.stringify(m));
+        try {
+            const j = await (await fetch('review.php', { method: 'POST', body: fd })).json();
+            if (!j.success) throw new Error(j.error || '儲存失敗');
+            location.reload();
+        } catch (err) { alert(err.message); }
+        return false;
+    }
+    </script>
     <script src="pron_fix.js?v=<?= time() ?>"></script>
     <script src="review.js?v=<?= time() ?>"></script>
 </body>
