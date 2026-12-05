@@ -351,12 +351,12 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
         </div>
     </div>
 
-<script src="drill_verb.js"></script>
-<script src="drill_topics.js"></script>
-<script src="drill_topics_more.js"></script>
-<script src="drill_topics_vocab.js"></script>
-<script src="drill_en.js"></script>
-<script src="drill.js"></script>
+<script src="drill_verb.js?v=<?= @filemtime(__DIR__ . "/drill_verb.js") ?>"></script>
+<script src="drill_topics.js?v=<?= @filemtime(__DIR__ . "/drill_topics.js") ?>"></script>
+<script src="drill_topics_more.js?v=<?= @filemtime(__DIR__ . "/drill_topics_more.js") ?>"></script>
+<script src="drill_topics_vocab.js?v=<?= @filemtime(__DIR__ . "/drill_topics_vocab.js") ?>"></script>
+<script src="drill_en.js?v=<?= @filemtime(__DIR__ . "/drill_en.js") ?>"></script>
+<script src="drill.js?v=<?= @filemtime(__DIR__ . "/drill.js") ?>"></script>
 <script>
 const WORDS = <?= json_encode($verbs, JSON_UNESCAPED_UNICODE) ?>;
 const STATS = <?= json_encode((object)$stats, JSON_UNESCAPED_UNICODE) ?>;
