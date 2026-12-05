@@ -91,9 +91,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $chosen = (int)($_POST['chosen'] ?? -1);
             $plays = max(1, min(9, (int)($_POST['plays'] ?? 1)));
             $correct = $chosen === (int)$q['answer'] ? 1 : 0;
-            $pdo->prepare("INSERT IGNORE INTO listening_logs (user_id, item_id, target_lang, type, skill, level, chosen, is_correct, plays, is_variant) VALUES (?,?,?,?,?,?,?,?,?,?)")
-                ->execute([$uid, $id, $lang, $item['type'], $item['skill'], $item['level'], $chosen, $correct, $plays, $item['variant_of'] !== null ? 1 : 0]);
+            $comp = (int)($_POST['comprehension'] ?? 0);
+            $comp = $comp >= 1 && $comp <= 3 ? $comp : null;
+            if (anColumnExists($pdo, 'listening_logs', 'comprehension'))
+                $pdo->prepare("INSERT IGNORE INTO listening_logs (user_id, item_id, target_lang, type, skill, level, chosen, is_correct, plays, comprehension, is_variant) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
+                    ->execute([$uid, $id, $lang, $item['type'], $item['skill'], $item['level'], $chosen, $correct, $plays, $comp, $item['variant_of'] !== null ? 1 : 0]);
+            else
+                $pdo->prepare("INSERT IGNORE INTO listening_logs (user_id, item_id, target_lang, type, skill, level, chosen, is_correct, plays, is_variant) VALUES (?,?,?,?,?,?,?,?,?,?)")
+                    ->execute([$uid, $id, $lang, $item['type'], $item['skill'], $item['level'], $chosen, $correct, $plays, $item['variant_of'] !== null ? 1 : 0]);
             echo json_encode(['success' => true, 'correct' => (bool)$correct, 'answer' => (int)$q['answer'], 'stats' => lsStats($pdo, $lang, $uid)], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+        if ($action === 'word') {
+            if (!anTableExists($pdo, 'listening_words')) throw new Exception('請先在 phpMyAdmin 執行 migrations/2026-12-05_add_listening_comprehension.sql。');
+            $word = trim(mb_substr((string)($_POST['word'] ?? ''), 0, 100));
+            if ($lang === 'en') $word = mb_strtolower($word);
+            if ($word === '') throw new Exception('沒有單字');
+            if (($_POST['op'] ?? '') === 'remove') {
+                $pdo->prepare("DELETE FROM listening_words WHERE user_id = ? AND target_lang = ? AND word = ?")->execute([$uid, $lang, $word]);
+            } else {
+                $pdo->prepare("INSERT IGNORE INTO listening_words (user_id, target_lang, word, context, context_tw, item_id) VALUES (?,?,?,?,?,?)")
+                    ->execute([$uid, $lang, $word, mb_substr((string)($_POST['context'] ?? ''), 0, 500), mb_substr((string)($_POST['context_tw'] ?? ''), 0, 500), (int)($_POST['item_id'] ?? 0) ?: null]);
+            }
+            echo json_encode(['success' => true]);
             exit;
         }
         throw new Exception('未知的動作');
@@ -112,6 +132,13 @@ if ($ready) {
         AND NOT EXISTS (SELECT 1 FROM listening_logs g WHERE g.item_id = i.id AND g.user_id = i.user_id) ORDER BY i.id LIMIT 8");
     $st->execute([$uid, $lang]);
     $pending = lsLoadItems($pdo, $st->fetchAll(PDO::FETCH_COLUMN));
+}
+// 已經存起來的不懂單字（原文裡標出來）
+$savedWords = [];
+if (anTableExists($pdo, 'listening_words')) {
+    $st = $pdo->prepare("SELECT word FROM listening_words WHERE user_id = ? AND target_lang = ?");
+    $st->execute([$uid, $lang]);
+    $savedWords = $st->fetchAll(PDO::FETCH_COLUMN);
 }
 $dueSentences = 0;
 try {
@@ -205,6 +232,16 @@ $pct = fn($c, $n) => $n ? round($c / $n * 100) : 0;
         .ln .tw { display: block; font-size: 0.8rem; color: var(--text-muted); }
         .ln button { font-size: 0.75rem; padding: 3px 8px; border-radius: 5px; border: 1px solid var(--border-color); background: var(--light-bg-1); color: var(--text-main); cursor: pointer; font-family: inherit; }
         .key-tag { font-size: 0.7rem; color: #ffc400; margin-left: 4px; }
+        .ln .w { cursor: pointer; border-radius: 3px; }
+        .ln .w:hover { background: rgba(51,140,237,0.18); }
+        .ln .w.on { background: rgba(255,86,48,0.25); text-decoration: underline; }
+        .comp-ask { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border-color); }
+        .comp-q { font-weight: 700; margin-bottom: 8px; }
+        .comp-btns { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 8px; }
+        .comp-btns button { padding: 10px 6px; border-radius: 8px; border: 1px solid var(--border-color); background: transparent; color: var(--text-main); font-size: 0.92rem; cursor: pointer; font-family: inherit; }
+        .comp-btns button:hover { border-color: var(--primary-color); }
+        .comp-btns button small { display: block; font-size: 0.72rem; color: var(--text-muted); margin-top: 2px; }
+        .opt.picked { outline: 2px solid var(--primary-color); }
         .sum b { font-size: 1.15rem; }
         .sum-list { margin: 8px 0 12px; font-size: 0.86rem; line-height: 1.9; }
         .loading { text-align: center; padding: 30px 10px; color: var(--text-muted); }
@@ -242,7 +279,7 @@ $pct = fn($c, $n) => $n ? round($c / $n * 100) : 0;
                 <option value="0.85">速度 0.85</option><option value="1">速度 1</option><option value="1.15">速度 1.15</option>
             </select>
         </div>
-        <div class="muted" style="margin-top: 8px;">自動會出你穩固的最高級數的上一級（比它低的級數做夠 10 題卻沒到 70% 時，先回去補那一級）。題目做到一半離開，答過的題目已經記好，沒答的下次打開會先接著做。一個級數最近 20 題答對 70% 以上（至少 10 題）就算穩固，變化題不算進程度。</div>
+        <div class="muted" style="margin-top: 8px;">自動會出你穩固的最高級數的上一級（比它低的級數做夠 20 題卻沒到 70% 時，先回去補那一級）。一個級數最近 20 題裡「答對而且至少大概聽懂」的有 70% 以上才算穩固；只抓到關鍵句答對的算練到技巧，不算進程度；變化題也不算。題目做到一半離開，答過的已經記好，沒答的下次打開會先接著做。</div>
         <div class="err" id="genErr" hidden></div>
     </div>
 
@@ -260,6 +297,7 @@ const SKILLS = <?= json_encode($skillNames, JSON_UNESCAPED_UNICODE) ?>;
 const SOLID = { min: <?= LS_SOLID_MIN ?>, rate: <?= LS_SOLID_RATE ?>, recent: <?= LS_RECENT ?> };
 let STATS = <?= json_encode($stats, JSON_UNESCAPED_UNICODE) ?>;
 const PENDING = <?= json_encode($pending, JSON_UNESCAPED_UNICODE) ?>;
+const SAVED_WORDS = <?= json_encode($savedWords, JSON_UNESCAPED_UNICODE) ?>;
 const READY = <?= $ready ? 'true' : 'false' ?>;
 if (READY) (function () {
     const $ = id => document.getElementById(id);
@@ -282,8 +320,9 @@ if (READY) (function () {
         const solidTxt = S.level ? `聽力程度 <b>${S.level}</b> 穩固` : '還沒有穩固的級數';
         const nextTxt = S.level === LEVELS[LEVELS.length - 1] ? '' : `，正在練 <b>${S.next}</b>`;
         const rows = LEVELS.filter((lv, i) => S.levels[lv].n > 0 || lv === S.next || i === 0).map(lv => {
-            const L = S.levels[lv], p = pct(L.recentCorrect, L.recentN);
-            const st = L.status === 'solid' ? `穩固・${p}%` : L.n ? (L.recentN < SOLID.min ? `${L.recentN} 題・${p}%・再 ${SOLID.min - L.recentN} 題可判斷` : `${p}%・未達 70%`) : '還沒練';
+            // 進度條是「答對而且至少大概聽懂」的比例；只抓到關鍵句答對的另外標出來
+            const L = S.levels[lv], p = pct(L.recentUnderstood, L.recentN), key = L.recentKeyOnly ? `・關鍵句答對 ${L.recentKeyOnly}` : '';
+            const st = L.status === 'solid' ? `穩固・聽懂答對 ${p}%${key}` : L.n ? (L.recentN < SOLID.min ? `${L.recentN} 題・聽懂答對 ${p}%${key}・再 ${SOLID.min - L.recentN} 題可判斷` : `聽懂答對 ${p}%${key}・未達 70%`) : '還沒練';
             return `<div class="lv-row ${L.status}"><b>${lv}</b><div class="lv-bar"><div style="width:${p}%"></div><span class="goal"></span></div><span class="st">${st}</span></div>`;
         }).join('');
         const tiles = Object.keys(TYPES).map(t => {
@@ -295,7 +334,7 @@ if (READY) (function () {
             return `<div class="sk"><span>${TYPES[k.split(':')[0]].name}・${esc(SKILLS[k].name)}</span><b>${s.n ? pct(s.correct, s.n) + '%（' + s.n + ' 題）' : '還沒練'}</b><small>${esc(SKILLS[k].desc)}</small></div>`;
         }).join('');
         $('levelCard').innerHTML = `<h2>聽力程度</h2>
-            <div class="lv-now">${S.total ? solidTxt + nextTxt + `。共答 ${S.total} 題，答對 ${pct(S.correct, S.total)}%。` : '還沒有作答紀錄。先做幾組，答 10 題以上就會開始判斷程度。'}</div>
+            <div class="lv-now">${S.total ? solidTxt + nextTxt + `。共答 ${S.total} 題，答對 ${pct(S.correct, S.total)}%。` : '還沒有作答紀錄。先做幾組，一個級數答滿 <?= LS_SOLID_MIN ?> 題就會開始判斷程度。'}</div>
             <div class="lv-rows">${rows}</div>
             <div class="types">${tiles}</div>
             <details><summary>各訓練目的的答對率（出題會優先練答對率低的）</summary>${sk}</details>`;
@@ -360,7 +399,7 @@ if (READY) (function () {
     const prefetchItem = it => segments(it).forEach(s => urlFor(s.text, s.spk).catch(() => {}));
 
     // ===== 出題 =====
-    let set = [], idx = 0, results = [];
+    let set = [], idx = 0, results = [], comps = [];
     async function post(data) {
         const fd = new FormData();
         Object.entries(data).forEach(([k, v]) => fd.append(k, v));
@@ -390,7 +429,7 @@ if (READY) (function () {
     $('varBtn').onclick = () => load('variants');
 
     function startSet(items) {
-        set = items; idx = 0; results = [];
+        set = items; idx = 0; results = []; comps = [];
         $('quiz').hidden = false;
         if (set[0]) prefetchItem(set[0]);
         renderItem();
@@ -457,17 +496,34 @@ if (READY) (function () {
     }
     function updatePlayState() {
         const left = MAX_PLAYS - plays;
-        $('playState').textContent = answered ? '可以重聽，對照下面的原文' : playing ? `播放中（第 ${plays} 次）` : left > 0 ? `還可以播 ${left} 次${plays ? '，可以作答了' : ''}` : '已播 2 次，請作答';
+        $('playState').textContent = compPending ? '先選聽懂多少，再看解答' : answered ? '可以重聽，對照下面的原文' : playing ? `播放中（第 ${plays} 次）` : left > 0 ? `還可以播 ${left} 次${plays ? '，可以作答了' : ''}` : '已播 2 次，請作答';
         $('playBtn').disabled = !answered && !playing && left <= 0;
     }
-    async function answer(i) {
+    // 選完答案先問聽懂多少（看到原文和翻譯之前問，才不會被解答影響），再送出
+    let compPending = false;
+    function answer(i) {
+        answered = true; compPending = true; stopAudio(); playing = false;
+        enableOpts(); updatePlayState();
+        document.querySelector(`#opts .opt[data-i="${i}"]`)?.classList.add('picked');
+        $('result').innerHTML = `<div class="comp-ask"><div class="comp-q">在看解答之前：這段你聽懂多少？</div>
+            <div class="comp-btns">
+                <button data-c="3">幾乎都懂</button>
+                <button data-c="2">大概懂<small>有幾個字不懂，但意思懂</small></button>
+                <button data-c="1">只抓到關鍵句<small>很多地方聽不懂</small></button>
+            </div>
+            <div class="muted">只抓到關鍵句答對的題目，算練到抓重點的技巧，但不算進聽力程度。</div></div>`;
+        $('result').querySelectorAll('.comp-btns button').forEach(b => b.onclick = () => submitAnswer(i, +b.dataset.c));
+        $('result').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+    async function submitAnswer(i, comp) {
         const it = set[idx];
-        answered = true; stopAudio(); playing = false;
-        enableOpts();
+        $('result').querySelectorAll('.comp-btns button').forEach(b => b.disabled = true);
         let res;
-        try { res = await post({ action: 'answer', item_id: it.id, chosen: i, plays }); }
-        catch (e) { answered = false; enableOpts(); alert(e.message); return; }
+        try { res = await post({ action: 'answer', item_id: it.id, chosen: i, plays, comprehension: comp }); }
+        catch (e) { answered = false; compPending = false; enableOpts(); updatePlayState(); $('result').innerHTML = ''; alert(e.message); return; }
+        compPending = false;
         results.push(res.correct);
+        comps.push(comp);
         STATS = res.stats; renderLevel();
         const q = it.question, isResp = it.type === 'response';
         document.querySelectorAll('#opts .opt').forEach(b => {
@@ -480,15 +536,24 @@ if (READY) (function () {
         if (q.prompt_tw) document.querySelector('.q-prompt')?.insertAdjacentHTML('beforeend', `<span class="tw">${esc(q.prompt_tw)}</span>`);
         const lines = it.script.map((l, k) => `<div class="ln ${k === q.key_line ? 'key' : ''}" data-k="${k}">
             <span class="sp">${SPK[l.speaker] || ''}</span>
-            <span class="tx">${esc(l.text)}${k === q.key_line ? '<span class="key-tag">關鍵句</span>' : ''}<span class="tw">${esc(l.tw)}</span></span>
+            <span class="tx">${wordSpans(l.text)}${k === q.key_line ? '<span class="key-tag">關鍵句</span>' : ''}<span class="tw">${esc(l.tw)}</span></span>
             <button>重聽</button></div>`).join('');
         $('result').innerHTML = `<div class="result">
             <div class="verdict ${res.correct ? 'ok' : 'ng'}">${res.correct ? '答對' : '答錯'}${!res.correct ? '，之後會出變化題重練' : ''}</div>
             <div class="explain">${esc(q.explain_tw)}</div>
+            <div class="muted" style="margin: 8px 0 4px;">點原文裡不懂的單字，會存到「聽解不懂的單字」，之後在弱點分析可以補例句練。</div>
             <div class="script">${lines}</div>
             <div class="row" style="justify-content: flex-end; margin-top: 12px;"><button class="btn btn-primary" id="nextBtn">${idx + 1 < set.length ? '下一題' : '看這組結果'}</button></div>
         </div>`;
         $('result').querySelector('.script').onclick = async e => {
+            const w = e.target.closest('.w');
+            if (w) {
+                const row = w.closest('.ln'), l = it.script[+row.dataset.k], on = !w.classList.contains('on');
+                document.querySelectorAll(`#result .w`).forEach(x => { if (x.dataset.w === w.dataset.w) x.classList.toggle('on', on); });
+                post({ action: 'word', op: on ? 'add' : 'remove', word: w.dataset.w, context: l.text, context_tw: l.tw || '', item_id: it.id })
+                    .catch(err => { alert(err.message); w.classList.toggle('on', !on); });
+                return;
+            }
             const row = e.target.closest('.ln'); if (!row || !e.target.closest('button')) return;
             const l = it.script[+row.dataset.k];
             stopAudio();
@@ -497,11 +562,26 @@ if (READY) (function () {
         $('nextBtn').onclick = () => { idx++; renderItem(); $('quiz').scrollIntoView({ behavior: 'smooth', block: 'start' }); };
         updatePlayState();
     }
+    // 原文拆成可以點的單字（英文用空白，日文用瀏覽器內建斷詞）
+    const SAVED = new Set(SAVED_WORDS);
+    function wordSpans(text) {
+        let parts = [];
+        if (LANG === 'en') parts = String(text).split(/([A-Za-z][A-Za-z'-]*)/);
+        else if (window.Intl && Intl.Segmenter) parts = [...new Intl.Segmenter('ja', { granularity: 'word' }).segment(String(text))].map(x => x.segment);
+        else return esc(text);
+        return parts.map(p => {
+            const word = LANG === 'en' ? /^[A-Za-z]/.test(p) && p.length >= 2 : /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(p) && !/^[はがをにでとへもの]$/.test(p);
+            if (!word) return esc(p);
+            const key = LANG === 'en' ? p.toLowerCase() : p;
+            return `<span class="w${SAVED.has(key) ? ' on' : ''}" data-w="${esc(key)}">${esc(p)}</span>`;
+        }).join('');
+    }
     function renderSummary() {
         stopAudio();
         saveTime(false);
         const ok = results.filter(Boolean).length;
-        const list = set.map((it, i) => `${TYPES[it.type].name}・${esc((SKILLS[it.type + ':' + it.skill] || {}).name || it.skill)}：${results[i] ? '答對' : '<span style="color: var(--danger-color);">答錯</span>'}`).join('<br>');
+        const COMP = { 3: '幾乎都懂', 2: '大概懂', 1: '只抓到關鍵句' };
+        const list = set.map((it, i) => `${TYPES[it.type].name}・${esc((SKILLS[it.type + ':' + it.skill] || {}).name || it.skill)}：${results[i] ? '答對' : '<span style="color: var(--danger-color);">答錯</span>'}${comps[i] ? '（' + COMP[comps[i]] + '）' : ''}`).join('<br>');
         $('quiz').innerHTML = `<div class="sum">這組 ${set.length} 題，答對 <b>${ok}</b> 題。</div>
             <div class="sum-list">${list}</div>
             <div class="row">

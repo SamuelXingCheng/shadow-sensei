@@ -746,11 +746,26 @@ CREATE TABLE IF NOT EXISTS `listening_logs` (
   `chosen` tinyint DEFAULT NULL COMMENT '選了第幾個選項（0 起算）',
   `is_correct` tinyint(1) NOT NULL,
   `plays` tinyint NOT NULL DEFAULT 1 COMMENT '作答前播了幾次',
+  `comprehension` tinyint DEFAULT NULL COMMENT '聽懂多少：3=幾乎都懂, 2=大概懂, 1=只抓到關鍵句（migrations/2026-12-05_add_listening_comprehension.sql）',
   `is_variant` tinyint(1) NOT NULL DEFAULT 0 COMMENT '是不是錯題的變化題',
   `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `user_item` (`user_id`, `item_id`),
   KEY `user_level` (`user_id`, `target_lang`, `level`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 聽解不懂的單字（2026-12-05 新增，見 migrations/2026-12-05_add_listening_comprehension.sql）
+CREATE TABLE IF NOT EXISTS `listening_words` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `user_id` int NOT NULL COMMENT '使用者 ID (1=老公, 2=老婆)',
+  `target_lang` varchar(10) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'ja',
+  `word` varchar(100) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '點選的單字',
+  `context` varchar(500) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '出現的那一句原文',
+  `context_tw` varchar(500) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '那一句的中文',
+  `item_id` int DEFAULT NULL COMMENT '關聯至 listening_items',
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `user_word` (`user_id`, `target_lang`, `word`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- FSI 連續變換作答紀錄（2026-12-04 新增，見 migrations/2026-12-04_add_fsi_logs.sql）

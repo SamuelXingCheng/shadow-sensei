@@ -3,8 +3,8 @@
 // 聽解練習共用：四種題型、每種題型底下的訓練目的、答對率統計與聽力程度判斷。
 require_once __DIR__ . '/analysis_lib.php';
 
-const LS_SOLID_MIN = 10;     // 一個級數至少答幾題（不含變化題）才判斷
-const LS_SOLID_RATE = 0.7;   // 最近 20 題答對率達到多少算「穩固」
+const LS_SOLID_MIN = 20;     // 一個級數至少答幾題（不含變化題）才判斷（3 選 1 猜對機率高，題數要夠）
+const LS_SOLID_RATE = 0.7;   // 最近 20 題「答對而且至少大概聽懂」的比例達到多少算「穩固」
 const LS_RECENT = 20;
 
 // 題型：對應 JLPT 聽解的大題
@@ -59,12 +59,14 @@ function lsReady(PDO $pdo) {
  */
 function lsStats(PDO $pdo, $lang, $userId) {
     $levels = anLevels($lang);
-    $out = ['levels' => [], 'types' => [], 'skills' => [], 'level' => null, 'next' => $levels[0], 'total' => 0, 'correct' => 0, 'pendingVariants' => 0];
-    foreach ($levels as $lv) $out['levels'][$lv] = ['n' => 0, 'correct' => 0, 'recentN' => 0, 'recentCorrect' => 0, 'status' => 'none'];
+    $out = ['levels' => [], 'types' => [], 'skills' => [], 'level' => null, 'next' => $levels[0], 'total' => 0, 'correct' => 0, 'pendingVariants' => 0, 'hasComp' => false];
+    foreach ($levels as $lv) $out['levels'][$lv] = ['n' => 0, 'correct' => 0, 'recentN' => 0, 'recentCorrect' => 0, 'recentUnderstood' => 0, 'recentKeyOnly' => 0, 'status' => 'none'];
     foreach (LS_TYPES as $t => $_) $out['types'][$t] = ['n' => 0, 'correct' => 0];
     if (!lsReady($pdo)) return $out;
 
-    $st = $pdo->prepare("SELECT type, skill, level, is_correct, is_variant FROM listening_logs WHERE user_id = ? AND target_lang = ? ORDER BY created_at DESC, id DESC");
+    $out['hasComp'] = anColumnExists($pdo, 'listening_logs', 'comprehension');
+    $comp = $out['hasComp'] ? 'comprehension' : 'NULL comprehension';
+    $st = $pdo->prepare("SELECT type, skill, level, is_correct, is_variant, {$comp} FROM listening_logs WHERE user_id = ? AND target_lang = ? ORDER BY created_at DESC, id DESC");
     $st->execute([$userId, $lang]);
     foreach ($st->fetchAll() as $r) {
         $ok = (int)$r['is_correct'];
@@ -76,11 +78,17 @@ function lsStats(PDO $pdo, $lang, $userId) {
         if ((int)$r['is_variant'] || !isset($out['levels'][$r['level']])) continue;
         $L = &$out['levels'][$r['level']];
         $L['n']++; $L['correct'] += $ok;
-        if ($L['recentN'] < LS_RECENT) { $L['recentN']++; $L['recentCorrect'] += $ok; }
+        if ($L['recentN'] < LS_RECENT) {
+            $L['recentN']++; $L['recentCorrect'] += $ok;
+            // 只抓到關鍵句答對：練到技巧，但不算真的聽懂（還沒有自評的舊紀錄照答對算）
+            $c = $r['comprehension'] === null ? null : (int)$r['comprehension'];
+            if ($ok && ($c === null || $c >= 2)) $L['recentUnderstood']++;
+            if ($ok && $c === 1) $L['recentKeyOnly']++;
+        }
         unset($L);
     }
     foreach ($out['levels'] as $lv => &$L) {
-        if ($L['recentN'] >= LS_SOLID_MIN && $L['recentCorrect'] / $L['recentN'] >= LS_SOLID_RATE) $L['status'] = 'solid';
+        if ($L['recentN'] >= LS_SOLID_MIN && $L['recentUnderstood'] / $L['recentN'] >= LS_SOLID_RATE) $L['status'] = 'solid';
         elseif ($L['n'] > 0) $L['status'] = 'learning';
     }
     unset($L);

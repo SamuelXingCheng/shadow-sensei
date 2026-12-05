@@ -424,7 +424,7 @@ function anDataText(array $a, array $extra = []) {
         $lines[] = '';
         $lines[] = '【聽解練習（AI 出的會話與廣播題，四選一）】共 ' . $ls['total'] . ' 題，答對 ' . round($ls['correct'] / $ls['total'] * 100) . '%；聽力程度：' . ($ls['level'] ? "{$ls['level']} 穩固" : '還沒有穩固的級數') . "，正在練 {$ls['next']}";
         foreach ($ls['levels'] as $lv => $L) {
-            if ($L['n']) $lines[] = "{$lv}：{$L['n']} 題，最近 {$L['recentN']} 題答對 " . round($L['recentCorrect'] / $L['recentN'] * 100) . '%';
+            if ($L['n']) $lines[] = "{$lv}：{$L['n']} 題，最近 {$L['recentN']} 題答對 " . round($L['recentCorrect'] / $L['recentN'] * 100) . '%，其中聽懂答對 ' . round($L['recentUnderstood'] / $L['recentN'] * 100) . '%' . ($L['recentKeyOnly'] ? "，只抓到關鍵句答對 {$L['recentKeyOnly']} 題" : '');
         }
         foreach ($ls['skills'] as $k => $sk) {
             [$t, $code] = explode(':', $k);
