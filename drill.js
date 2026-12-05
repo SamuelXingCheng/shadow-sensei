@@ -110,6 +110,22 @@ const checkedValues = selector => [...document.querySelectorAll(selector + ' inp
 
 function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 
+// 題目顯示的動詞：課本寫的是辭書形時，考辭書形就改給ます形（反過來也一樣），不會題目等於答案
+function verbPrompt(raw, v, form) {
+    const from = form === 'dict' ? 'masu' : form === 'masu' ? 'dict' : '';
+    const word = String(raw.word || '').trim();
+    if (from) {
+        const target = VerbDrill.conjugate(v.dictKana, v.group, form);
+        const isTarget = word === VerbDrill.withKanji(v, target) || word === target || (raw.reading || '') === target;
+        if (isTarget || form === 'dict') {
+            const kana = VerbDrill.conjugate(v.dictKana, v.group, from);
+            const shown = VerbDrill.withKanji(v, kana);
+            return { main: shown, sub: shown !== kana ? kana : '' };
+        }
+    }
+    return { main: raw.word, sub: raw.reading || '' };
+}
+
 // 把課本資料庫的動詞轉成共用的題目格式
 function verbItems(lessonIds, forms) {
     const items = [];
@@ -128,7 +144,8 @@ function verbItems(lessonIds, forms) {
                 : ' ' + VerbDrill.GROUP_RULE[v.group];
             items.push({
                 key: `verb:${raw.id}:${form}`,
-                main: raw.word, sub: raw.reading || '', cue: `→ ${VerbDrill.FORMS[form].label}`,
+                ...verbPrompt(raw, v, form),
+                cue: `→ ${VerbDrill.FORMS[form].label}`,
                 answer: display, kana,
                 wrongs: VerbDrill.distractors(v, form, kana).map(k => VerbDrill.withKanji(v, k)).filter(d => d !== display),
                 rule,
@@ -376,7 +393,7 @@ function revealSpeak() {
     document.getElementById('revealBtn').style.display = 'none';
     document.getElementById('speakAnswerText').innerText = withKana(current);
     document.getElementById('speakAnswer').style.display = 'block';
-    tts(current.kana);
+    tts(current.kana, true); // 按「念好了」一定念出正確答案，方便對照
 }
 
 function markSpeak(ok) {
