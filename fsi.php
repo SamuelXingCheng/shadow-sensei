@@ -38,24 +38,40 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($lang === 'en') return count(preg_split('/\s+/', trim($t))) >= 4;
                 $core = preg_replace('/^(うん|ええ|はい|いいえ|いや|あ|あの|えっと|そう|ああ)[、。，！!？?]*/u', '', $t);
                 return mb_strlen(preg_replace('/[\s、。，,？?！!「」…ー〜~]/u', '', $core)) >= 7;
-            })), 0, $n);
+            })), 0, $n * 3);
+            // 課本句型在 FSI 的使用情況：用過幾次、順幾次（還沒學過的不算）
+            require_once __DIR__ . '/coverage_lib.php';
+            $skips = fsiSkips($pdo, $lang, $uid);
+            $gUse = [];
+            foreach ($pdo->query("SELECT grammar_id, COUNT(*) n, SUM(score = 3) ok FROM fsi_logs WHERE user_id = {$uid} AND grammar_id > 0 GROUP BY grammar_id")->fetchAll() as $g)
+                $gUse[(int)$g['grammar_id']] = ['n' => (int)$g['n'], 'ok' => (int)$g['ok']];
+            // 母句：含有 FSI 還沒套過的句型的優先（同分維持原本「最近少練」的順序）
+            $sPats = cvSentencePatterns($pdo, $rows);
+            $fresh = fn($r) => count(array_filter($sPats[(int)$r['id']] ?? [], fn($g) => !isset($gUse[$g]) && !isset($skips['grammar'][$g])));
+            $order = array_keys($rows);
+            usort($order, fn($a, $b) => ($fresh($rows[$b]) <=> $fresh($rows[$a])) ?: $a - $b);
+            $rows = array_slice(array_map(fn($i) => $rows[$i], $order), 0, $n);
             if (!$rows) throw new Exception($lid ? '這一課沒有句子。' : '還沒有口說練過的句子。先去口說模式練幾句，或選一課。');
             $bases = []; $lessonIds = [];
             foreach ($rows as $r) { $bases[(int)$r['id']] = ['jp' => $r['jp_plain'], 'tw' => (string)$r['tw_translation']]; $lessonIds[] = (int)$r['lesson_id']; }
-            $patterns = [];
+            // 句型：還沒用過的優先，再來是用過但不順的（順的比例低的先），最多 15 個；還沒學過的不出
+            $patterns = []; $newPatterns = [];
             if ($lessonIds) {
                 $in = implode(',', array_unique($lessonIds));
-                foreach ($pdo->query("SELECT id, pattern FROM lesson_grammar WHERE lesson_id IN ({$in}) ORDER BY RAND() LIMIT 15")->fetchAll() as $g) $patterns[(int)$g['id']] = $g['pattern'];
+                $all = array_filter($pdo->query("SELECT id, pattern FROM lesson_grammar WHERE lesson_id IN ({$in}) ORDER BY RAND()")->fetchAll(), fn($g) => !isset($skips['grammar'][(int)$g['id']]));
+                $rank = fn($g) => isset($gUse[(int)$g['id']]) ? $gUse[(int)$g['id']]['ok'] / max(1, $gUse[(int)$g['id']]['n']) : -1;
+                usort($all, fn($a, $b) => $rank($a) <=> $rank($b));
+                foreach (array_slice($all, 0, 15) as $g) {
+                    $patterns[(int)$g['id']] = $g['pattern'];
+                    if (!isset($gUse[(int)$g['id']])) $newPatterns[] = (int)$g['id'];
+                }
             }
-            // 還沒學過的變換與句型先不出
-            $skips = fsiSkips($pdo, $lang, $uid);
-            $patterns = array_diff_key($patterns, $skips['grammar']);
             $useTypes = array_diff_key($types, array_flip($skips['type']));
             if (!$patterns) unset($useTypes['pattern']);
             $stats = fsiStats($pdo, $lang, $uid);
             $focus = array_values(array_filter(fsiFocusTypes($stats, fsiWeakVerbForms($pdo, $uid), $lang), fn($t) => isset($useTypes[$t])));
             $typeDesc = array_map(fn($t) => $t[1], $useTypes);
-            $chains = (new AiService($config))->generateFsiChains($bases, $typeDesc, $focus, $patterns, FSI_STEPS);
+            $chains = (new AiService($config))->generateFsiChains($bases, $typeDesc, $focus, $patterns, FSI_STEPS, $newPatterns);
             $out = [];
             foreach ($rows as $r) {
                 $sid = (int)$r['id'];

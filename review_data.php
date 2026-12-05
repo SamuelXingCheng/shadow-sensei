@@ -460,10 +460,16 @@ try {
     $newCards = [];
     if ($neededNewCards > 0) {
         // 撈取新卡片 (加入 AND u.user_id = ? 到 LEFT JOIN 的條件中)
-        $sqlNew = "SELECT s.*, NULL as next_review_time, NULL as ease_factor, NULL as interval_days, NULL as dictation_passed, NULL as repetitions, NULL as last_reviewed_at FROM sentences s LEFT JOIN user_progress u ON s.id = u.sentence_id AND u.review_mode = ? AND u.user_id = ? WHERE u.id IS NULL AND s.target_lang = ? {$lessonFilterSql} {$prereqSql} ORDER BY s.id ASC LIMIT " . (int)$neededNewCards;
-        $stmt = $pdo->prepare($sqlNew);
+        $sqlNew = "SELECT s.*, NULL as next_review_time, NULL as ease_factor, NULL as interval_days, NULL as dictation_passed, NULL as repetitions, NULL as last_reviewed_at FROM sentences s LEFT JOIN user_progress u ON s.id = u.sentence_id AND u.review_mode = ? AND u.user_id = ? WHERE u.id IS NULL AND s.target_lang = ? {$lessonFilterSql} {$prereqSql} ORDER BY s.id ASC LIMIT ";
+        // 全部課程的口說、輸出：多抓一些候選，先出含有「這個模式還沒練過的課本句型」的句子，每個句型輪流一句
+        $byPattern = empty($filterLessonIds) && in_array($currentMode, ['speaking', 'output'], true);
+        $stmt = $pdo->prepare($sqlNew . ($byPattern ? 400 : (int)$neededNewCards));
         $stmt->execute([$currentMode, CURRENT_USER_ID, CURRENT_LANG]);
         $newCards = $stmt->fetchAll();
+        if ($byPattern) {
+            require_once __DIR__ . '/coverage_lib.php';
+            $newCards = cvPickNewCards($pdo, $currentMode, CURRENT_USER_ID, CURRENT_LANG, $newCards, $neededNewCards);
+        }
     }
 
     $sentences = array_merge($reviewCards, $newCards);

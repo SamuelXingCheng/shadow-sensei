@@ -716,7 +716,7 @@ PROMPT;
      * $types: [代號 => 說明]，$focus: 要優先出的代號，$patterns: [句型id => 句型]（可套用的課本句型）
      * 回傳 [句子id => [['type','grammar_id','cue','jp_html','jp_plain','tw'], ...]]
      */
-    public function generateFsiChains(array $bases, array $types, array $focus, array $patterns, $steps = 5) {
+    public function generateFsiChains(array $bases, array $types, array $focus, array $patterns, $steps = 5, array $newPatterns = []) {
         if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
         $L = $this->libLang();
         $bLines = [];
@@ -724,7 +724,7 @@ PROMPT;
         $tLines = [];
         foreach ($types as $code => $desc) $tLines[] = "- {$code}：{$desc}";
         $pLines = [];
-        foreach ($patterns as $gid => $pt) $pLines[] = "- {$gid}：{$pt}";
+        foreach ($patterns as $gid => $pt) $pLines[] = "- {$gid}：{$pt}" . (in_array($gid, $newPatterns, true) ? '（還沒練過，能自然套用就優先用）' : '');
         $bText = implode("\n", $bLines);
         $tText = implode("\n", $tLines);
         $pText = $pLines ? implode("\n", $pLines) : '（沒有）';
@@ -740,6 +740,7 @@ PROMPT;
 - 句子已經是問句就不要選 question；已經是普通形就不要選 plain；選了請求、邀請、たい 之後，後面不要再改時態。
 - 母句太短或只是附和（例如「うん。いつごろ？」）時，先用 substitute 或 pattern 把它補成完整的一句，再做其他變換。
 - 優先多用這些 type（學生比較弱）：{$fText}
+- 每個母句至少用一次 pattern（有標「還沒練過」的優先），除非真的套不上去。
 - type 是 pattern 時，從【課本句型】選一個能自然套用的，grammar_id 填句型編號，cue 寫句型；用不上就不要選 pattern。
 - type 是 substitute 時，cue 寫要換進去的詞（{$L['name']}），例如「図書館」；這個詞一定要原樣出現在變換後的 text 裡，而且要換掉名詞、地點、時間或人，不要用疑問詞。
 - 其他 type 的 cue 寫具體要說成什麼樣子，讓學生看了只有一個答案，不要只寫文法名稱。例如「〜ませんでした」「對朋友說（普通形）」「用 どこ 問」「〜てください」「〜たいです」。
