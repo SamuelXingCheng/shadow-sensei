@@ -375,7 +375,7 @@
                 <div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 6px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px;">
                     <span>新卡 <strong id="lesson-new-left" style="color: var(--danger-color);"><?= $lessonNewRemaining ?? 0 ?></strong> 張</span>
                     <span>待複習 <strong id="lesson-due-left" style="color: var(--btn-hard);"><?= $dueReviewCount ?? 0 ?></strong> 句</span>
-                    <a href="audio_manager.php?<?= http_build_query(array_filter(['archive_filter' => $currentMode, 'lesson' => count($filterLessonIds) === 1 ? reset($filterLessonIds) : null])) ?>" title="在句子管理查看、取消封存" style="color: inherit; text-decoration: none;">封存 <strong id="lesson-archived" style="color: var(--text-main);"><?= (int)($archivedCount ?? 0) ?></strong> 句</a>
+                    <a href="audio_manager.php?<?= http_build_query(array_filter(['archive_filter' => $currentMode, 'lesson' => count($filterLessonIds) === 1 ? reset($filterLessonIds) : null])) ?>" title="在句子管理查看、取消封存" style="color: inherit; text-decoration: none;">封存 <strong id="lesson-archived" style="color: var(--text-main);"><?= (int)($archivedCount ?? 0) ?></strong> 句</a><?php if (in_array($currentMode, ['speaking', 'output'], true)): ?> <a href="triage.php?mode=<?= $currentMode ?>" title="快速過一遍句子，已經會的直接封存" style="color: var(--primary-color); margin-left: 6px;">清理熟悉題</a><?php endif; ?>
                     <span>已學 <?= round((!empty($lessonTotalCount) && $lessonTotalCount > 0 ? $lessonReviewedCount/$lessonTotalCount : 0)*100, 1) ?>%</span>
                 </div>
                 <?php if (!empty($newCardNotice)): ?>
