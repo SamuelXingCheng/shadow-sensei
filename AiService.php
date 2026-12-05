@@ -730,6 +730,29 @@ PROMPT;
         $pText = $pLines ? implode("\n", $pLines) : '（沒有）';
         $fText = $focus ? implode('、', $focus) : '（沒有特別指定）';
         $html = $L['en'] ? '英文欄位 html 跟 text 一樣，不要加任何標籤。' : 'html 欄位：所有漢字都要用 <ruby>漢<rt>かん</rt></ruby> 標假名，一個漢字一個 ruby 標籤；text 欄位是純文字。';
+        $langRules = $L['en'] ? <<<'RULES'
+- 不要選句子已經是的形：已經是問句不選 question、已經是過去式不選 past、已經是進行式不選 progressive、已經有完成式不選 perfect、已經有這個句型就不要選這個 pattern。
+- 有兩個子句的句子（because / when / if / but 連接）只改主要子句的動詞，從屬子句不動；cue 要寫出改哪個動詞，例如「finish → present perfect」。
+- substitute：cue 寫要換進去的英文詞，例如 "the library"；這個詞一定要原樣出現在 text 裡，而且要換掉名詞、地點、時間或人，不要用疑問詞，換完句子仍要合理。
+- 其他 type 的 cue 寫具體目標形，讓學生看了只有一個答案，不要只寫 "have done"、"will" 這種文法名。例如 "finish → past"、"hasn't been able to"、"ask with Why"、"use should"、"she → they"、"going to + V"。
+- cue 最多 25 個字元，只寫目標形，不要解釋、不要把答案整句寫出來；cue 裡寫的英文詞一定要出現在答案裡。
+- 每一步只改提示說的那一個地方，其他用字保持原樣；但改了之後搭配不起來要一起調整（例如 already/yet、時間副詞 yesterday/tomorrow 跟著時態改）。
+- 每一句都要文法完全正確：冠詞（a / the）、單複數、第三人稱 -s 都要對。前一步如果有錯，不要沿用。
+- modal 要選意思合理的：must not 是「禁止」，不能拿來表示推測；推測過去用 must have / can't have / might have。改完意思說不通就換別的 type。
+- negative：肯定改否定；已經是否定就改回肯定，cue 寫 "make it affirmative"，時態不變。
+- 出完每一步先自己念一遍，確認是英文母語人士真的會說、意思說得通的句子；tw 要跟答案意思一致。
+RULES
+            : <<<'RULES'
+- 句子已經是問句就不要選 question；已經是普通形就不要選 plain；選了請求、邀請、たい 之後，後面不要再改時態。
+- 母句太短或只是附和（例如「うん。いつごろ？」）時，先用 substitute 或 pattern 把它補成完整的一句，再做其他變換。
+- type 是 substitute 時，cue 寫要換進去的日文詞，例如「図書館」；這個詞一定要原樣出現在變換後的 text 裡，而且要換掉名詞、地點、時間或人，不要用疑問詞。
+- 其他 type 的 cue 寫具體要說成什麼樣子，讓學生看了只有一個答案，不要只寫文法名稱。例如「〜ませんでした」「對朋友說（普通形）」「用 どこ 問」「〜てください」「〜たいです」。
+- cue 最多 12 個字，只寫目標形，不要解釋、不要把答案整句寫出來。
+- 每一步只改提示說的那一個地方：時態、用字（平假名或漢字）保持原樣。但如果改了之後跟句子裡其他詞搭不起來，要一起改到自然，例如「まだ〜ていません」改肯定要變成「もう〜ました」；搭配「おかげさまで」的句子不能改成壞消息。真的改不自然就換別的 type。
+- cue 裡寫的語尾（例如「〜ました」）一定要出現在答案裡，tw 要跟答案的意思一致。出完每一步先自己念一遍，確認是日本人真的會說的句子。
+- negative：句子是肯定就改否定；句子已經是否定就改回肯定，cue 寫「改成肯定（〜でした）」這類，時態不變。
+- substitute 換進去的詞要讓句子仍然合理（醫院可以換成診所，不要換成讓句子意思不通的詞）。
+RULES;
         $prompt = <<<PROMPT
 你是 FSI（美國外交學院）句型操練老師。學生是{$L['learner']}，要練「聽到提示，馬上把句子變換說出來」。
 請幫下面每個母句設計連續 {$steps} 個變換提示，像真正的 FSI 操練一樣一個接一個：
@@ -737,18 +760,10 @@ PROMPT;
 - 每一步只改一個地方，學生 2–3 秒內要能說出來；變換後的句子要自然、像母語人士會說的。
 - 每一步的 type 從【變換種類】選；同一個母句裡不要連續兩步用同一種。
 - 每一步都要真的讓句子變得不一樣，而且不能把句子變回前面出現過的樣子（不要這步改成問句、下一步又改回來）。
-- 句子已經是問句就不要選 question；已經是普通形就不要選 plain；選了請求、邀請、たい 之後，後面不要再改時態。
-- 母句太短或只是附和（例如「うん。いつごろ？」）時，先用 substitute 或 pattern 把它補成完整的一句，再做其他變換。
+{$langRules}
 - 優先多用這些 type（學生比較弱）：{$fText}
 - 每個母句至少用一次 pattern（有標「還沒練過」的優先），除非真的套不上去。
-- type 是 pattern 時，從【課本句型】選一個能自然套用的，grammar_id 填句型編號，cue 寫句型；用不上就不要選 pattern。
-- type 是 substitute 時，cue 寫要換進去的詞（{$L['name']}），例如「図書館」；這個詞一定要原樣出現在變換後的 text 裡，而且要換掉名詞、地點、時間或人，不要用疑問詞。
-- 其他 type 的 cue 寫具體要說成什麼樣子，讓學生看了只有一個答案，不要只寫文法名稱。例如「〜ませんでした」「對朋友說（普通形）」「用 どこ 問」「〜てください」「〜たいです」。
-- cue 最多 12 個字，只寫目標形，不要解釋、不要把答案整句寫出來。
-- 每一步只改提示說的那一個地方：時態、用字（平假名或漢字）保持原樣。但如果改了之後跟句子裡其他詞搭不起來，要一起改到自然，例如「まだ〜ていません」改肯定要變成「もう〜ました」；搭配「おかげさまで」的句子不能改成壞消息。真的改不自然就換別的 type。
-- cue 裡寫的語尾（例如「〜ました」）一定要出現在答案裡，tw 要跟答案的意思一致。出完每一步先自己念一遍，確認是日本人真的會說的句子。
-- negative：句子是肯定就改否定；句子已經是否定就改回肯定，cue 寫「改成肯定（〜でした）」這類，時態不變。
-- substitute 換進去的詞要讓句子仍然合理（醫院可以換成診所，不要換成讓句子意思不通的詞）。
+- type 是 pattern 時，從【課本句型】選一個能自然套用的，grammar_id 填句型編號，cue 寫句型；句子裡本來就有這個句型的不算套用；用不上就不要選 pattern。
 - {$html}
 - tw 是變換後句子的繁體中文翻譯。不要用任何表情符號。
 
@@ -773,6 +788,7 @@ PROMPT;
             // 檢查連續變換：句子沒變、變回前面出現過的句子、換單字的詞沒出現在答案裡，就從這一步截斷（後面的步驟是接著它變的）
             $norm = fn($t) => preg_replace('/[\s、。，,.？?！!「」]/u', '', mb_strtolower((string)$t));
             $seen = [$norm($bases[$id]['jp'] ?? '')];
+            $prevText = (string)($bases[$id]['jp'] ?? '');
             foreach ($steps_ as $st) {
                 if (!is_array($st) || trim((string)($st['text'] ?? '')) === '') break;
                 $nt = $norm($st['text']);
@@ -780,9 +796,11 @@ PROMPT;
                 if (($st['type'] ?? '') === 'substitute' && ($c = $norm($st['cue'] ?? '')) !== '' && mb_strpos($nt, $c) === false) break;
                 // 提示寫了語尾（〜ました、〜くないです），答案裡就要有，否則提示和答案對不起來
                 if (preg_match('/[〜~]([\p{Hiragana}\p{Katakana}ー]{2,})/u', (string)($st['cue'] ?? ''), $em) && mb_strpos($nt, $norm($em[1])) === false) break;
+                if ($L['en'] && !$this->fsiEnStepOk($st, $prevText)) break;
                 $seen[] = $nt;
+                $prevText = (string)$st['text'];
                 // 提示太長通常是在解釋或把答案寫出來了，改用種類名稱
-                if (mb_strlen((string)($st['cue'] ?? '')) > 16 && ($st['type'] ?? '') !== 'pattern') $st['cue'] = '';
+                if (mb_strlen((string)($st['cue'] ?? '')) > ($L['en'] ? 30 : 16) && ($st['type'] ?? '') !== 'pattern') $st['cue'] = '';
                 $type = (string)($st['type'] ?? '');
                 if (!isset($types[$type])) $type = 'substitute';
                 $gid = (int)($st['grammar_id'] ?? 0);
@@ -796,6 +814,31 @@ PROMPT;
             if (isset($out[$id]) && count($out[$id]) < 2) unset($out[$id]);
         }
         return $out;
+    }
+
+    /**
+     * 英文 FSI 每一步的基本檢查：答案要真的是這個種類的形（future 要有 will / going to 等），
+     * 句型步驟不能只是換一個字（母句本來就有這個句型時 AI 常這樣交差）
+     */
+    private function fsiEnStepOk(array $st, $prevText) {
+        $t = ' ' . strtolower((string)($st['text'] ?? '')) . ' ';
+        $type = (string)($st['type'] ?? '');
+        $need = [
+            'future' => "/\b(will|won't|going to)\b|'ll\b/",
+            'progressive' => "/\b(am|is|are|was|were|be|been|isn't|aren't|wasn't|weren't)\b.*\b\w{2,}ing\b|'(m|s|re)\s+(not\s+)?\w{2,}ing\b/",
+            'perfect' => "/\b(have|has|had|haven't|hasn't|hadn't)\b|'ve\b/",
+            'modal' => "/\b(can|can't|cannot|could|couldn't|should|shouldn't|must|mustn't|might|may|would|wouldn't|will|won't)\b/",
+        ];
+        if (isset($need[$type]) && !preg_match($need[$type], $t)) return false;
+        if ($type === 'question' && !preg_match('/\?\s*$/', trim($t))) return false;
+        if ($type === 'pattern') {
+            $tok = fn($x) => preg_split('/\s+/', trim(preg_replace("/[^a-z0-9' ]/", ' ', strtolower($x))), -1, PREG_SPLIT_NO_EMPTY);
+            $a = $tok($prevText); $b = $tok($t);
+            // 兩句只差一個字（或更少）就不算套用了句型
+            $diff = max(count(array_diff($a, $b)), count(array_diff($b, $a)));
+            if ($diff <= 1 && abs(count($a) - count($b)) <= 1) return false;
+        }
+        return true;
     }
 
     /**

@@ -31,14 +31,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ORDER BY used, RAND() LIMIT " . ($n * 5));
             $st->execute([$lang]);
             // 太短、只是附和的句子（うん。いつごろ？）變不出東西，不拿來當母句
-            $rows = array_slice(array_values(array_filter($st->fetchAll(), function ($r) use ($lang) {
+            $all = $st->fetchAll();
+            $okBase = function ($r, $maxWords = 14) use ($lang) {
                 $t = (string)$r['jp_plain'];
                 // 中間有句號的是兩句話（分かりませんでした。楽しみにしています），變換時不知道要改哪一句
                 if ($lang !== 'en' && preg_match('/[。！？]\s*\S/u', trim($t))) return false;
-                if ($lang === 'en') return count(preg_split('/\s+/', trim($t))) >= 4;
+                // 英文太長（兩三個子句）時，變換一路累積下來容易不知道在改哪裡、錯誤也會疊加
+                if ($lang === 'en') { $w = count(preg_split('/\s+/', trim($t))); return $w >= 4 && $w <= $maxWords; }
                 $core = preg_replace('/^(うん|ええ|はい|いいえ|いや|あ|あの|えっと|そう|ああ)[、。，！!？?]*/u', '', $t);
                 return mb_strlen(preg_replace('/[\s、。，,？?！!「」…ー〜~]/u', '', $core)) >= 7;
-            })), 0, $n * 3);
+            };
+            $rows = array_values(array_filter($all, $okBase));
+            // 英文句子都很長時，不限長度（總比沒題目好）
+            if ($lang === 'en' && count($rows) < $n) $rows = array_values(array_filter($all, fn($r) => $okBase($r, 999)));
+            $rows = array_slice($rows, 0, $n * 3);
             // 課本句型在 FSI 的使用情況：用過幾次、順幾次（還沒學過的不算）
             require_once __DIR__ . '/coverage_lib.php';
             $skips = fsiSkips($pdo, $lang, $uid);

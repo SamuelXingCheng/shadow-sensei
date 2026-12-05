@@ -23,13 +23,13 @@ const FSI_TYPES_JA = [
     'pattern'    => ['套用句型', '套用指定的課本句型'],
 ];
 const FSI_TYPES_EN = [
-    'past'       => ['Past', 'change to past tense'],
+    'past'       => ['Past', 'change the main verb to past tense; cue names the verb, e.g. "finish → past"'],
     'negative'   => ['Negative', 'make it negative'],
     'question'   => ['Question', 'turn it into a question, or ask with a different question word'],
-    'future'     => ['Future', 'change to future (will / be going to)'],
-    'progressive'=> ['Progressive', 'change to progressive (be -ing)'],
-    'perfect'    => ['Perfect', 'change to present perfect (have done)'],
-    'modal'      => ['Modal', 'add a modal (can / should / must / might)'],
+    'future'     => ['Future', 'change the main verb to future; answer must use will or be going to'],
+    'progressive'=> ['Progressive', 'change the main verb to progressive (be + -ing)'],
+    'perfect'    => ['Perfect', 'change the main verb to present perfect; cue gives the target form, e.g. "hasn\'t been able to"'],
+    'modal'      => ['Modal', 'add a modal that keeps the meaning natural; cue names it, e.g. "use should" (must not = prohibition, not a guess)'],
     'third'      => ['Subject change', 'change the subject (I -> she / they), adjust the verb'],
     'substitute' => ['Substitution', 'replace one noun, place, time or person with the cue word'],
     'pattern'    => ['Textbook pattern', 'use the given textbook pattern'],
