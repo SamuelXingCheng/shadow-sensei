@@ -817,6 +817,65 @@ PROMPT;
     }
 
     /**
+     * FSI 單一變換連發：每個母句都做同一種變換（從母句直接變，不累積），提示用中文說要表達的意思
+     * $type: 變換代號，$typeDesc: 說明，$pattern: type 是 pattern 時的課本句型（[id, 句型]）
+     * 回傳 [母句編號 => ['form', 'cue', 'jp_html', 'jp_plain', 'tw']]，不適合這種變換的母句不回傳
+     */
+    public function generateFsiFocus(array $bases, $type, $typeDesc, array $pattern = []) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $L = $this->libLang();
+        $bLines = [];
+        foreach ($bases as $id => $b) $bLines[] = "{$id}: {$b['jp']}｜{$b['tw']}";
+        $bText = implode("\n", $bLines);
+        $what = $type === 'pattern' && $pattern ? "套用課本句型「{$pattern[1]}」" : "{$type}（{$typeDesc}）";
+        $html = $L['en'] ? '英文欄位 html 跟 text 一樣，不要加任何標籤。' : 'html 欄位：所有漢字都要用 <ruby>漢<rt>かん</rt></ruby> 標假名，一個漢字一個 ruby 標籤；text 欄位是純文字。';
+        $form = $L['en']
+            ? 'form 寫具體目標形，例如 "didn\'t + V"、"have been -ing"、"should + V"，最多 25 個字元；form 裡的英文詞要出現在答案裡。'
+            : 'form 寫具體目標形，例如「〜ませんでした」「〜てください」「〜たいです」，最多 12 個字；form 裡的語尾一定要出現在答案裡。';
+        $extra = $L['en']
+            ? '有兩個子句的句子只改主要子句的動詞。答案要文法完全正確（冠詞、單複數、第三人稱 -s），modal 意思要合理（must not 是禁止，不是推測）。'
+            : '改了之後跟句子裡其他詞搭不起來要一起改到自然（例如「まだ〜ていません」改肯定要變成「もう〜ました」）。時態、用字（平假名或漢字）其他地方保持原樣。';
+        $prompt = <<<PROMPT
+你是 FSI（美國外交學院）句型操練老師。學生是{$L['learner']}。這一組操練只練一種變換，連續很多句，讓學生練到反射。
+這組要練的變換：{$what}
+
+請把下面每個母句都做這個變換（每句都從母句直接變，不是接著上一句）：
+- 母句已經是這個形、或做這個變換會不自然的，就不要回傳那個母句。
+- 只改這個變換需要改的地方，其他保持原樣；變換後要是{$L['native']}真的會說的句子。{$extra}
+- cue 是給學生看的中文提示：用一句很短的中文說「要表達什麼意思」，讓學生要懂意思才說得出來，例如「（說你昨天沒去）」「（請對方等一下）」「（問他為什麼遲到）」。最多 15 個字，用全形括號包起來；不要寫文法名稱，也不要把整句答案翻譯出來。
+- {$form}
+- {$html}
+- tw 是變換後句子的繁體中文翻譯，要跟答案的意思一致。不要用任何表情符號。
+
+【母句】(編號: {$L['name']}｜中文)
+{$bText}
+
+只回傳 JSON，key 是母句編號：
+{"母句編號": {"form": "...", "cue": "（...）", "html": "...", "text": "...", "tw": "..."}}
+PROMPT;
+        $res = $this->callGeminiApi($prompt);
+        if (!is_array($res)) throw new Exception("AI 出題失敗，回傳格式無法解析。");
+        $norm = fn($t) => preg_replace('/[\s、。，,.？?！!「」]/u', '', mb_strtolower((string)$t));
+        $out = [];
+        foreach ($bases as $id => $b) {
+            $st = $res[$id] ?? $res[(string)$id] ?? null;
+            if (!is_array($st) || trim((string)($st['text'] ?? '')) === '') continue;
+            $nt = $norm($st['text']);
+            if ($nt === '' || $nt === $norm($b['jp'])) continue;
+            $formTxt = (string)($st['form'] ?? '');
+            if (preg_match('/[〜~]([\p{Hiragana}\p{Katakana}ー]{2,})/u', $formTxt, $em) && mb_strpos($nt, $norm($em[1])) === false) continue;
+            if ($L['en'] && !$this->fsiEnStepOk(['type' => $type, 'text' => $st['text']], (string)$b['jp'])) continue;
+            $cue = trim((string)($st['cue'] ?? ''));
+            if (mb_strlen($cue) > 24) $cue = '';
+            $out[$id] = [
+                'form' => mb_substr(trim($formTxt), 0, 40), 'cue' => $cue,
+                'jp_html' => trim((string)($st['html'] ?? $st['text'])), 'jp_plain' => trim((string)$st['text']), 'tw' => trim((string)($st['tw'] ?? '')),
+            ];
+        }
+        return $out;
+    }
+
+    /**
      * 英文 FSI 每一步的基本檢查：答案要真的是這個種類的形（future 要有 will / going to 等），
      * 句型步驟不能只是換一個字（母句本來就有這個句型時 AI 常這樣交差）
      */

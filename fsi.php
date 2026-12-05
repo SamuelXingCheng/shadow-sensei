@@ -22,13 +22,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($action === 'generate') {
             $lid = (int)($_POST['lesson_id'] ?? 0);
             $n = max(2, min(6, (int)($_POST['n'] ?? 4)));
+            // 單一變換連發：整組同一種變換，每題從母句直接變，提示用中文意思
+            $focusType = (string)($_POST['focus'] ?? '');
+            if ($focusType !== '' && (!isset($types[$focusType]) || $focusType === 'substitute')) throw new Exception('變換種類不正確');
+            if ($focusType !== '') $n = in_array((int)($_POST['n'] ?? 8), [8, 10], true) ? (int)$_POST['n'] : 8;
+            $take = $focusType !== '' ? $n + 4 : $n;  // 有些母句不適合這種變換，多給幾句讓 AI 挑
             // 母句：口說練過的一般句子（指定課程時該課全部），最近 FSI 練得少的優先
             $lessonSql = $lid ? ' AND s.lesson_id = ' . $lid : '';
             $learnedSql = $lid ? '' : " AND EXISTS (SELECT 1 FROM user_progress u WHERE u.sentence_id = s.id AND u.user_id = {$uid} AND u.review_mode = 'speaking')";
             $st = $pdo->prepare("SELECT s.id, s.lesson_id, s.jp_plain, s.jp_html, s.tw_translation,
                     (SELECT COUNT(*) FROM fsi_logs f WHERE f.sentence_id = s.id AND f.user_id = {$uid} AND f.created_at >= NOW() - INTERVAL 30 DAY) used
                 FROM sentences s WHERE s.target_lang = ? AND s.is_drill = 0 AND s.jp_plain <> '' AND CHAR_LENGTH(s.jp_plain) >= 6 {$lessonSql} {$learnedSql}
-                ORDER BY used, RAND() LIMIT " . ($n * 5));
+                ORDER BY used, RAND() LIMIT " . ($n * 5 + 20));
             $st->execute([$lang]);
             // 太短、只是附和的句子（うん。いつごろ？）變不出東西，不拿來當母句
             $all = $st->fetchAll();
@@ -43,8 +48,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             };
             $rows = array_values(array_filter($all, $okBase));
             // 英文句子都很長時，不限長度（總比沒題目好）
-            if ($lang === 'en' && count($rows) < $n) $rows = array_values(array_filter($all, fn($r) => $okBase($r, 999)));
-            $rows = array_slice($rows, 0, $n * 3);
+            if ($lang === 'en' && count($rows) < $take) $rows = array_values(array_filter($all, fn($r) => $okBase($r, 999)));
+            $rows = array_slice($rows, 0, $take * 3);
             // 課本句型在 FSI 的使用情況：用過幾次、順幾次（還沒學過的不算）
             require_once __DIR__ . '/coverage_lib.php';
             $skips = fsiSkips($pdo, $lang, $uid);
@@ -56,7 +61,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $fresh = fn($r) => count(array_filter($sPats[(int)$r['id']] ?? [], fn($g) => !isset($gUse[$g]) && !isset($skips['grammar'][$g])));
             $order = array_keys($rows);
             usort($order, fn($a, $b) => ($fresh($rows[$b]) <=> $fresh($rows[$a])) ?: $a - $b);
-            $rows = array_slice(array_map(fn($i) => $rows[$i], $order), 0, $n);
+            $rows = array_slice(array_map(fn($i) => $rows[$i], $order), 0, $take);
             if (!$rows) throw new Exception($lid ? '這一課沒有句子。' : '還沒有口說練過的句子。先去口說模式練幾句，或選一課。');
             $bases = []; $lessonIds = [];
             foreach ($rows as $r) { $bases[(int)$r['id']] = ['jp' => $r['jp_plain'], 'tw' => (string)$r['tw_translation']]; $lessonIds[] = (int)$r['lesson_id']; }
@@ -71,6 +76,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $patterns[(int)$g['id']] = $g['pattern'];
                     if (!isset($gUse[(int)$g['id']])) $newPatterns[] = (int)$g['id'];
                 }
+            }
+            if ($focusType !== '') {
+                if ($focusType === 'pattern' && !$patterns) throw new Exception('這些句子的課沒有課本句型可以練，請選一課或換一種變換。');
+                // 句型：挑排最前面的（還沒在 FSI 用過、或最不順的）
+                $pat = $focusType === 'pattern' ? [array_key_first($patterns), reset($patterns)] : [];
+                $items = (new AiService($config))->generateFsiFocus($bases, $focusType, $types[$focusType][1], $pat);
+                $out = [];
+                foreach ($rows as $r) {
+                    $sid = (int)$r['id'];
+                    if (empty($items[$sid]) || count($out) >= $n) continue;
+                    $it = $items[$sid];
+                    $out[] = ['id' => $sid, 'html' => $r['jp_html'] ?: $h($r['jp_plain']), 'text' => $r['jp_plain'], 'tw' => (string)$r['tw_translation'],
+                        'steps' => [['type' => $focusType, 'grammar_id' => $pat ? (int)$pat[0] : null, 'cue' => $it['cue'], 'form' => $it['form'],
+                            'jp_html' => $it['jp_html'], 'jp_plain' => $it['jp_plain'], 'tw' => $it['tw'], 'typeName' => $types[$focusType][0], 'pattern' => $pat ? $pat[1] : '']]];
+                }
+                if (count($out) < 3) throw new Exception('這些句子大多不適合這種變換，請換一課或換一種變換再試。');
+                $label = $pat ? $pat[1] : $types[$focusType][0];
+                echo json_encode(['success' => true, 'session' => bin2hex(random_bytes(8)), 'chains' => $out, 'focusMode' => true, 'focusLabel' => $label, 'focus' => []], JSON_UNESCAPED_UNICODE);
+                exit;
             }
             $useTypes = array_diff_key($types, array_flip($skips['type']));
             if (!$patterns) unset($useTypes['pattern']);
@@ -193,7 +217,7 @@ $pct = fn($a, $b) => $b ? round($a / $b * 100) : 0;
 <?php include 'nav.php'; ?>
 <div class="wrap">
     <h1>FSI 連續變換</h1>
-    <div class="sub">一個母句連續 <?= FSI_STEPS ?> 個提示，每個提示都在上一步的句子上變換。看到提示就馬上說出來，再按「看答案」。系統記錄你花幾秒，在流利門檻內建議「順」，超過建議「卡住」，說錯自己改。門檻依答案長短調整（日文每字 0.15 秒、英文每字 0.4 秒，最少 2.5 秒）。每輪由 AI 重新出提示，優先出你比較弱的變換和主題特訓常錯的變化形，不會背到答案。遇到還沒學過的文法，按「還沒學過」（或 0），不記分，之後也先不出。</div>
+    <div class="sub">兩種練法：「連續變換」一個母句連續 <?= FSI_STEPS ?> 個提示，每個提示都在上一步的句子上變換，適合綜合複習；「單一變換連發」整組只練一種變換、提示用中文意思，練到反射（原版 FSI 的練法）。看到提示就馬上說出來，再按「看答案」。系統記錄你花幾秒，在流利門檻內建議「順」，超過建議「卡住」，說錯自己改。門檻依答案長短調整（日文每字 0.15 秒、英文每字 0.4 秒，最少 2.5 秒）。每輪由 AI 重新出提示，優先出你比較弱的變換和主題特訓常錯的變化形，不會背到答案。遇到還沒學過的文法，按「還沒學過」（或 0），不記分，之後也先不出。</div>
 
     <?php if (!$ready): ?>
         <div class="card">還沒有 FSI 作答紀錄表。請先在 phpMyAdmin 執行 <code>migrations/2026-12-04_add_fsi_logs.sql</code>。</div>
@@ -204,9 +228,20 @@ $pct = fn($a, $b) => $b ? round($a / $b * 100) : 0;
                 <option value="0">口說練過的句子（自動挑）</option>
                 <?php foreach ($lessonRows as $lr): ?><option value="<?= $lr['id'] ?>"><?= $h(($lr['book'] ? $lr['book'] . '・' : '') . $lr['title']) ?></option><?php endforeach; ?>
             </select>
+            <select id="modePick">
+                <option value="">連續變換（綜合複習）</option>
+                <option value="focus">單一變換連發</option>
+            </select>
+            <select id="focusPick" hidden>
+                <?php foreach ($types as $code => $t): if ($code === 'substitute' || in_array($code, $skips['type'], true)) continue; ?>
+                    <option value="<?= $h($code) ?>"><?= $h($code === 'pattern' ? '課本句型（自動挑一個還沒練熟的）' : $t[0]) ?></option>
+                <?php endforeach; ?>
+            </select>
             <select id="nPick"><?php foreach ([2, 3, 4, 6] as $n): ?><option value="<?= $n ?>" <?= $n === 4 ? 'selected' : '' ?>><?= $n ?> 個母句（<?= $n * FSI_STEPS ?> 個提示）</option><?php endforeach; ?></select>
+            <select id="nPickF" hidden><option value="8">8 句</option><option value="10">10 句</option></select>
             <button class="btn btn-primary" id="genBtn">開始</button>
         </div>
+        <div class="muted" id="focusHelp" style="margin-top: 8px;" hidden>整組只練一種變換，每題都從母句直接變。提示是中文意思（例如「（說你昨天沒去）」），要懂意思才說得出來；說錯或卡住的句子會在這一輪最後再出一次。</div>
         <div class="row" style="margin-top: 8px;">
             <label class="chk"><input type="checkbox" id="playPrompt"> 每一步先播放現在的句子（聽完才開始計時）</label>
         </div>
@@ -262,6 +297,19 @@ if (READY) (function () {
     $('lessonPick').value = store.get('lesson', '0');
     if ($('lessonPick').selectedIndex < 0) $('lessonPick').value = '0';
     $('lessonPick').onchange = () => store.set('lesson', $('lessonPick').value);
+    // 模式：連續變換／單一變換連發
+    const syncMode = () => {
+        const f = $('modePick').value === 'focus';
+        $('focusPick').hidden = !f; $('nPickF').hidden = !f; $('nPick').hidden = f; $('focusHelp').hidden = !f;
+        store.set('mode', $('modePick').value);
+    };
+    $('modePick').value = store.get('mode', '');
+    if ($('modePick').selectedIndex < 0) $('modePick').value = '';
+    $('focusPick').value = store.get('focusType', $('focusPick').value);
+    if ($('focusPick').selectedIndex < 0) $('focusPick').selectedIndex = 0;
+    $('modePick').onchange = syncMode;
+    $('focusPick').onchange = () => store.set('focusType', $('focusPick').value);
+    syncMode();
 
     // 學習時數：練習中、頁面看得到的時間算 FSI 時數
     let activeSec = 0, tickStart = null, running = false;
@@ -301,13 +349,16 @@ if (READY) (function () {
         return j;
     }
 
+    let focusMode = false, focusLabel = '';
     let session = '', chains = [], ci = 0, si = 0, results = [], t0 = 0, timerId = null, revealed = false, curSec = 0, sug = 3;
     $('genBtn').onclick = async () => {
         $('genBtn').disabled = true; $('genErr').hidden = true;
         $('drill').hidden = false; $('drill').innerHTML = '<div class="loading">AI 正在出題（大約 20–40 秒）…</div>';
         try {
-            const j = await post({ action: 'generate', lesson_id: $('lessonPick').value, n: $('nPick').value });
+            const f = $('modePick').value === 'focus';
+            const j = await post({ action: 'generate', lesson_id: $('lessonPick').value, n: f ? $('nPickF').value : $('nPick').value, focus: f ? $('focusPick').value : '' });
             session = j.session; chains = j.chains; ci = 0; si = 0; results = [];
+            focusMode = !!j.focusMode; focusLabel = j.focusLabel || '';
             running = true; tickOn();
             chains.forEach(c => c.steps.forEach(s => { htmlFor[s.jp_plain] = s.jp_html || ''; urlFor(s.jp_plain).catch(() => {}); }));
             renderStep();
@@ -328,12 +379,17 @@ if (READY) (function () {
         revealed = false;
         const total = chains.reduce((a, x) => a + x.steps.length, 0), done = results.length;
         $('drill').innerHTML = `
-            <div class="steps">${c.steps.map((_, k) => { const r = results.find(x => x.ci === ci && x.si === k); return `<i class="${r ? 's' + r.score : k === si ? 'cur' : ''}"></i>`; }).join('')}</div>
-            <div class="meta"><span>母句 ${ci + 1} / ${chains.length}・第 ${si + 1} / ${c.steps.length} 步</span><span>全部 ${done} / ${total}</span></div>
+            ${focusMode
+                ? `<div class="steps">${chains.map((_, k) => { const r = results.find(x => x.ci === k); return `<i class="${r ? 's' + r.score : k === ci ? 'cur' : ''}"></i>`; }).join('')}</div>
+                   <div class="meta"><span>這組練：${esc(focusLabel)}</span><span>第 ${ci + 1} / ${chains.length} 句${c.retry ? '・再練一次' : ''}</span></div>`
+                : `<div class="steps">${c.steps.map((_, k) => { const r = results.find(x => x.ci === ci && x.si === k); return `<i class="${r ? 's' + r.score : k === si ? 'cur' : ''}"></i>`; }).join('')}</div>
+                   <div class="meta"><span>母句 ${ci + 1} / ${chains.length}・第 ${si + 1} / ${c.steps.length} 步</span><span>全部 ${done} / ${total}</span></div>`}
             ${flash ? `<div class="muted" style="margin-bottom: 8px;">${esc(flash)}</div>` : ''}
             <div class="cur-label">${si === 0 ? '母句' : '現在的句子'}</div>
             <div class="cur-sent">${cur.html}</div>
-            <div class="cue-box"><div class="cue-type">${esc(s.typeName)}${s.pattern ? '・' + esc(s.pattern) : ''}</div><div class="cue">${esc(s.cue || s.typeName)}</div></div>
+            ${focusMode
+                ? `<div class="cue-box"><div class="cue-type">${esc(focusLabel)}${s.form ? '・' + esc(s.form) : ''}</div><div class="cue">${esc(s.cue || s.form || s.typeName)}</div></div>`
+                : `<div class="cue-box"><div class="cue-type">${esc(s.typeName)}${s.pattern ? '・' + esc(s.pattern) : ''}</div><div class="cue">${esc(s.cue || s.typeName)}</div></div>`}
             <div class="timer" id="timer">0.0</div>
             <button class="btn btn-primary main-btn" id="revealBtn">看答案（空白鍵）</button>
             <div id="ansArea"></div>
@@ -380,7 +436,7 @@ if (READY) (function () {
         play(s.jp_plain);
     }
     // 還沒學過：不記分。課本句型記住那個句型、其他變換記住種類，之後出題先不出；換單字只跳過這一題
-    const skipKind = s => s.type === 'pattern' && s.grammar_id ? 'grammar' : (s.type === 'substitute' ? '' : 'type');
+    const skipKind = s => focusMode ? '' : s.type === 'pattern' && s.grammar_id ? 'grammar' : (s.type === 'substitute' ? '' : 'type');
     const skipName = s => s.type === 'pattern' && s.grammar_id ? (s.pattern || s.cue) : s.typeName;
     const skipLabel = s => skipKind(s) ? `還沒學過「${skipName(s)}」，先不出` : '這題跳過';
     function skip() {
@@ -435,7 +491,9 @@ if (READY) (function () {
         if (!revealed || saving) return;
         saving = true;
         const c = chains[ci], s = c.steps[si], cur = curSentence();
-        results.push({ ci, si, score, sec: curSec, type: s.typeName });
+        results.push({ ci, si, score, sec: curSec, type: s.typeName, retry: !!c.retry });
+        // 單一變換連發：說錯或卡住的句子排到這一輪最後再練一次（只重出一次）
+        if (focusMode && score < 3 && !c.retry) chains.push({ ...c, retry: true, steps: [{ ...s }] });
         post({ action: 'log', session, sentence_id: c.id, step: si, cue_type: s.type, grammar_id: s.grammar_id || 0, cue: s.cue, prompt_text: cur.text, answer_text: s.jp_plain, seconds: curSec, score })
             .catch(e => console.warn(e));
         advance();
@@ -456,9 +514,11 @@ if (READY) (function () {
         const rows = Object.entries(byType).sort((a, b) => b[1].sec / b[1].n - a[1].sec / a[1].n)
             .map(([t, b]) => `<tr><td>${esc(t)}</td><td class="num">${b.n}</td><td class="num">${b.ok}</td><td class="num">${(b.sec / b.n).toFixed(1)}</td></tr>`).join('');
         const ok = results.filter(r => r.score === 3).length;
+        const retried = results.filter(r => r.retry);
+        const retryNote = focusMode && retried.length ? `<div class="muted" style="margin-top: 8px;">說錯或卡住的 ${retried.length} 句在最後再練了一次，第二次順了 ${retried.filter(r => r.score === 3).length} 句。</div>` : '';
         const avg = results.length ? results.reduce((a, r) => a + r.sec, 0) / results.length : 0;
         $('drill').innerHTML = `<h2>這一輪 ${results.length} 個提示，順 ${ok} 個，平均 ${avg.toFixed(1)} 秒${skipped ? `，跳過 ${skipped} 個` : ''}</h2>
-            <table><tr><th>變換</th><th class="num">次數</th><th class="num">順</th><th class="num">平均秒數</th></tr>${rows}</table>
+            <table><tr><th>變換</th><th class="num">次數</th><th class="num">順</th><th class="num">平均秒數</th></tr>${rows}</table>${retryNote}
             <div class="row" style="margin-top: 12px;"><button class="btn btn-primary" id="againBtn">再一輪</button><a class="btn" href="analysis.php">看弱點分析</a></div>`;
         $('againBtn').onclick = () => $('genBtn').click();
     }
