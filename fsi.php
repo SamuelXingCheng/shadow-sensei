@@ -28,9 +28,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $st = $pdo->prepare("SELECT s.id, s.lesson_id, s.jp_plain, s.jp_html, s.tw_translation,
                     (SELECT COUNT(*) FROM fsi_logs f WHERE f.sentence_id = s.id AND f.user_id = {$uid} AND f.created_at >= NOW() - INTERVAL 30 DAY) used
                 FROM sentences s WHERE s.target_lang = ? AND s.is_drill = 0 AND s.jp_plain <> '' AND CHAR_LENGTH(s.jp_plain) >= 6 {$lessonSql} {$learnedSql}
-                ORDER BY used, RAND() LIMIT {$n}");
+                ORDER BY used, RAND() LIMIT " . ($n * 5));
             $st->execute([$lang]);
-            $rows = $st->fetchAll();
+            // 太短、只是附和的句子（うん。いつごろ？）變不出東西，不拿來當母句
+            $rows = array_slice(array_values(array_filter($st->fetchAll(), function ($r) use ($lang) {
+                $t = (string)$r['jp_plain'];
+                if ($lang === 'en') return count(preg_split('/\s+/', trim($t))) >= 4;
+                $core = preg_replace('/^(うん|ええ|はい|いいえ|いや|あ|あの|えっと|そう|ああ)[、。，！!？?]*/u', '', $t);
+                return mb_strlen(preg_replace('/[\s、。，,？?！!「」…ー〜~]/u', '', $core)) >= 7;
+            })), 0, $n);
             if (!$rows) throw new Exception($lid ? '這一課沒有句子。' : '還沒有口說練過的句子。先去口說模式練幾句，或選一課。');
             $bases = []; $lessonIds = [];
             foreach ($rows as $r) { $bases[(int)$r['id']] = ['jp' => $r['jp_plain'], 'tw' => (string)$r['tw_translation']]; $lessonIds[] = (int)$r['lesson_id']; }

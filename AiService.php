@@ -736,10 +736,13 @@ PROMPT;
 - 第 1 個提示是對母句變換；第 2 個提示是對第 1 步的結果再變換，依此類推（句子會一路累積變化）。
 - 每一步只改一個地方，學生 2–3 秒內要能說出來；變換後的句子要自然、像母語人士會說的。
 - 每一步的 type 從【變換種類】選；同一個母句裡不要連續兩步用同一種。
+- 每一步都要真的讓句子變得不一樣，而且不能把句子變回前面出現過的樣子（不要這步改成問句、下一步又改回來）。
+- 句子已經是問句就不要選 question；已經是普通形就不要選 plain；選了請求、邀請、たい 之後，後面不要再改時態。
+- 母句太短或只是附和（例如「うん。いつごろ？」）時，先用 substitute 或 pattern 把它補成完整的一句，再做其他變換。
 - 優先多用這些 type（學生比較弱）：{$fText}
 - type 是 pattern 時，從【課本句型】選一個能自然套用的，grammar_id 填句型編號，cue 寫句型；用不上就不要選 pattern。
-- type 是 substitute 時，cue 寫要換進去的詞（{$L['name']}），例如「図書館」。
-- 其他 type 的 cue 用很短的繁體中文，例如「過去式」「否定」「請求」「可能形」。
+- type 是 substitute 時，cue 寫要換進去的詞（{$L['name']}），例如「図書館」；這個詞一定要原樣出現在變換後的 text 裡，而且要換掉名詞、地點、時間或人，不要用疑問詞。
+- 其他 type 的 cue 寫具體要說成什麼樣子，讓學生看了只有一個答案，不要只寫文法名稱。例如「〜ませんでした」「對朋友說（普通形）」「用 どこ 問」「〜てください」「〜たいです」。
 - {$html}
 - tw 是變換後句子的繁體中文翻譯。不要用任何表情符號。
 
@@ -761,8 +764,15 @@ PROMPT;
         foreach ($bases as $id => $_) {
             $steps_ = $res[$id] ?? $res[(string)$id] ?? null;
             if (!is_array($steps_)) continue;
+            // 檢查連續變換：句子沒變、變回前面出現過的句子、換單字的詞沒出現在答案裡，就從這一步截斷（後面的步驟是接著它變的）
+            $norm = fn($t) => preg_replace('/[\s、。，,.？?！!「」]/u', '', mb_strtolower((string)$t));
+            $seen = [$norm($bases[$id]['jp'] ?? '')];
             foreach ($steps_ as $st) {
-                if (!is_array($st) || trim((string)($st['text'] ?? '')) === '') continue;
+                if (!is_array($st) || trim((string)($st['text'] ?? '')) === '') break;
+                $nt = $norm($st['text']);
+                if ($nt === '' || in_array($nt, $seen, true)) break;
+                if (($st['type'] ?? '') === 'substitute' && ($c = $norm($st['cue'] ?? '')) !== '' && mb_strpos($nt, $c) === false) break;
+                $seen[] = $nt;
                 $type = (string)($st['type'] ?? '');
                 if (!isset($types[$type])) $type = 'substitute';
                 $gid = (int)($st['grammar_id'] ?? 0);
@@ -773,6 +783,7 @@ PROMPT;
                     'jp_html' => trim((string)($st['html'] ?? $st['text'])), 'jp_plain' => trim((string)$st['text']), 'tw' => trim((string)($st['tw'] ?? '')),
                 ];
             }
+            if (isset($out[$id]) && count($out[$id]) < 2) unset($out[$id]);
         }
         return $out;
     }
