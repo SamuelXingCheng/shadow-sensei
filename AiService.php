@@ -743,6 +743,10 @@ PROMPT;
 - type 是 pattern 時，從【課本句型】選一個能自然套用的，grammar_id 填句型編號，cue 寫句型；用不上就不要選 pattern。
 - type 是 substitute 時，cue 寫要換進去的詞（{$L['name']}），例如「図書館」；這個詞一定要原樣出現在變換後的 text 裡，而且要換掉名詞、地點、時間或人，不要用疑問詞。
 - 其他 type 的 cue 寫具體要說成什麼樣子，讓學生看了只有一個答案，不要只寫文法名稱。例如「〜ませんでした」「對朋友說（普通形）」「用 どこ 問」「〜てください」「〜たいです」。
+- cue 最多 12 個字，只寫目標形，不要解釋、不要把答案整句寫出來。
+- 每一步只改提示說的那一個地方：時態、用字（平假名或漢字）、其他部分都保持原樣。
+- negative：句子是肯定就改否定；句子已經是否定就改回肯定，cue 寫「改成肯定（〜でした）」這類，時態不變。
+- substitute 換進去的詞要讓句子仍然合理（醫院可以換成診所，不要換成讓句子意思不通的詞）。
 - {$html}
 - tw 是變換後句子的繁體中文翻譯。不要用任何表情符號。
 
@@ -773,6 +777,8 @@ PROMPT;
                 if ($nt === '' || in_array($nt, $seen, true)) break;
                 if (($st['type'] ?? '') === 'substitute' && ($c = $norm($st['cue'] ?? '')) !== '' && mb_strpos($nt, $c) === false) break;
                 $seen[] = $nt;
+                // 提示太長通常是在解釋或把答案寫出來了，改用種類名稱
+                if (mb_strlen((string)($st['cue'] ?? '')) > 16 && ($st['type'] ?? '') !== 'pattern') $st['cue'] = '';
                 $type = (string)($st['type'] ?? '');
                 if (!isset($types[$type])) $type = 'substitute';
                 $gid = (int)($st['grammar_id'] ?? 0);

@@ -33,6 +33,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             // 太短、只是附和的句子（うん。いつごろ？）變不出東西，不拿來當母句
             $rows = array_slice(array_values(array_filter($st->fetchAll(), function ($r) use ($lang) {
                 $t = (string)$r['jp_plain'];
+                // 中間有句號的是兩句話（分かりませんでした。楽しみにしています），變換時不知道要改哪一句
+                if ($lang !== 'en' && preg_match('/[。！？]\s*\S/u', trim($t))) return false;
                 if ($lang === 'en') return count(preg_split('/\s+/', trim($t))) >= 4;
                 $core = preg_replace('/^(うん|ええ|はい|いいえ|いや|あ|あの|えっと|そう|ああ)[、。，！!？?]*/u', '', $t);
                 return mb_strlen(preg_replace('/[\s、。，,？?！!「」…ー〜~]/u', '', $core)) >= 7;
