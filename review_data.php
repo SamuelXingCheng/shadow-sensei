@@ -34,7 +34,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'adjus
     try {
         $pdo->beginTransaction();
         foreach ($set as $mode => $min) {
-            if (!in_array($mode, ['listening', 'speaking', 'output', 'fsi', 'drill'], true)) continue;
+            if (!in_array($mode, ['listening', 'speaking', 'output', 'fsi', 'drill', 'class'], true)) continue;
             $sec = (int)round(max(0, min(720, (float)$min)) * 60);
             $pdo->prepare("DELETE FROM study_logs WHERE user_id = ? AND target_lang = ? AND study_mode = ? AND DATE(created_at) = CURDATE()")->execute([CURRENT_USER_ID, CURRENT_LANG, $mode]);
             if ($sec > 0) $pdo->prepare("INSERT INTO study_logs (user_id, target_lang, study_mode, duration_sec) VALUES (?, ?, ?, ?)")->execute([CURRENT_USER_ID, CURRENT_LANG, $mode, $sec]);
@@ -44,6 +44,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'adjus
     } catch (Exception $e) {
         if ($pdo->inTransaction()) $pdo->rollBack();
         echo json_encode(['success' => false, 'error' => '儲存失敗']);
+    }
+    exit;
+}
+
+// 學校上課時數：加一筆（可以補以前的，日期選當天）、刪一筆
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['add_class', 'delete_class'], true)) {
+    header('Content-Type: application/json; charset=utf-8');
+    try {
+        if ($_POST['action'] === 'delete_class') {
+            $pdo->prepare("DELETE FROM study_logs WHERE id = ? AND user_id = ? AND study_mode = 'class'")->execute([(int)($_POST['id'] ?? 0), CURRENT_USER_ID]);
+        } else {
+            $min = (float)($_POST['hours'] ?? 0) * 60 + (float)($_POST['minutes'] ?? 0);
+            if ($min <= 0 || $min > 2000 * 60) throw new Exception('時數要在 0 到 2000 小時之間');
+            $date = (string)($_POST['date'] ?? '');
+            if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) || strtotime($date) === false || $date > date('Y-m-d')) $date = date('Y-m-d');
+            $pdo->prepare("INSERT INTO study_logs (user_id, target_lang, study_mode, duration_sec, created_at) VALUES (?, ?, 'class', ?, ?)")
+                ->execute([CURRENT_USER_ID, CURRENT_LANG, (int)round($min * 60), $date . ($date === date('Y-m-d') ? date(' H:i:s') : ' 12:00:00')]);
+        }
+        echo json_encode(['success' => true]);
+    } catch (PDOException $e) {
+        echo json_encode(['success' => false, 'error' => '儲存失敗。請先在 phpMyAdmin 執行 migrations/2026-12-05_add_class_study_mode.sql。'], JSON_UNESCAPED_UNICODE);
+    } catch (Exception $e) {
+        echo json_encode(['success' => false, 'error' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
     }
     exit;
 }
@@ -208,13 +231,14 @@ try {
     $stmtDrillTime->execute([CURRENT_LANG, CURRENT_USER_ID]);
     $drillTotalHours = number_format((int)$stmtDrillTime->fetchColumn() / 3600, 1);
 
-    $targetHours = 600;
+    // 目標：日文對到研究的 N2 累積時數（有漢字背景約 960 小時，含上課）；英文維持 600
+    $targetHours = CURRENT_LANG === 'ja' ? 960 : 600;
     $targetSeconds = $targetHours * 3600;
     $progressPercent = min(100, round(($overallTotalSeconds / $targetSeconds) * 100, 2));
     $remainingHours = max(0, number_format($targetHours - $overallTotalHoursRaw, 1));
 
     // 時數圖表：各模式總秒數、最近 26 週每天每模式秒數、近 30 天平均與達標預估
-    $chartModes = ['listening' => '聽力', 'speaking' => '口說', 'output' => '輸出', 'fsi' => 'FSI', 'drill' => '特訓'];
+    $chartModes = ['listening' => '聽力', 'speaking' => '口說', 'output' => '輸出', 'fsi' => 'FSI', 'drill' => '特訓', 'class' => '上課'];
     $modeSeconds = array_fill_keys(array_keys($chartModes), 0);
     $stmtModeSum = $pdo->prepare("SELECT study_mode, SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND user_id = ? GROUP BY study_mode");
     $stmtModeSum->execute([CURRENT_LANG, CURRENT_USER_ID]);
@@ -233,6 +257,10 @@ try {
         $d = date('Y-m-d', strtotime("-{$i} day"));
         $last30 += array_sum($dailyByMode[$d] ?? []);
     }
+    // 一次補很多的上課時數（單筆超過 6 小時，通常是補以前累積的）不算進最近的速度
+    $stmtBackfill = $pdo->prepare("SELECT COALESCE(SUM(duration_sec), 0) FROM study_logs WHERE target_lang = ? AND user_id = ? AND study_mode = 'class' AND duration_sec > 6 * 3600 AND created_at >= CURDATE() - INTERVAL 29 DAY");
+    $stmtBackfill->execute([CURRENT_LANG, CURRENT_USER_ID]);
+    $last30 = max(0, $last30 - (int)$stmtBackfill->fetchColumn());
     $avgDailyMin = round($last30 / 30 / 60);
     $examDate = '2027-12-05'; // JLPT 12 月第一個星期日
     $daysToExam = max(0, (int)floor((strtotime($examDate) - strtotime(date('Y-m-d'))) / 86400));
@@ -250,6 +278,11 @@ try {
         $L = $an['listening'];
         $sentenceLevel['listen'] = $L['total'] ? ['level' => $L['level'], 'next' => $L['next'], 'total' => $L['total'], 'rate' => round($L['correct'] / $L['total'] * 100), 'audioMin' => round(($L['audioSec'] ?? 0) / 60)] : null;
     } catch (Exception $e) {}
+    // 學校上課時數（最近幾筆，可刪）
+    $classRows = [];
+    $stmtClass = $pdo->prepare("SELECT id, DATE(created_at) d, duration_sec FROM study_logs WHERE target_lang = ? AND user_id = ? AND study_mode = 'class' ORDER BY created_at DESC LIMIT 8");
+    $stmtClass->execute([CURRENT_LANG, CURRENT_USER_ID]);
+    $classRows = $stmtClass->fetchAll();
     $studyChart = [
         'modes' => $chartModes,
         'modeSeconds' => $modeSeconds,
@@ -419,7 +452,7 @@ try {
     $stmtTodayTime = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND user_id = ? AND DATE(created_at) = CURDATE()");
     $stmtTodayTime->execute([CURRENT_LANG, CURRENT_USER_ID]);
     $todaySeconds = (int)$stmtTodayTime->fetchColumn();
-    $todayByMode = ['listening' => 0, 'speaking' => 0, 'output' => 0, 'fsi' => 0, 'drill' => 0];
+    $todayByMode = ['listening' => 0, 'speaking' => 0, 'output' => 0, 'fsi' => 0, 'drill' => 0, 'class' => 0];
     $stBM = $pdo->prepare("SELECT study_mode, SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND user_id = ? AND DATE(created_at) = CURDATE() GROUP BY study_mode");
     $stBM->execute([CURRENT_LANG, CURRENT_USER_ID]);
     foreach ($stBM->fetchAll(PDO::FETCH_KEY_PAIR) as $k => $v) if (isset($todayByMode[$k])) $todayByMode[$k] = (int)$v;

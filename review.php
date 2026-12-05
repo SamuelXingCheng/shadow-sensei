@@ -43,7 +43,7 @@
         .goal-stats { font-size: 0.85rem; color: var(--text-muted); font-weight: 600; }
         .goal-progress-track { width: 100%; height: 10px; background: var(--light-bg-1); border-radius: 6px; overflow: hidden; }
         .goal-progress-fill { height: 100%; background: linear-gradient(90deg, var(--primary-color), var(--btn-easy)); border-radius: 6px; transition: width 1s ease-in-out; }
-        /* 600 小時計畫圖表 */
+        /* 時數計畫圖表 */
         .sp-stage-now { margin-top: 12px; padding: 10px 12px; background: var(--light-bg-2); border: 1px solid var(--border-color); border-radius: 6px; font-size: 0.85rem; line-height: 1.6; }
         .sp-stage-now .lvl { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 4px; background: var(--badge-bg); color: var(--primary-color); font-size: 0.72rem; font-weight: 600; }
         .sp-stage-now .next { color: var(--text-muted); font-size: 0.8rem; }
@@ -302,15 +302,15 @@
         
         <div class="goal-panel" id="studyPanel">
             <div class="goal-header">
-                <span class="goal-title">600 小時計畫</span>
+                <span class="goal-title"><?= (int)($targetHours ?? 600) ?> 小時計畫</span>
                 <span class="goal-stats"><?= $progressPercent ?>%</span>
             </div>
             <div class="sp-hero">
                 <span class="sp-big"><?= number_format($overallTotalHoursRaw ?? 0, 1) ?></span>
-                <span class="sp-unit">/ 600 小時</span>
+                <span class="sp-unit">/ <?= (int)($targetHours ?? 600) ?> 小時</span>
             </div>
             <?php if (!empty($studyChart)): ?>
-            <div class="sp-stack-wrap"><div class="sp-stack" id="spStack" role="img" aria-label="各模式時數佔 600 小時的比例"></div></div>
+            <div class="sp-stack-wrap"><div class="sp-stack" id="spStack" role="img" aria-label="各模式時數佔 <?= (int)($targetHours ?? 600) ?> 小時的比例"></div></div>
             <div class="sp-legend" id="spLegend"></div>
             <div class="sp-stage-now" id="spStageNow"></div>
             <div class="sp-pace">
@@ -322,9 +322,30 @@
             </div>
 
             <details class="sp-stages">
-                <summary>600 小時的能力階段</summary>
+                <summary><?= (int)($targetHours ?? 600) ?> 小時的能力階段</summary>
                 <div id="spStages"></div>
-                <div class="sp-stage-note"><?= CURRENT_LANG === 'ja' ? '時數參考舊制 JLPT 的建議學習時數（4 級約 150 小時、3 級約 300 小時、2 級約 600 小時，含上課）。這裡只算系統裡的練習時間，加上學校的課，實際程度通常會比這裡更前面；這是方向，不是測驗結果。' : '階段是依練習時數估的方向，不是測驗結果；實際程度也會受上課和其他輸入影響。' ?></div>
+                <div class="sp-stage-note"><?= CURRENT_LANG === 'ja' ? '時數參考有漢字背景的學習者各級建議累積時數（N5 約 180、N4 約 360、N3 約 660、N2 約 960 小時，含上課，Coto Academy 整理）。各家估計差很多，這是方向，不是測驗結果。研究時數含上課，所以學校的課請在下面「上課時數」加進來，才比得準。' : '階段是依練習時數估的方向，不是測驗結果；實際程度也會受上課和其他輸入影響。' ?></div>
+            </details>
+
+            <details class="sp-stages" id="classBox">
+                <summary>上課時數<?php $classSec = (int)($studyChart['modeSeconds']['class'] ?? 0); if ($classSec): ?>（已加 <?= number_format($classSec / 3600, 1) ?> 小時）<?php endif; ?></summary>
+                <div class="muted" style="font-size: 0.8rem; color: var(--text-muted); margin: 6px 0;">學校的日文課也算學習時數。可以每次上完課加一筆，也可以一次補以前累積的（日期選大概的那天）。</div>
+                <form onsubmit="return addClassTime(event)" style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 0.85rem;">
+                    <input type="date" name="date" value="<?= date('Y-m-d') ?>" max="<?= date('Y-m-d') ?>" style="padding: 3px 4px; background: var(--light-bg-1); color: var(--text-main); border: 1px solid var(--border-color); border-radius: 4px;">
+                    <input type="number" name="hours" min="0" max="2000" step="1" value="1" style="width: 64px; padding: 3px 4px; background: var(--light-bg-1); color: var(--text-main); border: 1px solid var(--border-color); border-radius: 4px;"> 小時
+                    <input type="number" name="minutes" min="0" max="59" step="5" value="30" style="width: 56px; padding: 3px 4px; background: var(--light-bg-1); color: var(--text-main); border: 1px solid var(--border-color); border-radius: 4px;"> 分
+                    <button type="submit" style="padding: 4px 12px; border-radius: 4px; border: 1px solid var(--primary-color); background: var(--primary-color); color: #fff; cursor: pointer;">加上去</button>
+                </form>
+                <?php if (!empty($classRows)): ?>
+                    <div style="margin-top: 8px; font-size: 0.8rem; color: var(--text-muted);">
+                        <?php foreach ($classRows as $cr): ?>
+                            <div style="display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; border-top: 1px solid var(--border-color);">
+                                <span><?= htmlspecialchars($cr['d']) ?>：<?= floor($cr['duration_sec'] / 3600) ? floor($cr['duration_sec'] / 3600) . ' 小時 ' : '' ?><?= round(($cr['duration_sec'] % 3600) / 60) ?> 分</span>
+                                <a href="#" onclick="return deleteClassTime(<?= (int)$cr['id'] ?>)" style="color: var(--text-muted);">刪除</a>
+                            </div>
+                        <?php endforeach; ?>
+                    </div>
+                <?php endif; ?>
             </details>
 
             <div class="sp-section-title">
@@ -403,7 +424,7 @@
                     <span>今日累計學習時數</span>
                     <span style="color: var(--btn-hard); font-weight: 800; font-size: 1.1rem;"><?= $todayTotalTimeDisplay ?? '00:00:00' ?></span>
                 </div>
-                <?php $tmNames = ['listening' => '聽力', 'speaking' => '口說', 'output' => '輸出', 'fsi' => 'FSI', 'drill' => '特訓']; $tmBy = $todayByMode ?? []; ?>
+                <?php $tmNames = ['listening' => '聽力', 'speaking' => '口說', 'output' => '輸出', 'fsi' => 'FSI', 'drill' => '特訓', 'class' => '上課']; $tmBy = $todayByMode ?? []; ?>
                 <div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 4px;">
                     <?= implode('・', array_map(fn($k) => $tmNames[$k] . ' ' . round(($tmBy[$k] ?? 0) / 60) . ' 分', array_keys($tmNames))) ?>
                     <a href="#" onclick="document.getElementById('tm-edit').hidden = !document.getElementById('tm-edit').hidden; return false;" style="color: var(--primary-color); margin-left: 6px;">修改</a>
@@ -719,6 +740,27 @@
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
     <script src="study_chart.js?v=<?= time() ?>"></script>
     <script>
+    async function addClassTime(e) {
+        e.preventDefault();
+        const f = e.target, fd = new FormData(f);
+        fd.append('action', 'add_class');
+        try {
+            const j = await (await fetch('review.php', { method: 'POST', body: fd })).json();
+            if (!j.success) throw new Error(j.error || '儲存失敗');
+            location.reload();
+        } catch (err) { alert(err.message); }
+        return false;
+    }
+    async function deleteClassTime(id) {
+        if (!confirm('刪除這筆上課時數？')) return false;
+        const fd = new FormData(); fd.append('action', 'delete_class'); fd.append('id', id);
+        try {
+            const j = await (await fetch('review.php', { method: 'POST', body: fd })).json();
+            if (!j.success) throw new Error(j.error || '刪除失敗');
+            location.reload();
+        } catch (err) { alert(err.message); }
+        return false;
+    }
     async function saveTodayTime(e) {
         e.preventDefault();
         const f = e.target, m = {};

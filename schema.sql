@@ -255,7 +255,7 @@ CREATE TABLE `study_logs` (
   `id` int NOT NULL,
   `user_id` int NOT NULL DEFAULT '1',
   `target_lang` varchar(10) NOT NULL,
-  `study_mode` enum('listening','speaking','output','fsi','drill') NOT NULL DEFAULT 'listening' COMMENT 'drill=主題特訓 (2026-12-03 新增)',
+  `study_mode` enum('listening','speaking','output','fsi','drill','class') NOT NULL DEFAULT 'listening' COMMENT 'drill=主題特訓 (2026-12-03 新增), class=學校上課 (2026-12-05 新增)',
   `duration_sec` int NOT NULL DEFAULT '0',
   `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
