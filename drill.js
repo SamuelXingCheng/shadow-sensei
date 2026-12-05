@@ -365,8 +365,8 @@ function record(isCorrect, userAnswer, rightAnswer) {
     fb.style.display = 'block';
     if (listen) {
         document.getElementById('promptWord').innerText = current.main;
-    } else {
-        tts(current.kana);
+    } else if (answerMode() !== 'speak') {
+        tts(current.kana); // 念出來模式在看答案時已經念過
     }
 
     if (isCorrect) {
@@ -392,6 +392,9 @@ function choose(btn, choice, right) {
 function revealSpeak() {
     document.getElementById('revealBtn').style.display = 'none';
     document.getElementById('speakAnswerText').innerText = withKana(current);
+    const sr = document.getElementById('speakRule');
+    sr.innerHTML = current.rule || '';
+    sr.style.display = current.rule ? 'block' : 'none';
     document.getElementById('speakAnswer').style.display = 'block';
     tts(current.kana, true); // 按「念好了」一定念出正確答案，方便對照
 }

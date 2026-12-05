@@ -326,6 +326,8 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
                 <button class="btn btn-secondary btn-block" id="revealBtn" onclick="revealSpeak()">念好了，看答案</button>
                 <div id="speakAnswer" style="display: none;">
                     <div class="answer-big" id="speakAnswerText"></div>
+                    <div style="text-align: center; margin: 4px 0 8px;"><button class="btn btn-secondary" type="button" onclick="playCurrent()">播放答案</button></div>
+                    <div class="feedback" id="speakRule" style="display: none; text-align: left; margin: 0 0 10px; background: var(--light-bg-1); color: var(--text-main); line-height: 1.7;"></div>
                     <div class="speak-actions">
                         <button class="btn btn-secondary" onclick="markSpeak(false)">念錯了</button>
                         <button class="btn btn-primary" onclick="markSpeak(true)">念對了</button>
