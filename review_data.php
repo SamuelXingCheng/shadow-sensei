@@ -231,8 +231,8 @@ try {
     $stmtDrillTime->execute([CURRENT_LANG, CURRENT_USER_ID]);
     $drillTotalHours = number_format((int)$stmtDrillTime->fetchColumn() / 3600, 1);
 
-    // 目標：日文對到研究的 N2 累積時數（有漢字背景約 960 小時，含上課）；英文從多益 725（約 B1）到 C1 約 400 小時
-    $targetHours = CURRENT_LANG === 'ja' ? 960 : 400;
+    // 目標：日文對到研究的 N2 累積時數（有漢字背景約 960 小時，含上課）；英文從多益 725（約 B1）到 C2 約 700 小時（C1 在 400 小時）
+    $targetHours = CURRENT_LANG === 'ja' ? 960 : 700;
     $targetSeconds = $targetHours * 3600;
     $progressPercent = min(100, round(($overallTotalSeconds / $targetSeconds) * 100, 2));
     $remainingHours = max(0, number_format($targetHours - $overallTotalHoursRaw, 1));
