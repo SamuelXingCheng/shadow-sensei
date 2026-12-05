@@ -367,6 +367,8 @@ if (READY) (function () {
             const key = kind === 'grammar' ? s.grammar_id : s.type, name = skipName(s);
             post({ action: 'skip', kind, key }).then(() => addSkipChip(kind, key, name)).catch(e => console.warn(e));
             notice = `已記住：還沒學過「${name}」，之後先不出。可以在開始的地方恢復。`;
+            // 後面幾步是接著這一步的結果變的，會用到還沒學過的形，這個母句到這裡結束
+            if (si < c.steps.length - 1) { c.steps = c.steps.slice(0, si + 1); notice += '這個母句後面幾步都是接著這一步變的，直接換下一個母句。'; }
         } else notice = '';
         if (!revealed) { showSkipped(s); return; }
         flash = notice;
