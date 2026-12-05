@@ -59,8 +59,11 @@ function coachData(PDO $pdo, $lang, $uid, array $today, array $seconds, $debt = 
 function coachAdvice(array $d) {
     $s = $d['speaking']; $o = $d['output']; $f = $d['fsi']; $l = $d['listening']; $dr = $d['drill'];
     $tips = [];
-    if ($s['due'] >= 100) $tips[] = ['title' => '先清理熟悉題，再複習口說', 'why' => "口說待複習有 {$s['due']} 句，一句一句複習要很久。先用清理熟悉題把已經會的封存掉，剩下的再照排程複習。", 'href' => 'triage.php?mode=speaking', 'btn' => '清理熟悉題'];
+    // 清理熟悉題做完時頁面會記 cookie，14 天內不再建議清理
+    $triaged = !empty($_COOKIE['triaged_speaking']);
+    if ($s['due'] >= 100 && !$triaged) $tips[] = ['title' => '先清理熟悉題，再複習口說', 'why' => "口說待複習有 {$s['due']} 句，一句一句複習要很久。先用清理熟悉題把已經會的封存掉，剩下的再照排程複習。", 'href' => 'triage.php?mode=speaking', 'btn' => '清理熟悉題'];
     elseif ($s['due'] > 0) $tips[] = ['title' => "口說複習 {$s['due']} 句", 'why' => '到期的句子今天不複習，記憶會開始流失，這是最划算的時間。' . ($s['due'] > $d['debt'] ? "超過 {$d['debt']} 句時新卡會暫停，先把舊的清掉。" : ''), 'href' => 'review.php?mode=speaking', 'btn' => '去口說'];
+    if ($s['due'] >= 100 && $triaged) $tips[0]['why'] = "熟悉題已經清理過了，剩下 {$s['due']} 句是還需要練的。一次不用全部做完，先做 20 句，每天固定清一些就會慢慢降下來。";
     if ($o['due'] > 0) $tips[] = ['title' => "輸出複習 {$o['due']} 句", 'why' => '看中文自己說出來，比跟讀更接近真的開口。到期的先做。', 'href' => 'review.php?mode=output', 'btn' => '去輸出'];
     if ($f['today'] === 0) $tips[] = ['title' => '做一輪 FSI 連續變換', 'why' => '今天還沒做。一輪大約 10 分鐘，練的是把會的句子馬上變形說出來' . ($f['weak'] ? "，你目前最不順的是「{$f['weak']}」" : '') . '。', 'href' => 'fsi.php', 'btn' => '去 FSI'];
     if ($l['today'] === 0) $tips[] = ['title' => '做一組聽解練習', 'why' => '今天還沒聽。一組四題，' . ($l['variants'] ? "另外有 {$l['variants']} 題答錯的變化題等你做" : '練抓重點和即時反應') . '。', 'href' => 'listen.php', 'btn' => '去聽解'];

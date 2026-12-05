@@ -109,7 +109,15 @@ const MODE = <?= json_encode($mode) ?>, TTS_LANG = <?= json_encode(TTS_LANG_CODE
     function render() {
         const it = queue[i];
         if (!it) {
-            $('card').innerHTML = `<div class="done-num">${archived} 句封存</div><div class="sub">留著 ${keptN} 句。這一批過完了，重新整理會再拿一批。</div><button class="b primary" onclick="location.reload()">再來一批</button>`;
+            // 這個模式都清理過了：記一個 cookie，智能複習的建議卡 14 天內就不再叫你清理
+            document.cookie = `triaged_${MODE}=${Date.now()}; path=/; max-age=${14 * 86400}`;
+            const keptAll = ITEMS.length - queue.length + keptN;
+            const more = ITEMS.length >= 300 && queue.length > 0;
+            $('card').innerHTML = `<div class="done-num">${archived} 句封存</div>
+                <div class="sub">${queue.length ? `這一批過完了，留著 ${keptN} 句。` : ''}${more ? '重新整理會再拿一批。' : `這個模式的句子都看過了。按過「留著」的 ${keptAll} 句 14 天內不會再出現在這裡，剩下的照原本的複習排程練就好。`}</div>
+                ${more ? '<button class="b primary" onclick="location.reload()">再來一批</button>' : `<a class="b primary" style="display: block; text-align: center; text-decoration: none;" href="review.php?mode=${MODE}">回到智能複習</a>
+                <div class="row"><span></span><button class="link" id="resetKept">把「留著」的句子重新拿出來看</button></div>`}`;
+            if ($('resetKept')) $('resetKept').onclick = () => { try { localStorage.removeItem(KEY); } catch (e) {} location.reload(); };
             return;
         }
         shown = false;
