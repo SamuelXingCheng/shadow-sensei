@@ -96,7 +96,7 @@ function outputRate(kind) {
     }).catch(() => {});
 }
 // 我的說法不一樣：打字或錄音，請 AI 判斷（評分照樣用看答案時的秒數）
-let ojRecorder = null, ojChunks = [], ojLast = null; // ojLast：這張卡 AI 判斷的結果（卡在哪、哪些單字），評分時一起記進弱點
+let ojRecorder = null, ojChunks = [], ojLast = null, ojThink = null; // ojLast：這張卡 AI 判斷的結果（卡在哪、哪些單字），評分時一起記進弱點
 const OJ_REASON_NAMES = { vocab: '單字', grammar: '文法', recall: '組句' };
 function resetJudge() {
     ojLast = null;
@@ -132,9 +132,18 @@ async function sendJudge(fd) {
         const ti = document.getElementById('oj-text'); if (ti) ti.blur(); // 判斷完 Enter／1 直接評分
     } catch (e) { box.innerHTML = `<span class="v wrong">${e.message}</span>`; }
 }
+// 還沒看答案就送判斷：先停表（秒數算到開口或開始打字為止）再翻面
+function ojFlipIfFront() {
+    if (cardState !== 0) return;
+    if (!isTracking) startTimer();
+    if (outSec === null) stopOutputClock();
+    cardState = 1; playAudio(1.0); updateUIState();
+}
+function ojTyping() { if (isOutput() && cardState === 0 && outSec === null) { if (!isTracking) startTimer(); stopOutputClock(); } }
 function judgeOutput() {
     const t = document.getElementById('oj-text').value.trim();
     if (!t) { document.getElementById('oj-text').focus(); return; }
+    ojFlipIfFront();
     const fd = new FormData(); fd.append('said', t); sendJudge(fd);
 }
 async function judgeRecord() {
@@ -147,12 +156,22 @@ async function judgeRecord() {
         ojRecorder.onstop = () => {
             stream.getTracks().forEach(t => t.stop());
             btn.innerText = '錄音判斷'; btn.classList.remove('recording');
+            ojFlipIfFront();
+            if (ojThink !== null && outSec !== null) {
+                const el = document.getElementById('out-timer');
+                const talk = Math.max(0, Math.round((outSec - ojThink) * 10) / 10);
+                if (el) el.innerHTML = `${outSec.toFixed(1)} 秒<small>開口前想了 ${ojThink.toFixed(1)} 秒，講了 ${talk.toFixed(1)} 秒。這句 ${outThr} 秒內算流利，說對的話記為「${outSug === 3 ? '流利' : '勉強'}」</small>`;
+                ojThink = null;
+            }
             const mime = ojRecorder.mimeType || 'audio/webm';
             const fd = new FormData();
             fd.append('audio', new Blob(ojChunks, { type: mime }), 'said');
             fd.append('audio_mime', mime);
             sendJudge(fd);
         };
+        // 秒數照常繼續算到說完（跟不錄音時一樣算「想＋講」），另外記下開口前想了幾秒
+        ojThink = null;
+        if (isOutput() && cardState === 0 && outSec === null) { if (!isTracking) startTimer(); ojThink = Math.round((performance.now() - outT0) / 100) / 10; }
         ojRecorder.start(); btn.innerText = '說完按這裡'; btn.classList.add('recording');
     } catch (e) { alert('麥克風存取失敗。'); }
 }
@@ -666,7 +685,8 @@ function updateUIState() {
         const c = curItem(s);
         const orig = document.getElementById('out-orig');
         if (orig) orig.style.display = 'none';
-        if (cardState === 0) { const judge = document.getElementById('out-judge'); if (judge) judge.style.display = 'none'; }
+        // 錄音判斷一開始就顯示：可以先說（或打）再看答案
+        { const judge = document.getElementById('out-judge'); if (judge) judge.style.display = 'block'; }
 
         if (cardState === 0) {
             // 階段一：純中文極限檢索（有 AI 換情境的題目就用新題）

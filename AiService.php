@@ -928,6 +928,14 @@ PROMPT;
         return mb_substr(preg_replace('/<(ruby|rt)\b[^>]*>/i', '<$1>', $v), 0, 2000);
     }
 
+    // 純文字欄位：AI 有時會在 title、points 裡塞振假名標籤（甚至不成對），把讀音拿掉只留原文
+    private function plainJa($v) {
+        // <rt> 裡是假名就是讀音，拿掉；裡面有漢字代表 AI 標錯位置，保留文字
+        $v = preg_replace_callback('#<rt>(.*?)</rt>#isu', fn($m) => preg_match('/^[\p{Hiragana}\p{Katakana}ー\s]*$/u', strip_tags($m[1])) ? '' : strip_tags($m[1]), (string)$v);
+        $v = preg_replace('#<rp>.*?</rp>#isu', '', $v);
+        return trim(html_entity_decode(strip_tags($v), ENT_QUOTES, 'UTF-8'));
+    }
+
     public function generateSpeechTopic($type, $desc, array $avoid, $level) {
         if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
         $L = $this->libLang();
@@ -949,6 +957,7 @@ PROMPT;
 - 不要跟這些最近出過的題目重複：{$avoidText}
 - points 是 3 個提示，告訴學生可以講哪些內容（用{$L['name']}，每個不超過 12 個字），points_tw 是對應的繁體中文。
 - prompt 用{$L['name']}寫，1 到 3 句；prompt_tw 是繁體中文翻譯。title 是 3 到 8 個字的簡短標題（{$L['name']}）。
+- title、prompt、points、starters 的 text 都是純文字，不能有任何 HTML 標籤；振假名只放在 prompt_html 和 starters 的 html。
 {$starterRule}{$ruby}
 - 不要用表情符號。
 
@@ -956,22 +965,22 @@ PROMPT;
 PROMPT;
         $res = $this->callGeminiApi($prompt);
         if (!is_array($res) || empty($res['prompt'])) throw new Exception("AI 出題失敗，請再試一次。");
-        $prompt = mb_substr(trim((string)$res['prompt']), 0, 600);
+        $prompt = mb_substr($this->plainJa($res['prompt']), 0, 600);
         $starters = [];
         foreach ((array)($res['starters'] ?? []) as $x) {
             if (!is_array($x) || trim((string)($x['text'] ?? '')) === '') continue;
-            $t = mb_substr(trim((string)$x['text']), 0, 120);
+            $t = mb_substr($this->plainJa($x['text']), 0, 120);
             $starters[] = ['text' => $t, 'html' => $L['en'] ? htmlspecialchars($t, ENT_QUOTES, 'UTF-8') : $this->rubyOnly($x['html'] ?? '', $t), 'tw' => mb_substr(trim((string)($x['tw'] ?? '')), 0, 120)];
             if (count($starters) >= 4) break;
         }
-        $clean = fn($arr) => array_slice(array_values(array_filter(array_map(fn($p) => mb_substr(trim((string)$p), 0, 80), (array)$arr), 'strlen')), 0, 4);
+        $clean = fn($arr) => array_slice(array_values(array_filter(array_map(fn($p) => mb_substr($this->plainJa($p), 0, 80), (array)$arr), 'strlen')), 0, 4);
         return [
-            'title' => mb_substr(trim((string)($res['title'] ?? '')), 0, 80),
+            'title' => mb_substr($this->plainJa($res['title'] ?? ''), 0, 80),
             'prompt' => $prompt,
             'prompt_html' => $L['en'] ? '' : $this->rubyOnly($res['prompt_html'] ?? '', $prompt),
             'points' => $clean($res['points'] ?? []),
             'points_tw' => $clean($res['points_tw'] ?? []),
-            'prompt_tw' => mb_substr(trim((string)($res['prompt_tw'] ?? '')), 0, 400),
+            'prompt_tw' => mb_substr($this->plainJa($res['prompt_tw'] ?? ''), 0, 400),
             'starters' => $starters,
         ];
     }
