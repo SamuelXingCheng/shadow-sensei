@@ -113,7 +113,7 @@ if (!is_dir($audioDir)) {
 require_once __DIR__ . '/tts_ruby.php';
 $ttsText = $text;
 if ($lang === 'ja-JP' && strpos($text, '<speak>') !== 0) {
-    $ssml = buildRubySsml($pdo, $text);
+    $ssml = buildRubySsml($pdo, $text, (string)($_POST['html'] ?? ''));
     if ($ssml !== null) $ttsText = $ssml;
 }
 

@@ -17,6 +17,8 @@
 -- 2026-12-03 另套用 migrations/2026-12-03_add_sentence_vocab_tags.sql（句子用到哪些課本單字，附在檔案最後）。
 -- 2026-12-03 另套用 migrations/2026-12-03_add_drill_study_mode.sql（study_logs、daily_stats 的 study_mode 加 drill，已反映在下方）。
 -- 2026-12-04 另套用 migrations/2026-12-04_add_listening_items.sql（聽解練習題目與作答紀錄，附在檔案最後）。
+-- 2026-12-04 另套用 migrations/2026-12-04_add_fsi_logs.sql（FSI 連續變換作答紀錄、還沒學過的變換，附在檔案最後）。
+-- 2026-12-04 另套用 migrations/2026-12-04_add_output_variants.sql（輸出模式換情境題目、review_logs 加秒數）。
 --
 -- 之後若在主機上改了資料表結構，請重新匯出覆蓋這份檔案，保持一致。
 -- =====================================================================
@@ -672,6 +674,8 @@ CREATE TABLE IF NOT EXISTS `review_logs` (
   `is_relearn` tinyint(1) NOT NULL DEFAULT '0' COMMENT '1 = 同一輪答錯後的重考',
   `interval_days` int DEFAULT NULL COMMENT '評分後的新間隔天數',
   `ease_factor` float DEFAULT NULL COMMENT '評分後的難度係數',
+  `seconds` decimal(5,1) DEFAULT NULL COMMENT '輸出模式：看到中文到看答案花了幾秒',
+  `variant_id` int DEFAULT NULL COMMENT '輸出模式：用的換說法題目 (output_variants.id)，原句為 NULL',
   `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   KEY `user_time` (`user_id`, `created_at`),
@@ -686,7 +690,7 @@ CREATE TABLE IF NOT EXISTS `review_logs` (
 CREATE TABLE IF NOT EXISTS `drill_logs` (
   `id` int NOT NULL AUTO_INCREMENT,
   `user_id` int NOT NULL COMMENT '作答者 ID (1=老公, 2=老婆)',
-  `topic` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '主題：verb=動詞變化, adj=形容詞變化, number=數字與量詞, date=日期與時間, family=家族稱謂, reltime=時間詞, period=期間與頻率, kosoado=こそあど與位置詞',
+  `topic` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '主題：verb=動詞變化, adj=形容詞變化, number=數字與量詞, date=日期與時間, family=家族稱謂, reltime=時間詞, period=期間與頻率, kosoado=こそあど與位置詞, color=顏色, adjword=形容詞單字, en_irr=不規則動詞, en_cmp=比較級, en_emo=-ed/-ing 形容詞, en_prep=介系詞, en_word=英文顏色與形容詞',
   `item_key` varchar(100) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '題目代號，例如 verb:12:te = 課本資料庫第 12 個單字的て形',
   `prompt` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '題目，例如 書きます → て形',
   `answer` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '正確答案',
@@ -747,6 +751,55 @@ CREATE TABLE IF NOT EXISTS `listening_logs` (
   PRIMARY KEY (`id`),
   UNIQUE KEY `user_item` (`user_id`, `item_id`),
   KEY `user_level` (`user_id`, `target_lang`, `level`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- FSI 連續變換作答紀錄（2026-12-04 新增，見 migrations/2026-12-04_add_fsi_logs.sql）
+CREATE TABLE IF NOT EXISTS `fsi_logs` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `user_id` int NOT NULL COMMENT '作答者 ID (1=老公, 2=老婆)',
+  `target_lang` varchar(10) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'ja',
+  `sentence_id` int DEFAULT NULL COMMENT '母句 (sentences.id)',
+  `session_id` varchar(32) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '同一輪練習',
+  `step` tinyint NOT NULL DEFAULT 0 COMMENT '這個母句的第幾個提示（0 起算）',
+  `cue_type` varchar(30) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '變換種類，例如 past、negative、potential、substitute、pattern',
+  `grammar_id` int DEFAULT NULL COMMENT 'cue_type=pattern 時套用的課本句型 (lesson_grammar.id)',
+  `cue` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '提示文字',
+  `prompt_text` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '變換前的句子',
+  `answer_text` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '正解',
+  `seconds` decimal(5,1) DEFAULT NULL COMMENT '看到提示到看答案花了幾秒',
+  `score` tinyint NOT NULL COMMENT '1=說錯 2=卡住 3=順',
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `user_type` (`user_id`, `target_lang`, `cue_type`),
+  KEY `sentence_id` (`sentence_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+
+-- FSI 連續變換：學生按「還沒學過」的變換或課本句型，之後出題先不出
+CREATE TABLE IF NOT EXISTS `fsi_skips` (
+  `user_id` int NOT NULL,
+  `target_lang` varchar(10) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'ja',
+  `kind` varchar(10) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT 'type=變換種類, grammar=課本句型',
+  `skip_key` varchar(40) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '變換代號或 lesson_grammar.id',
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`user_id`, `target_lang`, `kind`, `skip_key`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+
+-- 輸出模式：AI 依原句的句型和單字換情境出新的中文題（看過的不再出），並記錄說出來花幾秒
+CREATE TABLE IF NOT EXISTS `output_variants` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `user_id` int NOT NULL COMMENT '給誰練的 (1=老公, 2=老婆)',
+  `sentence_id` int NOT NULL COMMENT '原句 (sentences.id)',
+  `tw` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '題目：中文',
+  `jp_html` text COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '正解（日文標假名）',
+  `jp_plain` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '正解純文字',
+  `focus` varchar(150) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '這題保留的句型／單字',
+  `seen_at` timestamp NULL DEFAULT NULL COMMENT '看過答案的時間，看過的不再出',
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `user_sentence` (`user_id`, `sentence_id`, `seen_at`),
+  CONSTRAINT `output_variants_ibfk_1` FOREIGN KEY (`sentence_id`) REFERENCES `sentences` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 COMMIT;

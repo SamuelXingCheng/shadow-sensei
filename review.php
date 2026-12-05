@@ -150,13 +150,45 @@
         .dictation-toggle-btn.active.pass { background: var(--success-color); color: white; }
         .dictation-toggle-btn.active.fail { background: var(--danger-color); color: white; }
         .srs-panel { margin-top: 10px; display: flex; gap: 10px; justify-content: space-between; display: none; }
+        .out-timer { display: none; text-align: center; font-size: 1.6rem; font-weight: 700; color: var(--text-muted); margin: 10px 0 4px; font-variant-numeric: tabular-nums; }
+        .out-timer.slow { color: var(--btn-hard); }
+        .out-timer small { display: block; font-size: 0.85rem; font-weight: 500; color: var(--text-muted); margin-top: 2px; }
+        .out-judge { display: none; margin: 12px auto 0; max-width: 560px; text-align: left; }
+        .oj-row { display: flex; gap: 6px; flex-wrap: wrap; }
+        .oj-row input { flex: 1 1 200px; min-width: 0; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--light-bg-1); color: var(--text-main); font-size: 0.9rem; font-family: inherit; }
+        .oj-btn { padding: 8px 12px; border-radius: 6px; border: 1px solid var(--border-color); background: transparent; color: var(--text-main); font-size: 0.85rem; cursor: pointer; white-space: nowrap; font-family: inherit; }
+        .oj-btn.recording { border-color: var(--danger-color); color: var(--danger-color); }
+        #oj-result { font-size: 0.88rem; line-height: 1.7; margin-top: 8px; }
+        #oj-result .v { font-weight: 700; }
+        #oj-result .v.correct { color: #57d9a3; } #oj-result .v.ok { color: var(--btn-hard); } #oj-result .v.wrong { color: var(--danger-color); }
+        #oj-result .m { color: var(--text-muted); }
+        #oj-result .tip { margin-top: 6px; font-weight: 700; color: var(--text-main); }
+        .out-orig { display: none; text-align: center; font-size: 0.85rem; color: var(--text-muted); margin-top: 6px; }
+        .srs-btn.sug { outline: 3px solid var(--text-main); outline-offset: 2px; }
+        .srs-panel.out-mode .srs-btn { flex: 1 1 0; }
+        .srs-btn small { display: block; font-size: 0.7rem; font-weight: 500; opacity: 0.8; margin-top: 2px; }
         .srs-btn { flex: 1; padding: 14px 0; border: none; border-radius: 4px; color: white; font-weight: 600; font-size: 0.95rem; cursor: pointer; transition: transform 0.1s, filter 0.1s; -webkit-tap-highlight-color: transparent;}
         .btn-again { background-color: var(--btn-again); }
         .btn-hard { background-color: var(--btn-hard); }
         .btn-good { background-color: var(--btn-good); }
         .btn-easy { background-color: var(--btn-easy); }
         .skip-panel { margin-top: 12px; display: flex; justify-content: center; flex-wrap: wrap; gap: 4px; }
-        .archive-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #172b4d; color: #fff; padding: 10px 16px; border-radius: 6px; font-size: 0.9rem; display: none; align-items: center; gap: 12px; z-index: 9000; box-shadow: 0 4px 12px rgba(0,0,0,0.3); max-width: calc(100% - 32px); }
+        .coach-card { background: var(--card-bg); border: 1px solid var(--border-color); border-left: 4px solid var(--primary-color); border-radius: 6px; padding: 14px 16px; margin-bottom: 16px; }
+        .coach-label { font-size: 0.75rem; font-weight: 700; color: var(--text-muted); margin-bottom: 4px; }
+        .coach-main { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+        .coach-title { font-size: 1.05rem; font-weight: 700; }
+        .coach-why { font-size: 0.85rem; color: var(--text-muted); margin-top: 2px; line-height: 1.6; }
+        .coach-btn { flex-shrink: 0; background: var(--primary-color); color: #fff; text-decoration: none; padding: 8px 14px; border-radius: 6px; font-weight: 600; font-size: 0.9rem; }
+        .coach-note { font-size: 0.82rem; color: var(--btn-hard, #ffab00); margin-top: 8px; }
+        .coach-more { font-size: 0.85rem; padding: 4px 0; display: flex; flex-direction: column; }
+        .coach-more a { color: var(--primary-color); font-weight: 600; text-decoration: none; }
+        .coach-more span { color: var(--text-muted); font-size: 0.8rem; }
+        .coach-modes { margin-top: 10px; font-size: 0.85rem; }
+        .coach-modes summary { cursor: pointer; color: var(--text-muted); font-size: 0.8rem; }
+        .coach-row { display: flex; gap: 10px; padding: 4px 0; border-top: 1px solid var(--border-color); }
+        .coach-row b { width: 36px; flex-shrink: 0; }
+        .coach-row span { color: var(--text-muted); }
+        .archive-toast { position: fixed; left: 50%; top: 16px; transform: translateX(-50%); background: #172b4d; color: #fff; padding: 10px 16px; border-radius: 6px; font-size: 0.9rem; display: none; align-items: center; gap: 12px; z-index: 9000; box-shadow: 0 4px 12px rgba(0,0,0,0.3); max-width: calc(100% - 32px); }
         .archive-toast button { background: transparent; border: 1px solid #fff; color: #fff; border-radius: 4px; padding: 4px 10px; font-weight: 600; cursor: pointer; flex-shrink: 0; }
         .reason-backdrop { display: none; position: fixed; inset: 0; background: rgba(9, 30, 66, 0.45); z-index: 9500; align-items: flex-end; justify-content: center; }
         .reason-sheet { background: var(--card-bg); width: 100%; max-width: 560px; border-radius: 12px 12px 0 0; padding: 18px 16px 22px; box-sizing: border-box; box-shadow: 0 -4px 16px rgba(0,0,0,0.2); max-height: 85vh; overflow-y: auto; }
@@ -358,7 +390,7 @@
                 <div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 6px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px;">
                     <span>新卡 <strong id="lesson-new-left" style="color: var(--danger-color);"><?= $lessonNewRemaining ?? 0 ?></strong> 張</span>
                     <span>待複習 <strong id="lesson-due-left" style="color: var(--btn-hard);"><?= $dueReviewCount ?? 0 ?></strong> 句</span>
-                    <a href="audio_manager.php?<?= http_build_query(array_filter(['archive_filter' => $currentMode, 'lesson' => count($filterLessonIds) === 1 ? reset($filterLessonIds) : null])) ?>" title="在句子管理查看、取消封存" style="color: inherit; text-decoration: none;">封存 <strong id="lesson-archived" style="color: var(--text-main);"><?= (int)($archivedCount ?? 0) ?></strong> 句</a>
+                    <a href="audio_manager.php?<?= http_build_query(array_filter(['archive_filter' => $currentMode, 'lesson' => count($filterLessonIds) === 1 ? reset($filterLessonIds) : null])) ?>" title="在句子管理查看、取消封存" style="color: inherit; text-decoration: none;">封存 <strong id="lesson-archived" style="color: var(--text-main);"><?= (int)($archivedCount ?? 0) ?></strong> 句</a><?php if (in_array($currentMode, ['speaking', 'output'], true)): ?> <a href="triage.php?mode=<?= $currentMode ?>" title="快速過一遍句子，已經會的直接封存" style="color: var(--primary-color); margin-left: 6px;">清理熟悉題</a><?php endif; ?>
                     <span>已學 <?= round((!empty($lessonTotalCount) && $lessonTotalCount > 0 ? $lessonReviewedCount/$lessonTotalCount : 0)*100, 1) ?>%</span>
                 </div>
                 <?php if (!empty($newCardNotice)): ?>
@@ -371,9 +403,53 @@
                     <span>今日累計學習時數</span>
                     <span style="color: var(--btn-hard); font-weight: 800; font-size: 1.1rem;"><?= $todayTotalTimeDisplay ?? '00:00:00' ?></span>
                 </div>
-                <div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 4px;">包含聽、說、輸出、FSI四大模式總投入時間</div>
+                <?php $tmNames = ['listening' => '聽力', 'speaking' => '口說', 'output' => '輸出', 'fsi' => 'FSI', 'drill' => '特訓']; $tmBy = $todayByMode ?? []; ?>
+                <div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 4px;">
+                    <?= implode('・', array_map(fn($k) => $tmNames[$k] . ' ' . round(($tmBy[$k] ?? 0) / 60) . ' 分', array_keys($tmNames))) ?>
+                    <a href="#" onclick="document.getElementById('tm-edit').hidden = !document.getElementById('tm-edit').hidden; return false;" style="color: var(--primary-color); margin-left: 6px;">修改</a>
+                </div>
+                <form id="tm-edit" hidden onsubmit="return saveTodayTime(event)" style="margin-top: 8px; font-size: 0.85rem;">
+                    <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 6px;">
+                        <?php foreach ($tmNames as $k => $n): ?>
+                            <label style="display: flex; align-items: center; gap: 4px;"><?= $n ?>
+                                <input type="number" name="<?= $k ?>" min="0" max="720" step="1" value="<?= round(($tmBy[$k] ?? 0) / 60) ?>" style="width: 56px; padding: 3px 4px; background: var(--light-bg-1); color: var(--text-main); border: 1px solid var(--border-color); border-radius: 4px;"> 分</label>
+                        <?php endforeach; ?>
+                    </div>
+                    <div style="margin-top: 6px; display: flex; gap: 8px; align-items: center;">
+                        <button type="submit" style="padding: 4px 12px; border-radius: 4px; border: 1px solid var(--primary-color); background: var(--primary-color); color: #fff; cursor: pointer;">儲存</button>
+                        <span style="color: var(--text-muted);">只改今天的時數，改好會重新整理。</span>
+                    </div>
+                </form>
             </div>
         </div>
+
+        <?php if (!empty($coach)): $cd = $coachD; $hc = fn($t) => htmlspecialchars((string)$t, ENT_QUOTES, 'UTF-8'); ?>
+        <div class="coach-card">
+            <div class="coach-label">現在先做</div>
+            <div class="coach-main">
+                <div>
+                    <div class="coach-title"><?= $hc($coach['main']['title']) ?></div>
+                    <div class="coach-why"><?= $hc($coach['main']['why']) ?></div>
+                </div>
+                <a class="coach-btn" href="<?= $hc($coach['main']['href']) ?>"><?= $hc($coach['main']['btn']) ?></a>
+            </div>
+            <?php if ($coach['balance']): ?><div class="coach-note"><?= $hc($coach['balance']) ?></div><?php endif; ?>
+            <?php if ($coach['more']): ?>
+                <div class="coach-label" style="margin-top: 10px;">接著可以</div>
+                <?php foreach ($coach['more'] as $t): ?>
+                    <div class="coach-more"><a href="<?= $hc($t['href']) ?>"><?= $hc($t['title']) ?></a><span><?= $hc($t['why']) ?></span></div>
+                <?php endforeach; ?>
+            <?php endif; ?>
+            <details class="coach-modes">
+                <summary>各模式狀況</summary>
+                <div class="coach-row"><b>口說</b><span>待複習 <?= $cd['speaking']['due'] ?>・沒練過 <?= $cd['speaking']['new'] ?>・今天 <?= $cd['speaking']['today'] ?> 句・<?= $cd['speaking']['min'] ?> 分</span></div>
+                <div class="coach-row"><b>輸出</b><span>待複習 <?= $cd['output']['due'] ?>・可練新句 <?= $cd['output']['new'] ?>・今天 <?= $cd['output']['today'] ?> 句・<?= $cd['output']['min'] ?> 分</span></div>
+                <div class="coach-row"><b>FSI</b><span>今天 <?= $cd['fsi']['today'] ?> 個提示・<?= $cd['fsi']['min'] ?> 分<?= $cd['fsi']['weak'] ? '・最不順：' . $hc($cd['fsi']['weak']) : '' ?></span></div>
+                <div class="coach-row"><b>聽解</b><span>今天 <?= $cd['listening']['today'] ?> 題・<?= $cd['listening']['min'] ?> 分<?= $cd['listening']['level'] ? '・聽力程度 ' . $hc($cd['listening']['level']) : '' ?><?= $cd['listening']['variants'] ? '・變化題 ' . $cd['listening']['variants'] . ' 題' : '' ?></span></div>
+                <div class="coach-row"><b>特訓</b><span>今天 <?= $cd['drill']['min'] ?> 分<?= $cd['drill']['weak'] ? '・最弱：' . $hc($cd['drill']['weak']) . ' ' . $cd['drill']['weakRate'] . '%' : '' ?></span></div>
+            </details>
+        </div>
+        <?php endif; ?>
 
         <div class="stats-panel" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px;">
             <div class="stat-item">
@@ -428,7 +504,7 @@
                 <a href="listen.php" class="mode-btn" title="會話與廣播的聽解練習，每題有訓練目的，答對率用來判斷聽力程度">聽解</a>
                 <a href="?<?= http_build_query(array_merge($queryParams ?? [], ['mode' => 'speaking'])) ?>" class="mode-btn <?= $currentMode === 'speaking' ? 'active' : '' ?>">口說</a>
                 <a href="?<?= http_build_query(array_merge($queryParams ?? [], ['mode' => 'output'])) ?>" class="mode-btn <?= $currentMode === 'output' ? 'active' : '' ?>" style="<?= $currentMode === 'output' ? '' : 'color: var(--danger-color);' ?>">輸出</a>
-                <a href="?<?= http_build_query(array_merge($queryParams ?? [], ['mode' => 'fsi'])) ?>" class="mode-btn <?= $currentMode === 'fsi' ? 'active' : '' ?>" style="<?= $currentMode === 'fsi' ? '' : 'color: var(--btn-hard);' ?>">FSI</a>
+                <a href="fsi.php" class="mode-btn" style="color: var(--btn-hard);" title="一個母句連續變換 5 次，記錄秒數">FSI</a>
             </div>
             
             <details style="background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 6px; overflow: hidden; box-shadow: 0 1px 2px rgba(0,0,0,0.03);">
@@ -475,6 +551,16 @@
             </div>
             
             <div class="content-tw" id="ui-tw"></div>
+            <div class="out-orig" id="out-orig"></div>
+            <div class="out-timer" id="out-timer"></div>
+            <div class="out-judge" id="out-judge" onclick="event.stopPropagation()">
+                <div class="oj-row">
+                    <input type="text" id="oj-text" placeholder="我的說法不一樣：打出來給 AI 判斷" onkeydown="if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); judgeOutput(); }">
+                    <button type="button" class="oj-btn" onclick="judgeOutput()">判斷</button>
+                    <button type="button" class="oj-btn" id="oj-rec" onclick="judgeRecord()">錄音判斷</button>
+                </div>
+                <div id="oj-result"></div>
+            </div>
             
             <div class="tool-bar" onclick="event.stopPropagation()">
                 
@@ -483,6 +569,7 @@
                 <button class="btn-tool" onclick="playAudio(0.75)">慢速播放</button>
                 <button class="btn-tool btn-record" id="btn-record" onclick="toggleRecord()">開始錄音</button>
                 <button class="btn-tool" onclick="triggerGrammarAnalysis(event)" style="border-color: var(--primary-color); color: var(--primary-color);">深度解析</button>
+                <?php if (CURRENT_LANG === 'ja'): ?><button class="btn-tool" onclick="openPronFixHere()">讀音不對</button><?php endif; ?>
             </div>
 
             <div id="segment-container" class="segment-container" onclick="event.stopPropagation()"></div>
@@ -566,7 +653,8 @@
             lessonTotal: <?= $lessonTotalCount ?? 0 ?>,
             lessonReviewed: <?= $lessonReviewedCount ?? 0 ?>,
             lessonNewLeft: <?= $lessonNewRemaining ?? 0 ?>,
-            lessonDueLeft: <?= $dueReviewCount ?? 0 ?>
+            lessonDueLeft: <?= $dueReviewCount ?? 0 ?>,
+            outputVariants: <?= !empty($outputReady) ? 'true' : 'false' ?>
         };
         // ================== 新增的 JS 函數開始 ==================
         
@@ -630,6 +718,21 @@
     </script>
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
     <script src="study_chart.js?v=<?= time() ?>"></script>
+    <script>
+    async function saveTodayTime(e) {
+        e.preventDefault();
+        const f = e.target, m = {};
+        f.querySelectorAll('input[type=number]').forEach(i => { if (i.value !== i.defaultValue) m[i.name] = i.value || 0; }); // 只送有改的，沒改的保留原本的秒數
+        const fd = new FormData(); fd.append('action', 'adjust_time'); fd.append('minutes', JSON.stringify(m));
+        try {
+            const j = await (await fetch('review.php', { method: 'POST', body: fd })).json();
+            if (!j.success) throw new Error(j.error || '儲存失敗');
+            location.reload();
+        } catch (err) { alert(err.message); }
+        return false;
+    }
+    </script>
+    <script src="pron_fix.js?v=<?= time() ?>"></script>
     <script src="review.js?v=<?= time() ?>"></script>
 </body>
 </html>

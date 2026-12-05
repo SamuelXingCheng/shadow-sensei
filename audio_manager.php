@@ -697,7 +697,7 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
                     <select name="fsi_filter" class="input-control" onchange="this.form.submit()">
                         <option value="all" <?= $fsiFilter === 'all' ? 'selected' : '' ?>>全部</option>
                         <option value="base" <?= $fsiFilter === 'base' ? 'selected' : '' ?>>一般句子</option>
-                        <option value="drill" <?= $fsiFilter === 'drill' ? 'selected' : '' ?>>FSI 變形題</option>
+                        <option value="drill" <?= $fsiFilter === 'drill' ? 'selected' : '' ?>>舊 FSI 變形題</option>
                     </select>
                 </div>
                 <div>
@@ -783,7 +783,6 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
             <div class="list-head">
                 <label><input type="checkbox" id="selectAll"> 全選</label>
                 <span id="countText"></span>
-                <button type="button" class="linkish" onclick="checkFsiCandidates()" title="口說熟練（2.5 以上）、還沒做過 FSI 的一般句子">勾選適合做 FSI 的句子</button>
             </div>
 
             <div id="list">
@@ -816,7 +815,7 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
                             <?php if (!$filterLesson): ?><span class="chip lesson"><?= $h($lessonMap[$row['lesson_id']] ?? '未知課程') ?></span><?php endif; ?>
                             <span class="chip <?= $scoreClass ?>"><?= $scoreText ?></span>
                             <?php if (!$row['is_ready']): ?><span class="chip bad">缺語音 <?= (int)$row['missing_count'] ?> 段</span><?php endif; ?>
-                            <?php if ($isDrill): ?><span class="chip lesson">FSI 變形題：<?= $h($row['drill_cue']) ?></span><?php endif; ?>
+                            <?php if ($isDrill): ?><span class="chip lesson">舊 FSI 變形題：<?= $h($row['drill_cue']) ?></span><?php endif; ?>
                             <?php if ($hasFsi): ?><span class="chip">已做 FSI</span><?php endif; ?>
                             <?php foreach ($row['archived_modes'] as $am): ?>
                                 <button type="button" class="chip archived" title="點一下取消這個模式的封存" onclick="unarchiveMode(<?= (int)$row['id'] ?>, '<?= $am ?>', this)">已封存：<?= $archiveModeNames[$am] ?> ✕</button>
@@ -832,9 +831,6 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
                     </div>
                     <div class="actions">
                         <button type="button" class="btn btn-ghost" onclick="toggleEdit(this, true)">編輯</button>
-                        <?php if (!$isDrill && !$hasFsi): ?>
-                            <button type="button" class="btn btn-ghost" onclick="generateSingleFSI(<?= (int)$row['id'] ?>, this)">做 FSI</button>
-                        <?php endif; ?>
                         <button type="button" class="btn btn-danger" onclick="deleteSentence(<?= (int)$row['id'] ?>)">刪除</button>
                     </div>
                 </div>
@@ -864,7 +860,6 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
                 <?php endforeach; ?>
             </select>
             <button type="button" class="btn btn-primary" onclick="submitBulkMove()">移動</button>
-            <button type="button" class="btn btn-fsi" onclick="submitFSIBatch()">做 FSI</button>
             <button type="button" class="btn btn-danger" onclick="submitBulkDelete()">刪除</button>
             <button type="button" class="btn btn-ghost" onclick="clearSelection()">取消</button>
         </div>

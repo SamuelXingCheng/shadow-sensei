@@ -4,7 +4,7 @@
 
 // 去掉空白和標點，用來比對相似度
 function lcNormalize($text) {
-    $text = strip_tags((string)$text);
+    $text = mb_strtolower(strip_tags((string)$text)); // 英文不分大小寫（日文不受影響）
     return preg_replace('/[\s　。、，,\.！!？\?「」『』（）\(\)・…〜~ー\-—"\'：:；;]+/u', '', $text);
 }
 
@@ -36,8 +36,70 @@ function lcHasKanji($s) {
     return preg_match('/\p{Han}/u', $s) === 1;
 }
 
+// 英文：沒有假名漢字、有拉丁字母
+function lcIsLatin($s) {
+    return preg_match('/[A-Za-z]/', (string)$s) === 1 && preg_match('/[\p{Hiragana}\p{Katakana}\p{Han}]/u', (string)$s) !== 1;
+}
+
+// 句庫健檢用的句子文字：日文照原樣；英文轉小寫、拿掉空白和標點，跟英文比對字的格式一樣
+function lcSentenceText($plain) {
+    $t = trim((string)$plain);
+    return lcIsLatin($t) ? lcNormalize(lcEnExpand($t)) : $t;
+}
+
+// 英文縮寫展開，句型寫 I am、句子寫 I'm 也對得到
+function lcEnExpand($t) {
+    $t = str_replace(['’', '‘'], "'", (string)$t);
+    $t = preg_replace(["/\bwon't\b/i", "/\bcan't\b/i", "/\bshan't\b/i"], ['will not', 'can not', 'shall not'], $t);
+    $t = preg_replace("/\b(it|that|there|what|he|she|here|who|where|how|this)'s\b/i", '$1 is', $t);
+    return preg_replace(["/n't\b/i", "/'m\b/i", "/'re\b/i", "/'ve\b/i", "/'ll\b/i", "/'d\b/i"], [' not', ' am', ' are', ' have', ' will', ' would'], $t);
+}
+
+// 英文單字取語幹：studies／studied／studying 都找得到 stud；太短（3 個字母以下）的不比對，交給 AI 標記
+function lcEnStem($w) {
+    $w = preg_replace('/[^a-z]/', '', mb_strtolower($w));
+    if (strlen($w) >= 5 && preg_match('/(e|y|s)$/', $w)) $w = substr($w, 0, -1);
+    return strlen($w) >= 4 ? $w : '';
+}
+
+// 英文單字或片語的比對字：單字取語幹；片語取最長那個字的語幹（look forward to → forward）
+function lcEnVocabKeys($word) {
+    $word = preg_replace('/[（\(][^）\)]*[）\)]|\[[^\]]*\]/u', ' ', (string)$word);
+    $keys = [];
+    foreach (preg_split('/\s*[\/／,，;]\s*/u', $word) as $alt) {
+        $parts = array_filter(preg_split('/[^A-Za-z\'-]+/', $alt), fn($p) => !in_array(strtolower($p), ['sb', 'sth', 'someone', 'something', 'one', "one's"], true));
+        if (!$parts) continue;
+        usort($parts, fn($a, $b) => strlen($b) - strlen($a));
+        $k = lcEnStem($parts[0]);
+        if ($k !== '') $keys[] = $k;
+    }
+    return array_values(array_unique($keys));
+}
+
+// 英文句型的比對字：拿掉 S、V、N、sb、sth 這類代號和符號，剩下的固定字詞串起來（It is worth noting that + S + V → itisworthnotingthat）
+function lcEnGrammarKeys($pattern) {
+    $p = preg_replace('/[（\(][^）\)]*[）\)]|\[[^\]]*\]/u', ' ', (string)$pattern);
+    $p = lcEnExpand($p);
+    // 過去分詞的寫法：p.p.、pp、past participle、V3
+    $p = preg_replace('/\bp\.\s*p\.?|\bpast participle\b|\bbase form\b|\bto-infinitive\b/i', ' ', $p);
+    $ph = '/^(s|v|n|o|c|a|adj|adv|np|vp|ving|ved|vpp|pp|v3|v2|inf|ger|v-ing|v-ed|to-v|sb|sth|someone|something|clause|noun|verb|adjective|adverb|subject|object|number|place|time|person|wh|etc)$/i';
+    $keys = []; $run = '';
+    foreach (preg_split('/\s+/', preg_replace('/[+＋~〜…\.,;:!?"“”]+/u', ' ', $p)) as $tok) {
+        $t = trim($tok, "-'");
+        if ($t === '' || preg_match($ph, $t) || preg_match('/[A-Z]{2,}|\d/', $t) || (preg_match('/^[A-Z]$/', $t) && $t !== 'I') || !preg_match('/^[A-Za-z\'-]+$/', $t)) {
+            if (strlen($run) >= 3) $keys[] = $run;
+            $run = '';
+            continue;
+        }
+        $run .= preg_replace('/[^a-z]/', '', strtolower($t));
+    }
+    if (strlen($run) >= 3) $keys[] = $run;
+    return array_values(array_unique($keys));
+}
+
 // 單字在句子裡可能出現的寫法（動詞、形容詞會變化，所以取語幹）
 function lcVocabKeys(array $v) {
+    if (lcIsLatin($v['word'] ?? '')) return lcEnVocabKeys($v['word']);
     $keys = [];
     $raw = lcCleanWord($v['word']); // 去掉 (な)、[例句]、-時間 的連字號這類標記
     $pos = (string)($v['part_of_speech'] ?? '');
@@ -102,6 +164,7 @@ function lcGrammarKeys($pattern) {
 }
 
 function lcGrammarKeysOne($pattern) {
+    if (lcIsLatin($pattern)) return lcEnGrammarKeys($pattern);
     // 、。在 \p{Han} 範圍裡，不先拿掉會變成「とき、」這種關鍵字，句子沒有逗號就對不到
     $p = preg_replace('/[、。，,！？!?「」]/u', ' ', (string)$pattern);
     // 先拿掉常見的說明用詞
@@ -273,6 +336,13 @@ function lcHasVocab(array $s, array $v) {
 
 // AI 標的單字（照課本寫法，有時是辭書形）是不是這個課本單字
 function lcTagMatches($tagWord, array $v) {
+    if (lcIsLatin($tagWord) || lcIsLatin($v['word'] ?? '')) {
+        $t = mb_strtolower(trim((string)$tagWord)); $w = mb_strtolower(trim((string)$v['word']));
+        if ($t === '' || $w === '') return false;
+        if ($t === $w) return true;
+        foreach (lcEnVocabKeys($v['word']) as $k) if (strpos(preg_replace('/[^a-z]/', '', $t), $k) !== false) return true;
+        return false;
+    }
     $t = lcCleanWord($tagWord);
     if ($t === '') return false;
     $w = lcCleanWord($v['word']);
@@ -286,6 +356,7 @@ function lcTagMatches($tagWord, array $v) {
 
 // 在一組課本單字裡找 AI 標的單字是哪一個，找不到回傳 null
 function lcResolveVocabId($tagWord, array $vocabRows) {
+    if (lcIsLatin($tagWord)) foreach ($vocabRows as $v) if (mb_strtolower(trim($tagWord)) === mb_strtolower(trim((string)$v['word']))) return (int)$v['id'];
     foreach ($vocabRows as $v) if (lcCleanWord($tagWord) === lcCleanWord($v['word'])) return (int)$v['id'];
     foreach ($vocabRows as $v) if (lcTagMatches($tagWord, $v)) return (int)$v['id'];
     return null;

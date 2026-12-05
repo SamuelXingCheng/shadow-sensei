@@ -682,7 +682,7 @@ PROMPT;
         if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
         $L = $this->libLang();
         $prompt = <<<PROMPT
-你是{$L['name']}學習教練。學生是{$L['learner']}，目標是{$L['exam']}。他用跟讀系統練習：聽解（AI 出的會話與廣播題，抓重點、接下來做什麼、廣播、即時回應）、口說（看中文說出來）、輸出（看提示自己造句）、FSI（句型變換）、主題特訓（動詞變化、數字等選擇題）。
+你是{$L['name']}學習教練。學生是{$L['learner']}，目標是{$L['exam']}。他用跟讀系統練習：聽解（AI 出的會話與廣播題，抓重點、接下來做什麼、廣播、即時回應）、口說（看中文說出來）、輸出（看提示自己造句）、FSI（句型變換卡片，以及連續變換：一個句子連續換 5 個提示，記錄秒數）、主題特訓（動詞變化、數字等選擇題）。
 「掌握」是指複習間隔已經拉到 21 天以上的句子。評分 1=困難、2=勉強、3=流利、4=太簡單。「卡在哪」是學生按困難或勉強時自己選的原因。
 
 下面是他的學習數據：
@@ -708,6 +708,94 @@ PROMPT;
             'points' => $points,
             'week_plan' => array_values(array_map('strval', array_slice((array)($res['week_plan'] ?? []), 0, 5))),
         ];
+    }
+
+    /**
+     * FSI 連續變換：每個母句連續出 $steps 個提示，每個提示都在「上一步的句子」上變換
+     * $bases: [句子id => ['jp' => 日文, 'tw' => 中文]]
+     * $types: [代號 => 說明]，$focus: 要優先出的代號，$patterns: [句型id => 句型]（可套用的課本句型）
+     * 回傳 [句子id => [['type','grammar_id','cue','jp_html','jp_plain','tw'], ...]]
+     */
+    public function generateFsiChains(array $bases, array $types, array $focus, array $patterns, $steps = 5, array $newPatterns = []) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $L = $this->libLang();
+        $bLines = [];
+        foreach ($bases as $id => $b) $bLines[] = "{$id}: {$b['jp']}｜{$b['tw']}";
+        $tLines = [];
+        foreach ($types as $code => $desc) $tLines[] = "- {$code}：{$desc}";
+        $pLines = [];
+        foreach ($patterns as $gid => $pt) $pLines[] = "- {$gid}：{$pt}" . (in_array($gid, $newPatterns, true) ? '（還沒練過，能自然套用就優先用）' : '');
+        $bText = implode("\n", $bLines);
+        $tText = implode("\n", $tLines);
+        $pText = $pLines ? implode("\n", $pLines) : '（沒有）';
+        $fText = $focus ? implode('、', $focus) : '（沒有特別指定）';
+        $html = $L['en'] ? '英文欄位 html 跟 text 一樣，不要加任何標籤。' : 'html 欄位：所有漢字都要用 <ruby>漢<rt>かん</rt></ruby> 標假名，一個漢字一個 ruby 標籤；text 欄位是純文字。';
+        $prompt = <<<PROMPT
+你是 FSI（美國外交學院）句型操練老師。學生是{$L['learner']}，要練「聽到提示，馬上把句子變換說出來」。
+請幫下面每個母句設計連續 {$steps} 個變換提示，像真正的 FSI 操練一樣一個接一個：
+- 第 1 個提示是對母句變換；第 2 個提示是對第 1 步的結果再變換，依此類推（句子會一路累積變化）。
+- 每一步只改一個地方，學生 2–3 秒內要能說出來；變換後的句子要自然、像母語人士會說的。
+- 每一步的 type 從【變換種類】選；同一個母句裡不要連續兩步用同一種。
+- 每一步都要真的讓句子變得不一樣，而且不能把句子變回前面出現過的樣子（不要這步改成問句、下一步又改回來）。
+- 句子已經是問句就不要選 question；已經是普通形就不要選 plain；選了請求、邀請、たい 之後，後面不要再改時態。
+- 母句太短或只是附和（例如「うん。いつごろ？」）時，先用 substitute 或 pattern 把它補成完整的一句，再做其他變換。
+- 優先多用這些 type（學生比較弱）：{$fText}
+- 每個母句至少用一次 pattern（有標「還沒練過」的優先），除非真的套不上去。
+- type 是 pattern 時，從【課本句型】選一個能自然套用的，grammar_id 填句型編號，cue 寫句型；用不上就不要選 pattern。
+- type 是 substitute 時，cue 寫要換進去的詞（{$L['name']}），例如「図書館」；這個詞一定要原樣出現在變換後的 text 裡，而且要換掉名詞、地點、時間或人，不要用疑問詞。
+- 其他 type 的 cue 寫具體要說成什麼樣子，讓學生看了只有一個答案，不要只寫文法名稱。例如「〜ませんでした」「對朋友說（普通形）」「用 どこ 問」「〜てください」「〜たいです」。
+- cue 最多 12 個字，只寫目標形，不要解釋、不要把答案整句寫出來。
+- 每一步只改提示說的那一個地方：時態、用字（平假名或漢字）保持原樣。但如果改了之後跟句子裡其他詞搭不起來，要一起改到自然，例如「まだ〜ていません」改肯定要變成「もう〜ました」；搭配「おかげさまで」的句子不能改成壞消息。真的改不自然就換別的 type。
+- cue 裡寫的語尾（例如「〜ました」）一定要出現在答案裡，tw 要跟答案的意思一致。出完每一步先自己念一遍，確認是日本人真的會說的句子。
+- negative：句子是肯定就改否定；句子已經是否定就改回肯定，cue 寫「改成肯定（〜でした）」這類，時態不變。
+- substitute 換進去的詞要讓句子仍然合理（醫院可以換成診所，不要換成讓句子意思不通的詞）。
+- {$html}
+- tw 是變換後句子的繁體中文翻譯。不要用任何表情符號。
+
+【變換種類】
+{$tText}
+
+【課本句型】(編號：句型)
+{$pText}
+
+【母句】(編號: {$L['name']}｜中文)
+{$bText}
+
+只回傳 JSON，key 是母句編號：
+{"母句編號": [{"type": "past", "grammar_id": 0, "cue": "過去式", "html": "...", "text": "...", "tw": "..."}]}
+PROMPT;
+        $res = $this->callGeminiApi($prompt);
+        if (!is_array($res)) throw new Exception("AI 出題失敗，回傳格式無法解析。");
+        $out = [];
+        foreach ($bases as $id => $_) {
+            $steps_ = $res[$id] ?? $res[(string)$id] ?? null;
+            if (!is_array($steps_)) continue;
+            // 檢查連續變換：句子沒變、變回前面出現過的句子、換單字的詞沒出現在答案裡，就從這一步截斷（後面的步驟是接著它變的）
+            $norm = fn($t) => preg_replace('/[\s、。，,.？?！!「」]/u', '', mb_strtolower((string)$t));
+            $seen = [$norm($bases[$id]['jp'] ?? '')];
+            foreach ($steps_ as $st) {
+                if (!is_array($st) || trim((string)($st['text'] ?? '')) === '') break;
+                $nt = $norm($st['text']);
+                if ($nt === '' || in_array($nt, $seen, true)) break;
+                if (($st['type'] ?? '') === 'substitute' && ($c = $norm($st['cue'] ?? '')) !== '' && mb_strpos($nt, $c) === false) break;
+                // 提示寫了語尾（〜ました、〜くないです），答案裡就要有，否則提示和答案對不起來
+                if (preg_match('/[〜~]([\p{Hiragana}\p{Katakana}ー]{2,})/u', (string)($st['cue'] ?? ''), $em) && mb_strpos($nt, $norm($em[1])) === false) break;
+                $seen[] = $nt;
+                // 提示太長通常是在解釋或把答案寫出來了，改用種類名稱
+                if (mb_strlen((string)($st['cue'] ?? '')) > 16 && ($st['type'] ?? '') !== 'pattern') $st['cue'] = '';
+                $type = (string)($st['type'] ?? '');
+                if (!isset($types[$type])) $type = 'substitute';
+                $gid = (int)($st['grammar_id'] ?? 0);
+                if ($type === 'pattern' && !isset($patterns[$gid])) $type = 'substitute';
+                $out[$id][] = [
+                    'type' => $type, 'grammar_id' => $type === 'pattern' ? $gid : null,
+                    'cue' => mb_substr(trim((string)($st['cue'] ?? '')), 0, 100),
+                    'jp_html' => trim((string)($st['html'] ?? $st['text'])), 'jp_plain' => trim((string)$st['text']), 'tw' => trim((string)($st['tw'] ?? '')),
+                ];
+            }
+            if (isset($out[$id]) && count($out[$id]) < 2) unset($out[$id]);
+        }
+        return $out;
     }
 
     /**
@@ -794,6 +882,181 @@ PROMPT;
         $res = $this->callGeminiApi($prompt);
         if (!is_array($res)) throw new Exception("AI 出變化題失敗，回傳格式無法解析。");
         return $res;
+    }
+
+    /**
+     * 輸出模式：每個原句出幾題「換情境」的中文題，保留原句的句型與結構，讓學生不能背答案
+     * $bases: [句子id => ['jp','tw','patterns'=>[], 'vocab'=>[]]]，$weakWords: 學生常卡的單字
+     * 回傳 [句子id => [['tw','html','text','focus'], ...]]
+     */
+    public function generateOutputVariants(array $bases, array $weakWords, $each = 3) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $L = $this->libLang();
+        $blocks = [];
+        foreach ($bases as $id => $b) {
+            $blocks[] = "[{$id}] {$b['jp']}｜{$b['tw']}\n用到的課本句型：" . ($b['patterns'] ? implode('、', $b['patterns']) : '（沒對到，請自己判斷這句的重點句型）')
+                . "\n同一課的單字（可以換進去）：" . ($b['vocab'] ? implode('、', $b['vocab']) : '（沒有）');
+        }
+        $text = implode("\n\n", $blocks);
+        $weak = $weakWords ? implode('、', $weakWords) : '（沒有）';
+        $html = $L['en'] ? '英文的 html 跟 text 一樣，不要加任何標籤。' : 'html：所有漢字都要用 <ruby>漢<rt>かん</rt></ruby> 標假名，一個漢字一個 ruby 標籤；text 是純文字。';
+        $prompt = <<<PROMPT
+你是{$L['name']}口說老師。學生是{$L['learner']}，正在練「看中文，馬上說出{$L['name']}」。
+下面每個原句他都練過，已經背得出原句，所以要換題目，讓他練到「用同一個句型自己組句子」。
+請每個原句出 {$each} 題：
+- 保留原句的重點句型和句子結構（同樣的文法、同樣的變化形、同樣的禮貌程度），長度差不多。
+- 換情境：人物、地點、時間、物品、動作至少換兩個，{$each} 題彼此也要不一樣。
+- 換進去的單字優先用「同一課的單字」，其次用學生常卡的單字：{$weak}；不要用比原句難的單字。
+- tw 是題目：自然的台灣繁體中文，不要逐字翻譯腔，也不要在中文裡夾{$L['name']}。中文要說得清楚，讓正解只有一種主要說法。
+- {$html}
+- focus 寫這題練的句型（例如「V-てください」），沒有就寫重點單字。
+- 不要用任何表情符號或特殊符號。
+
+{$text}
+
+只回傳 JSON，key 是原句編號：
+{"原句編號": [{"tw": "...", "html": "...", "text": "...", "focus": "..."}]}
+PROMPT;
+        $res = $this->callGeminiApi($prompt);
+        if (!is_array($res)) throw new Exception("AI 出題失敗，回傳格式無法解析。");
+        $out = [];
+        foreach ($bases as $id => $_) {
+            $list = $res[$id] ?? $res[(string)$id] ?? null;
+            if (!is_array($list)) continue;
+            foreach ($list as $v) {
+                if (!is_array($v) || empty($v['tw']) || empty($v['text'])) continue;
+                $out[$id][] = ['tw' => trim($v['tw']), 'html' => trim($v['html'] ?? $v['text']), 'text' => trim($v['text']), 'focus' => trim($v['focus'] ?? '')];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * AI 課本：沒有課本時，依程度和方向排一套課表
+     * $o: from, to（級數）, count, tracks（方向）, notes（學生補充）
+     * 回傳 ['title' => 課本名, 'lessons' => [['title','level','theme','goals']]]
+     */
+    public function generateSyllabus(array $o) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $L = $this->libLang();
+        $scale = $L['en'] ? 'CEFR（A1、A2、B1、B2、C1、C2）' : 'JLPT（N5、N4、N3、N2、N1）';
+        $tracks = implode('、', $o['tracks']);
+        $notes = $o['notes'] !== '' ? $o['notes'] : '（沒有）';
+        $prompt = <<<PROMPT
+你是{$L['name']}課程設計老師。學生是{$L['learner']}，沒有固定課本，想全面提升{$L['name']}的使用能力（聽、說、讀、寫）。
+請幫他排一套 {$o['count']} 課的課表，程度從 {$o['from']} 循序漸進到 {$o['to']}（級數用 {$scale}）。
+- 方向（每個方向都要有課，依比重平均分配，可以穿插排）：{$tracks}
+- 學生補充：{$notes}
+- 每一課是一個「真實情境＋溝通功能」，例如「在研討會上說明研究方法」「和同事委婉拒絕邀約」「描述圖表的趨勢」，不是單純的文法名稱。
+- 每一課也要有一個文法重點，整套課表的文法要由淺入深、不重複，涵蓋這個程度範圍考試和實際使用最重要的文法。
+- title：繁體中文短標題，例如「第 3 課 描述研究方法」；level：這課的級數；theme：情境與方向；goals：繁體中文一句話，上完這課能做到什麼，並寫出文法重點。
+- 課本名稱 book_title：繁體中文，簡短。不要用表情符號。
+
+只回傳 JSON：
+{"book_title": "...", "lessons": [{"title": "...", "level": "B1", "theme": "...", "goals": "..."}]}
+PROMPT;
+        $res = $this->callGeminiApi($prompt);
+        if (!is_array($res) || empty($res['lessons'])) throw new Exception("AI 排課表失敗，請再試一次。");
+        return $res;
+    }
+
+    /**
+     * AI 課本：幫一課產生單字表與句型表（像課本的單字頁和文法頁）
+     * $lesson: title, level, description；$prevPatterns / $prevWords: 前面課程已經教過的，不要重複
+     */
+    public function generateLessonLibrary(array $lesson, array $prevPatterns, array $prevWords, $notes = '') {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $L = $this->libLang();
+        $pp = $prevPatterns ? implode('、', array_slice($prevPatterns, -80)) : '（沒有）';
+        $pw = $prevWords ? implode('、', array_slice($prevWords, -200)) : '（沒有）';
+        $notes = $notes !== '' ? $notes : '（沒有）';
+        $pos = $L['en'] ? '名詞、動詞、副詞、其他（形容詞、片語動詞、慣用語都填其他）' : '名詞、動詞、い形容詞、な形容詞、副詞、其他';
+        $verbRule = $L['en'] ? 'reading 留空字串，verb_group 與 dict_form 填 null。' : 'reading 填假名；動詞填 verb_group（1/2/3）與 dict_form（辭書形），其他填 null。';
+        $prompt = <<<PROMPT
+你是{$L['name']}教材編寫老師。學生是{$L['learner']}。請幫下面這一課寫「單字頁」和「文法頁」，就像一本好課本一樣。
+【這一課】{$lesson['title']}（程度 {$lesson['level']}）
+{$lesson['description']}
+【學生補充】{$notes}
+
+單字 vocab：16–20 個這個情境真的會用到、程度在 {$lesson['level']} 左右的單字或片語（含片語動詞、常用搭配）。
+- 前面課程已經教過的單字不要再出：{$pw}
+- word 照一般寫法；meaning 繁體中文簡短；part_of_speech 只能是：{$pos}；{$verbRule}
+- level：這個單字的級數。
+
+句型 grammar：4–6 個這一課要練的句型或功能用語，包含這課的文法重點，以及這個情境常用的說法（例如委婉、比較、強調的固定句型）。
+- 前面課程已經教過的句型不要再出：{$pp}
+- pattern 寫成簡短公式，例如「It seems that + S + V」「I was wondering if + S + could + V」；meaning 用繁體中文說明意思和使用時機；connection 寫接續或用法重點；
+- example_jp 寫一句這個情境的自然例句（{$L['name']}），example_tw 是繁體中文翻譯；level 是這個句型的級數。
+- 不要用表情符號或特殊符號，所有欄位都是純文字。
+
+只回傳 JSON：
+{"vocab": [{"word": "...", "reading": "", "meaning": "...", "part_of_speech": "名詞", "verb_group": null, "dict_form": null, "level": "B1"}],
+ "grammar": [{"pattern": "...", "meaning": "...", "connection": "...", "example_jp": "...", "example_tw": "...", "level": "B1"}]}
+PROMPT;
+        $res = $this->callGeminiApi($prompt);
+        if (!is_array($res)) throw new Exception("AI 產生單字句型失敗，請再試一次。");
+        return $res;
+    }
+
+    /**
+     * AI 課本：從學生貼的文章、報告或信件，挑出值得學的單字和句型
+     */
+    public function extractLibraryFromText($text, $lessonTitle, $level) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $L = $this->libLang();
+        $pos = $L['en'] ? '名詞、動詞、副詞、其他（形容詞、片語動詞、慣用語都填其他）' : '名詞、動詞、い形容詞、な形容詞、副詞、其他';
+        $verbRule = $L['en'] ? 'reading 留空字串，verb_group 與 dict_form 填 null。' : 'reading 填假名；動詞填 verb_group（1/2/3）與 dict_form（辭書形），其他填 null。';
+        $prompt = <<<PROMPT
+你是{$L['name']}老師。學生是{$L['learner']}，程度大約 {$level}。下面是他貼上的材料（文章、報告、信件或講稿），要加進課程「{$lessonTitle}」。
+請挑出值得他學、之後自己也用得到的東西，不要把每個字都列出來：
+- vocab：最多 20 個單字或片語（程度在 {$level} 或以上、或是這個領域的重要用詞、常用搭配）。word 照材料裡的原形；meaning 繁體中文；part_of_speech 只能是：{$pos}；{$verbRule} level 是級數。
+- grammar：最多 6 個好用的句型或表達方式。pattern 寫成簡短公式；meaning 繁體中文說明；connection 寫用法；example_jp 抄材料裡的原句（太長可以截短），example_tw 翻成繁體中文；level 是級數。
+- 不要用表情符號或特殊符號。
+
+【材料】
+{$text}
+
+只回傳 JSON：
+{"vocab": [...], "grammar": [...]}
+PROMPT;
+        $res = $this->callGeminiApi($prompt);
+        if (!is_array($res)) throw new Exception("AI 整理失敗，請再試一次。");
+        return $res;
+    }
+
+    /**
+     * 輸出模式：學生的說法跟正解不一樣時，判斷他的說法對不對
+     * $said 是打字的內容；$audio = ['mime','data'(base64)] 是錄音（有錄音時先聽寫）
+     * 回傳 ['heard','verdict'(correct|ok|wrong),'fixed','explain']
+     */
+    public function judgeOutput($tw, $target, $said = '', $audio = null) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $L = $this->libLang();
+        $src = $audio ? "學生的回答是附上的錄音，請先把他說的{$L['name']}原樣聽寫下來（說錯也照實寫，不要幫他修正）。" : "學生的回答（打字）：{$said}";
+        $prompt = <<<PROMPT
+你是{$L['name']}老師。學生在練「看中文，馬上說出{$L['name']}」，他的說法跟參考答案不一樣，請判斷他的說法可不可以。
+題目（中文）：{$tw}
+參考答案：{$target}
+{$src}
+
+判斷標準：
+- correct：意思和參考答案一樣，文法、用字都自然正確（換個說法、換同義詞、語序不同都可以）。
+- ok：每個字的意思都對，只是語氣、禮貌程度或語序稍微不自然。
+- wrong：只要有一個字用錯意思（例如該說「置く」說成「持つ」）、漏掉資訊、或文法／變化形／助詞錯，就是 wrong，即使大概聽得懂也一樣。
+欄位：heard 是學生說的內容（打字時照抄）；fixed 是把學生的說法改成正確自然的版本（盡量保留他的說法，correct 時照抄）；explain 用繁體中文一兩句說明差在哪、為什麼可以或不行。
+reasons：學生的問題出在哪，可複選，correct 時給空陣列：vocab（單字用錯、想不到或漏掉單字）、grammar（文法、變化形、助詞、時態錯）、recall（句子結構組不出來、漏掉一大段）。
+weak_words：他用錯或漏掉的單字，寫參考答案裡的寫法（動詞寫原本在句子裡的形），最多 4 個，沒有就給空陣列。不要用表情符號。
+
+只回傳 JSON：{"heard": "...", "verdict": "correct", "fixed": "...", "explain": "...", "reasons": [], "weak_words": []}
+PROMPT;
+        $parts = $audio ? [["inlineData" => ["mimeType" => $audio['mime'], "data" => $audio['data']]]] : [];
+        $res = $this->callGeminiApi($prompt, $parts);
+        if (!is_array($res) || empty($res['verdict'])) throw new Exception("AI 判斷失敗，請再試一次。");
+        $v = in_array($res['verdict'], ['correct', 'ok', 'wrong'], true) ? $res['verdict'] : 'ok';
+        $reasons = $v === 'correct' ? [] : array_values(array_intersect(['vocab', 'grammar', 'recall'], (array)($res['reasons'] ?? [])));
+        $words = $v === 'correct' ? [] : array_slice(array_values(array_filter(array_map(fn($w) => mb_substr(trim((string)$w), 0, 40), (array)($res['weak_words'] ?? [])), 'strlen')), 0, 4);
+        if ($words && !in_array('vocab', $reasons, true)) $reasons[] = 'vocab';
+        return ['heard' => trim((string)($res['heard'] ?? $said)), 'verdict' => $v, 'fixed' => trim((string)($res['fixed'] ?? '')), 'explain' => trim((string)($res['explain'] ?? '')), 'reasons' => $reasons, 'weak_words' => $words];
     }
 
     // 聽解：各級數的長度與說話方式

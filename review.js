@@ -30,6 +30,150 @@ let userAudioUrl = null;
 
 let practicedThisSessionTotal = [];
 
+// 輸出模式：AI 換情境的題目（有就用，沒有用原句）、看到中文到看答案的秒數
+const isOutput = () => AppConfig.currentMode === 'output';
+function curItem(s = AppConfig.sentences[currentIndex]) {
+    if (s && isOutput() && s.variant) return { jp_plain: s.variant.jp_plain, jp_html: s.variant.jp_html, tw_translation: s.variant.tw, focus: s.variant.focus, isVariant: true };
+    return s;
+}
+let outT0 = 0, outSec = null, outSug = 0, outTick = null, outThr = 3.5;
+// 幾秒內算流利：依答案長短調整（日文每字 0.15 秒、英文每字 0.4 秒，至少 2.5 秒）
+function outputThreshold(text) {
+    const t = String(text || '');
+    const sec = AppConfig.currentLang === 'en'
+        ? 1.5 + 0.4 * t.trim().split(/\s+/).filter(Boolean).length
+        : 1.5 + 0.15 * t.replace(/[\s、。，,？！?!「」『』（）()…・〜~ー]/g, '').length;
+    return Math.round(Math.max(2.5, Math.min(12, sec)) * 10) / 10;
+}
+function startOutputClock() {
+    clearInterval(outTick);
+    outT0 = performance.now(); outSec = null; outSug = 0;
+    outThr = outputThreshold(curItem().jp_plain);
+    const el = document.getElementById('out-timer');
+    if (!el) return;
+    el.style.display = 'block'; el.classList.remove('slow'); el.innerText = '0.0';
+    outTick = setInterval(() => {
+        const sec = (performance.now() - outT0) / 1000;
+        el.innerText = sec.toFixed(1);
+        el.classList.toggle('slow', sec > outThr);
+        if (sec > 60) clearInterval(outTick);
+    }, 100);
+}
+function stopOutputClock() {
+    clearInterval(outTick);
+    if (!outT0) return;
+    outSec = Math.min(60, Math.round((performance.now() - outT0) / 100) / 10);
+    outSug = outSec <= outThr ? 3 : 2;
+    const el = document.getElementById('out-timer');
+    if (el) el.innerHTML = `${outSec.toFixed(1)} 秒<small>這句 ${outThr} 秒內算流利。說對的話記為「${outSug === 3 ? '流利' : '勉強'}」</small>`;
+}
+// 輸出模式只有三個按鈕：說錯（排到這輪最後再考）、說對（依秒數記流利或勉強）、太簡單（記錄後封存）
+function setupOutputPanel() {
+    const panel = document.getElementById('srs-panel');
+    if (!panel || !isOutput()) return;
+    panel.classList.add('out-mode');
+    panel.innerHTML = `
+        <button class="srs-btn btn-again" onclick="outputRate('wrong')" title="說錯或想不出來，這一輪最後再考一次">說錯<small>按 1</small></button>
+        <button class="srs-btn btn-good" onclick="outputRate('ok')" title="依秒數自動記為流利或勉強">說對<small>Enter</small></button>
+        <button class="srs-btn btn-easy" onclick="outputRate('easy')" title="記為太簡單，並在輸出模式封存這句">太簡單，封存<small>按 3</small></button>`;
+    const link = document.querySelector('.btn-archive');
+    if (link) link.style.display = 'none';
+}
+function outputRate(kind) {
+    if (cardState === 0) { cardState = 1; stopOutputClock(); updateUIState(); return; } // 還沒看答案就按：先翻面
+    if (kind === 'wrong') return submitRating(1);
+    if (kind === 'ok') {
+        // 說對但 AI 說可以更自然：照秒數評分，AI 找到的問題和單字一樣記進弱點
+        const j = ojLast && ojLast.sid === AppConfig.sentences[currentIndex].id ? ojLast : null;
+        return finalizeRating(outSec !== null && outSec > outThr ? 2 : 3, j ? j.reasons : [], j ? j.words : []);
+    }
+    const s = AppConfig.sentences[currentIndex];
+    finalizeRating(4, [], []);
+    postArchive('archive', s.id).then(res => {
+        if (res.success) { lastArchivedId = s.id; bumpArchived(1); showArchiveToast('已在輸出模式封存，之後不會再出現', true); }
+    }).catch(() => {});
+}
+// 我的說法不一樣：打字或錄音，請 AI 判斷（評分照樣用看答案時的秒數）
+let ojRecorder = null, ojChunks = [], ojLast = null; // ojLast：這張卡 AI 判斷的結果（卡在哪、哪些單字），評分時一起記進弱點
+const OJ_REASON_NAMES = { vocab: '單字', grammar: '文法', recall: '組句' };
+function resetJudge() {
+    ojLast = null;
+    const t = document.getElementById('oj-text'), r = document.getElementById('oj-result');
+    if (t) t.value = '';
+    if (r) r.innerHTML = '';
+    if (ojRecorder && ojRecorder.state === 'recording') { ojRecorder.onstop = null; ojRecorder.stop(); }
+    const b = document.getElementById('oj-rec');
+    if (b) { b.innerText = '錄音判斷'; b.classList.remove('recording'); }
+}
+async function sendJudge(fd) {
+    const s = AppConfig.sentences[currentIndex], c = curItem(s), box = document.getElementById('oj-result');
+    fd.append('action', 'judge'); fd.append('target', c.jp_plain); fd.append('tw', c.tw_translation || '');
+    box.innerHTML = '<span class="m">AI 判斷中…</span>';
+    try {
+        const j = await (await fetch('output_variants.php', { method: 'POST', body: fd })).json();
+        if (!j.success) throw new Error(j.error || '判斷失敗');
+        if (AppConfig.sentences[currentIndex] !== s) return;
+        const label = { correct: '這樣說可以', ok: '意思對，但可以更自然', wrong: '這樣說不對' }[j.verdict];
+        const esc = x => String(x || '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+        box.innerHTML = `<div><span class="v ${j.verdict}">${label}</span></div>
+            <div><span class="m">你說的：</span>${esc(j.heard)}</div>
+            ${j.fixed && j.fixed !== j.heard ? `<div><span class="m">改成：</span>${esc(j.fixed)}</div>` : ''}
+            <div class="m">${esc(j.explain)}</div>`;
+        ojLast = { sid: s.id, verdict: j.verdict, reasons: j.reasons || [], words: j.weak_words || [] };
+        if (ojLast.reasons.length || ojLast.words.length) {
+            box.insertAdjacentHTML('beforeend', `<div class="m">評分時會記進弱點分析：${ojLast.reasons.map(r => OJ_REASON_NAMES[r] || r).join('、')}${ojLast.words.length ? '（' + esc(ojLast.words.join('、')) + '）' : ''}</div>`);
+        }
+        box.insertAdjacentHTML('beforeend', j.verdict === 'wrong'
+            ? '<div class="tip">請按「說錯」（按 1）：這句會排到這一輪最後再考一次。</div>'
+            : `<div class="tip">請按「說對」（Enter）：依秒數記為「${outSec !== null && outSec > outThr ? '勉強' : '流利'}」。</div>`);
+        markSuggestion(j.verdict === 'wrong' ? 1 : 2);
+        const ti = document.getElementById('oj-text'); if (ti) ti.blur(); // 判斷完 Enter／1 直接評分
+    } catch (e) { box.innerHTML = `<span class="v wrong">${e.message}</span>`; }
+}
+function judgeOutput() {
+    const t = document.getElementById('oj-text').value.trim();
+    if (!t) { document.getElementById('oj-text').focus(); return; }
+    const fd = new FormData(); fd.append('said', t); sendJudge(fd);
+}
+async function judgeRecord() {
+    const btn = document.getElementById('oj-rec');
+    if (ojRecorder && ojRecorder.state === 'recording') { ojRecorder.stop(); return; }
+    try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        ojChunks = []; ojRecorder = new MediaRecorder(stream);
+        ojRecorder.ondataavailable = e => { if (e.data.size > 0) ojChunks.push(e.data); };
+        ojRecorder.onstop = () => {
+            stream.getTracks().forEach(t => t.stop());
+            btn.innerText = '錄音判斷'; btn.classList.remove('recording');
+            const mime = ojRecorder.mimeType || 'audio/webm';
+            const fd = new FormData();
+            fd.append('audio', new Blob(ojChunks, { type: mime }), 'said');
+            fd.append('audio_mime', mime);
+            sendJudge(fd);
+        };
+        ojRecorder.start(); btn.innerText = '說完按這裡'; btn.classList.add('recording');
+    } catch (e) { alert('麥克風存取失敗。'); }
+}
+function markSuggestion(score) {
+    document.querySelectorAll('#srs-panel .srs-btn').forEach((b, i) => b.classList.toggle('sug', i + 1 === score));
+}
+// 背景請 AI 幫還沒有新題的句子出題，出好了套到後面還沒出現的卡片
+function prefetchOutputVariants() {
+    if (!isOutput() || !AppConfig.outputVariants) return;
+    const ids = AppConfig.sentences.filter(s => !s.variant).map(s => s.id);
+    if (!ids.length) return;
+    const fd = new FormData();
+    fd.append('action', 'prepare');
+    fd.append('ids', [...new Set(ids)].join(','));
+    fetch('output_variants.php', { method: 'POST', body: fd }).then(r => r.json()).then(j => {
+        if (!j.success) { console.warn(j.error); return; }
+        AppConfig.sentences.forEach((s, i) => {
+            if (s.variant || !j.variants[s.id]) return;
+            if (i > currentIndex) s.variant = j.variants[s.id];
+        });
+    }).catch(e => console.warn(e));
+}
+
 // DOM 元素快取
 const displayEl = document.getElementById('timerDisplay');
 const btnStartTimer = document.getElementById('btnStartTimer');
@@ -240,7 +384,9 @@ function clearDictation(e) {
 
 window.onload = () => {
     if (AppConfig.sentences.length > 0) {
+        setupOutputPanel();
         loadCard(currentIndex);
+        prefetchOutputVariants();
     } else {
         document.getElementById('card-area').style.display = 'none';
         document.getElementById('srs-panel').style.display = 'none';
@@ -330,7 +476,12 @@ function loadCard(index) {
         dictBox.readOnly = false; // 🚀 新增這行：確實解除鎖定
     }
 
-    setupChunks(AppConfig.sentences[index].jp_plain);
+    setupChunks(curItem(AppConfig.sentences[index]).jp_plain);
+    markSuggestion(0);
+    const outTimer = document.getElementById('out-timer');
+    if (outTimer) outTimer.style.display = 'none';
+    resetJudge();
+    if (isOutput()) startOutputClock();
     updateUIState();
     
     // 輸出與 FSI 模式第一階段「絕對靜音」，逼迫大腦檢索
@@ -361,6 +512,7 @@ function advanceCardState(e) {
         // 🚀 輸出與 FSI 模式：翻面看解答時才播放聲音
         if (cardState === 0) {
             cardState = 1;
+            if (isOutput()) stopOutputClock();
             playAudio(1.0);
         }
     }
@@ -502,27 +654,39 @@ function updateUIState() {
         }
     } else if (AppConfig.currentMode === 'output') {
         dictTogglePanel.style.display = 'none';
+        const c = curItem(s);
+        const orig = document.getElementById('out-orig');
+        if (orig) orig.style.display = 'none';
+        if (cardState === 0) { const judge = document.getElementById('out-judge'); if (judge) judge.style.display = 'none'; }
 
         if (cardState === 0) {
-            // 階段一：純中文極限檢索
-            inst.innerText = "【中翻日直覺檢索】請看中文，在 3 秒內開口說出日文 (點擊看解答)";
-            uiTw.innerText = s.tw_translation;
+            // 階段一：純中文極限檢索（有 AI 換情境的題目就用新題）
+            inst.innerText = c.isVariant
+                ? `【換情境】用練過的句型，看中文馬上說出${AppConfig.currentLang === 'en' ? '英文' : '日文'}（空白鍵或點擊看解答）`
+                : `【中翻${AppConfig.currentLang === 'en' ? '英' : '日'}】看中文，馬上說出來（空白鍵或點擊看解答）`;
+            uiTw.innerText = c.tw_translation;
             uiTw.style.display = 'block'; 
             // 絕對隱藏日文
             uiHtml.style.display = 'none';
             uiPlain.style.display = 'none';
         } else if (cardState === 1) {
             // 階段二：正解確認與跟讀
-            inst.innerText = "【核對與評分】請核對文法與發音，並嚴格評估流暢度";
-            uiTw.innerText = s.tw_translation;
+            inst.innerText = "【核對】說對按 Enter，說錯按 1；流利或勉強依秒數自動判斷";
+            uiTw.innerText = c.tw_translation;
             uiTw.style.display = 'block'; 
             
-            if (AppConfig.currentLang === 'ja' && s.jp_html) {
-                uiHtml.innerHTML = s.jp_html; 
+            if (AppConfig.currentLang === 'ja' && c.jp_html) {
+                uiHtml.innerHTML = c.jp_html; 
                 uiHtml.style.display = 'block'; 
             } else {
-                uiPlain.innerText = s.jp_plain;
+                uiPlain.innerText = c.jp_plain;
                 uiPlain.style.display = 'block';
+            }
+            const judge = document.getElementById('out-judge');
+            if (judge) judge.style.display = 'block';
+            if (orig && c.isVariant) {
+                orig.innerText = (c.focus ? `練習：${c.focus}　` : '') + `原句：${s.jp_plain}`;
+                orig.style.display = 'block';
             }
         }
     } else if (AppConfig.currentMode === 'fsi') {
@@ -589,10 +753,11 @@ function updateUIState() {
 
 async function playAudio(speed = 1.0, customText = null) {
     if(!isTracking) startTimer();
-    const textToPlay = customText || AppConfig.sentences[currentIndex].jp_plain;
+    const textToPlay = customText || curItem().jp_plain;
     const formData = new FormData();
     formData.append('text', textToPlay);
     formData.append('lang', AppConfig.ttsLangCode);
+    formData.append('html', curItem().jp_html || '');
     try {
         const res = await fetch('api.php', { method: 'POST', body: formData });
         const data = await res.json();
@@ -600,6 +765,31 @@ async function playAudio(speed = 1.0, customText = null) {
         globalAudioPlayer.playbackRate = speed;
         globalAudioPlayer.play().catch(e => console.log(e));
     } catch (err) { console.error("語音載入失敗", err); }
+}
+
+// 語音念錯時當場改讀音：改這一句的假名（可選擇存進讀音字典），存好馬上用新讀音重聽
+function openPronFixHere() {
+    const s = AppConfig.sentences[currentIndex], c = curItem();
+    if (!s || !c || typeof openPronFix !== 'function') return;
+    const oldHtml = c.jp_html || '';
+    openPronFix({
+        text: c.jp_plain, html: oldHtml,
+        sentenceId: c.isVariant ? 0 : s.id,
+        variantId: c.isVariant ? s.variant.id : 0,
+        onSaved: h => {
+            // 同一句在這輪可能出現不只一次（重考），一起更新
+            AppConfig.sentences.forEach(x => {
+                if (c.isVariant) { if (x.variant && x.variant.id === s.variant.id) x.variant.jp_html = h; }
+                else if (x.id === s.id) x.jp_html = h;
+            });
+            const ui = document.getElementById('ui-jp-html');
+            if (ui && oldHtml) {
+                const tmp = document.createElement('div'); tmp.innerHTML = oldHtml;
+                if (ui.innerHTML.includes(tmp.innerHTML)) ui.innerHTML = ui.innerHTML.replace(tmp.innerHTML, h);
+            }
+        },
+        replay: () => playAudio(1.0)
+    });
 }
 
 async function toggleRecord() {
@@ -659,7 +849,7 @@ function openReasonSheet(score) {
     const s = AppConfig.sentences[currentIndex];
     const wordBox = document.getElementById('reason-word-chips');
     wordBox.innerHTML = '';
-    buildWordChoices(s).forEach(w => {
+    buildWordChoices(Object.assign({}, s, { jp_plain: curItem(s).jp_plain })).forEach(w => {
         const b = document.createElement('button');
         b.type = 'button';
         b.className = 'reason-chip';
@@ -670,6 +860,16 @@ function openReasonSheet(score) {
     });
     document.getElementById('reason-word-input').value = '';
     document.getElementById('reason-words').style.display = 'none';
+    // 輸出模式有 AI 判斷過：先幫忙勾好卡在哪和單字，可以再改
+    if (isOutput() && ojLast && ojLast.sid === s.id) {
+        ojLast.reasons.forEach(r => { const c = document.querySelector(`#reason-chips .reason-chip[data-r="${r}"]`); if (c) c.classList.add('on'); });
+        ojLast.words.forEach(w => {
+            let b = [...wordBox.children].find(x => x.dataset.word === w);
+            if (!b) { b = document.createElement('button'); b.type = 'button'; b.className = 'reason-chip'; b.dataset.word = w; b.innerText = w; b.onclick = () => b.classList.toggle('on'); wordBox.prepend(b); }
+            b.classList.add('on');
+        });
+        if (ojLast.reasons.includes('vocab')) document.getElementById('reason-words').style.display = 'block';
+    }
     document.getElementById('reason-backdrop').style.display = 'flex';
 }
 
@@ -836,6 +1036,11 @@ function finalizeRating(score, reasons, weakWords) {
     formData.append('reasons', reasons.join(','));
     formData.append('weak_words', weakWords.join('、'));
     formData.append('is_relearn', s._relearnCount ? 1 : 0);
+    if (isOutput()) {
+        if (outSec !== null) formData.append('seconds', outSec);
+        if (s.variant) formData.append('variant_id', s.variant.id);
+    }
+    outT0 = 0;
 
     // 口說模式只選「聽不懂」(跟讀順)：口說照流利排程，這句改排進聽力模式 (srs_api.php 處理)
     const routeToListening = AppConfig.currentMode === 'speaking' && score <= 2 && reasons.length === 1 && reasons[0] === 'listening';
@@ -861,3 +1066,17 @@ function finalizeRating(score, reasons, weakWords) {
         if(isTracking) stopAndSaveTimer(true);
     }
 }
+// 輸出模式鍵盤：空白鍵看答案，Enter 確認建議分數，1–4 直接評分
+document.addEventListener('keydown', e => {
+    if (!isOutput() || ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
+    const reasonOpen = document.getElementById('reason-backdrop') && document.getElementById('reason-backdrop').style.display === 'flex';
+    if (reasonOpen) { if (e.key === 'Enter') { e.preventDefault(); confirmReasons(true); } return; }
+    if (document.getElementById('card-area').style.display === 'none') return;
+    if (e.code === 'Space' && cardState === 0) {
+        e.preventDefault();
+        if (!isTracking) startTimer();
+        cardState = 1; stopOutputClock(); playAudio(1.0); updateUIState();
+    } else if (cardState === 1 && (e.key === 'Enter' || e.key === '2')) { e.preventDefault(); outputRate('ok'); }
+    else if (cardState === 1 && e.key === '1') { e.preventDefault(); outputRate('wrong'); }
+    else if (cardState === 1 && e.key === '3') { e.preventDefault(); outputRate('easy'); }
+});

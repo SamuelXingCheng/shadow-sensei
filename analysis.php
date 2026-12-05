@@ -288,6 +288,57 @@ $lessonRows = $s->fetchAll();
         <?php endif; ?>
     </div>
 
+    <!-- 1c. FSI 連續變換 -->
+    <?php $fs = $a['fsi']; $fsNames = fsiTypes(CURRENT_LANG); ?>
+    <div class="card">
+        <h2>FSI 連續變換 <small>最近 60 天，看到提示到說出來的秒數與順的比例</small></h2>
+        <?php if (!$fs['total']): ?>
+            <div class="empty">還沒有連續變換的紀錄。<a class="btn btn-primary" href="fsi.php">去 FSI 連續變換</a></div>
+        <?php else: ?>
+            <div class="compare" style="margin-top: 0;"><?= (int)$fs['sessions'] ?> 輪、<?= (int)$fs['total'] ?> 個提示，順 <?= $pct($fs['smooth'], $fs['total']) ?>%。<?php if ($fs['weak']): ?>比較弱的變換：<strong><?= $h(implode('、', array_map(function ($t) use ($fs, $fsNames) { $T = $fs['types'][$t]; return ($fsNames[$t][0] ?? $t) . "（平均 {$T['sec']} 秒，順 " . round($T['smooth'] / $T['n'] * 100) . '%）'; }, $fs['weak']))) ?></strong>，出題會優先出這些。<?php endif; ?></div>
+            <?php $fRows = $fs['types']; uasort($fRows, fn($x, $y) => ($y['sec'] + ($y['n'] - $y['smooth']) / max(1, $y['n']) * 5) <=> ($x['sec'] + ($x['n'] - $x['smooth']) / max(1, $x['n']) * 5));
+            $maxSec = max(array_column($fRows, 'sec') ?: [1]); ?>
+            <div style="margin-top: 10px;">
+            <?php foreach ($fRows as $t => $T): ?>
+                <div class="hbar" style="grid-template-columns: 90px 1fr 150px;" title="說錯 <?= $T['wrong'] ?> 次">
+                    <span><?= $h($fsNames[$t][0] ?? $t) ?></span>
+                    <div class="track"><div style="width: <?= $T['sec'] / max(1, $maxSec) * 100 ?>%; background: #d28e05;"></div></div>
+                    <span class="num" style="text-align: right;"><?= $T['sec'] ?> 秒・順 <?= $pct($T['smooth'], $T['n']) ?>%・<?= $T['n'] ?> 次</span>
+                </div>
+            <?php endforeach; ?>
+            </div>
+            <?php if ($fs['patterns']): ?>
+                <div class="compare">套用課本句型：<?= $h(implode('、', array_map(fn($p) => "{$p['pattern']} {$p['sec']} 秒（順 {$p['smooth']}/{$p['n']}）", $fs['patterns']))) ?></div>
+            <?php endif; ?>
+            <div class="compare"><a class="btn" href="fsi.php">去 FSI 連續變換</a></div>
+        <?php endif; ?>
+    </div>
+
+    <!-- 1d. 輸出速度 -->
+    <?php $ov = $a['output']; ?>
+    <?php if ($ov['ready']): ?>
+    <div class="card">
+        <h2>輸出速度 <small>最近 60 天，輸出模式看中文到說出來的秒數</small></h2>
+        <?php if (!$ov['total']): ?>
+            <div class="empty">還沒有輸出模式的秒數紀錄。<a class="btn btn-primary" href="review.php?mode=output">去輸出模式</a></div>
+        <?php else: ?>
+            <div class="compare" style="margin-top: 0;"><?= (int)$ov['total'] ?> 題，平均 <strong><?= $ov['sec'] ?> 秒</strong>，在流利門檻內說出來 <?= $pct($ov['fast'], $ov['total']) ?>%（門檻依句子長短，短句約 2.5 秒）。其中 <?= (int)$ov['variant'] ?> 題是 AI 換情境的新題。</div>
+            <?php if ($ov['slow']): $maxSec = max(array_column($ov['slow'], 'sec')); ?>
+                <div class="compare">說得比較慢的句型：</div>
+                <div style="margin-top: 6px;">
+                <?php foreach ($ov['slow'] as $p): ?>
+                    <div class="hbar" style="grid-template-columns: 140px 1fr 130px;">
+                        <span><?= $h($p['pattern']) ?></span>
+                        <div class="track"><div style="width: <?= $p['sec'] / max(1, $maxSec) * 100 ?>%; background: #00a888;"></div></div>
+                        <span class="num" style="text-align: right;" title="這些句子的流利門檻平均 <?= $p['thr'] ?> 秒"><?= $p['sec'] ?> / <?= $p['thr'] ?> 秒・<?= $p['n'] ?> 題</span>
+                    </div>
+                <?php endforeach; ?>
+                </div>
+            <?php endif; ?>
+        <?php endif; ?>
+    </div>
+    <?php endif; ?>
+
     <!-- 2. 句型掌握 -->
     <div class="card">
         <h2>句型掌握 <small>課本資料庫裡的句型，依級數</small></h2>
@@ -415,13 +466,19 @@ $lessonRows = $s->fetchAll();
                 <div class="t-num"><?= (int)$lsT['correct'] ?><small> / 答 <?= (int)$lsT['total'] ?> 題</small></div>
                 <div class="t-bar"><div style="width: <?= $pct($lsT['correct'], $lsT['total']) ?>%"></div></div>
             </div>
-            <?php foreach ($showModes + ['fsi' => 'FSI'] as $m => $name): $c = $a['modeCards'][$m]; ?>
+            <?php foreach ($showModes as $m => $name): $c = $a['modeCards'][$m]; ?>
                 <div class="tile">
                     <div class="t-name"><?= $name ?></div>
                     <div class="t-num"><?= (int)$c['mature'] ?><small> / 學過 <?= (int)$c['learned'] ?></small></div>
                     <div class="t-bar"><div style="width: <?= $pct($c['mature'], $c['learned']) ?>%"></div></div>
                 </div>
             <?php endforeach; ?>
+            <?php $fsT = $a['fsi']; ?>
+            <div class="tile" title="最近 60 天 FSI 連續變換，說得順的提示數">
+                <div class="t-name">FSI 連續變換</div>
+                <div class="t-num"><?= (int)$fsT['smooth'] ?><small> / 練 <?= (int)$fsT['total'] ?> 個提示</small></div>
+                <div class="t-bar"><div style="width: <?= $pct($fsT['smooth'], $fsT['total']) ?>%"></div></div>
+            </div>
         </div>
     </div>
 

@@ -147,11 +147,26 @@ try {
 
     // 作答紀錄 (之後弱點分析用)；還沒建表時略過，不影響評分
     try {
-        $logStmt = $pdo->prepare("
-            INSERT INTO review_logs (user_id, sentence_id, review_mode, score, reasons, weak_words, is_relearn, interval_days, ease_factor)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ");
-        $logStmt->execute([$userId, $sentenceId, $mode, $score, $reasonsText, $weakWordsText, $isRelearn, $intervalDays, $easeFactor]);
+        // 輸出模式另外記秒數與換說法題（還沒執行 2026-12-04_add_output_variants.sql 時照舊）
+        $seconds = isset($_POST['seconds']) && $_POST['seconds'] !== '' ? min(999, max(0, round((float)$_POST['seconds'], 1))) : null;
+        $variantId = (int)($_POST['variant_id'] ?? 0) ?: null;
+        $hasSec = false;
+        try { $pdo->query("SELECT seconds, variant_id FROM review_logs LIMIT 0"); $hasSec = true; } catch (PDOException $e) {}
+        if ($hasSec) {
+            $logStmt = $pdo->prepare("
+                INSERT INTO review_logs (user_id, sentence_id, review_mode, score, reasons, weak_words, is_relearn, interval_days, ease_factor, seconds, variant_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ");
+            $logStmt->execute([$userId, $sentenceId, $mode, $score, $reasonsText, $weakWordsText, $isRelearn, $intervalDays, $easeFactor, $seconds, $variantId]);
+        } else {
+            $logStmt = $pdo->prepare("
+                INSERT INTO review_logs (user_id, sentence_id, review_mode, score, reasons, weak_words, is_relearn, interval_days, ease_factor)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ");
+            $logStmt->execute([$userId, $sentenceId, $mode, $score, $reasonsText, $weakWordsText, $isRelearn, $intervalDays, $easeFactor]);
+        }
+        // 看過答案的換說法題不再出
+        if ($variantId) $pdo->prepare("UPDATE output_variants SET seen_at = NOW() WHERE id = ? AND user_id = ? AND seen_at IS NULL")->execute([$variantId, $userId]);
     } catch (PDOException $e) {
         writeLog("作答紀錄寫入失敗 (是否尚未執行 migrations/2026-12-03_add_review_logs.sql？): " . $e->getMessage());
     }

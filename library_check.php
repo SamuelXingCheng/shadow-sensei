@@ -121,7 +121,7 @@ try {
     $s = $pdo->prepare("SELECT id, lesson_id, jp_plain, jp_html, tw_translation, is_drill, base_sentence FROM sentences WHERE target_lang = ? ORDER BY lesson_id, sort_order, id");
     $s->execute([CURRENT_LANG]);
     foreach ($s->fetchAll() as $r) {
-        $r['text'] = trim((string)$r['jp_plain']);
+        $r['text'] = lcSentenceText($r['jp_plain']);
         $r['kana'] = lcKanaText($r['jp_html'], $r['text']);
         unset($r['jp_html']);
         if ($r['text'] === '') continue;
@@ -146,12 +146,12 @@ try {
     $s->execute([CURRENT_LANG]);
     foreach ($s->fetchAll() as $w) {
         if (strpos((string)$w['original_input'], '單字壓縮特訓') === false && trim((string)$w['translated_jp_plain']) !== '') {
-            $pending[] = ['text' => $w['translated_jp_plain'], 'kana' => lcKanaText($w['translated_jp_html'], $w['translated_jp_plain'])];
+            $pending[] = ['text' => lcSentenceText($w['translated_jp_plain']), 'kana' => lcKanaText($w['translated_jp_html'], $w['translated_jp_plain'])];
         }
         foreach ((array)json_decode((string)$w['practice_sentences'], true) as $ps) {
             if (empty($ps['jp_plain'])) continue;
             $tags = array_map(fn($x) => ['word' => (string)$x, 'vid' => null], (array)($ps['words'] ?? $ps['batch_words'] ?? []));
-            $pending[] = ['text' => $ps['jp_plain'], 'kana' => lcKanaText($ps['jp_html'] ?? '', $ps['jp_plain']), 'tags' => $tags];
+            $pending[] = ['text' => lcSentenceText($ps['jp_plain']), 'kana' => lcKanaText($ps['jp_html'] ?? '', $ps['jp_plain']), 'tags' => $tags];
         }
     }
 

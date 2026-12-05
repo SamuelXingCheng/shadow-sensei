@@ -26,6 +26,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     exit; 
 }
 
+// 修改今日各模式的學習時數（不小心待機讓時數多跑時用）：該模式今天的紀錄換成一筆新的總數
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'adjust_time') {
+    header('Content-Type: application/json; charset=utf-8');
+    $set = json_decode((string)($_POST['minutes'] ?? '{}'), true);
+    if (!is_array($set)) { echo json_encode(['success' => false, 'error' => '格式不對']); exit; }
+    try {
+        $pdo->beginTransaction();
+        foreach ($set as $mode => $min) {
+            if (!in_array($mode, ['listening', 'speaking', 'output', 'fsi', 'drill'], true)) continue;
+            $sec = (int)round(max(0, min(720, (float)$min)) * 60);
+            $pdo->prepare("DELETE FROM study_logs WHERE user_id = ? AND target_lang = ? AND study_mode = ? AND DATE(created_at) = CURDATE()")->execute([CURRENT_USER_ID, CURRENT_LANG, $mode]);
+            if ($sec > 0) $pdo->prepare("INSERT INTO study_logs (user_id, target_lang, study_mode, duration_sec) VALUES (?, ?, ?, ?)")->execute([CURRENT_USER_ID, CURRENT_LANG, $mode, $sec]);
+        }
+        $pdo->commit();
+        echo json_encode(['success' => true]);
+    } catch (Exception $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        echo json_encode(['success' => false, 'error' => '儲存失敗']);
+    }
+    exit;
+}
+
 // 🚀 2. 修復背景發送的「單句完成統計」請求
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'log_stat') {
     $lang = $_POST['target_lang'] ?? 'ja';
@@ -116,6 +138,8 @@ if (($_GET['mode'] ?? '') === 'listening' && $_SERVER['REQUEST_METHOD'] === 'GET
     exit;
 }
 $currentMode = $_GET['mode'] ?? 'speaking';
+// 舊的 FSI 一題一卡模式已封存，改到 FSI 連續變換
+if ($currentMode === 'fsi') { header('Location: fsi.php'); exit; }
 if (!in_array($currentMode, ['speaking', 'output', 'fsi'])) {
     $currentMode = 'speaking';
 }
@@ -250,6 +274,12 @@ try {
     $stmtTodayL = $pdo->prepare("SELECT COUNT(DISTINCT u.sentence_id) FROM user_progress u INNER JOIN sentences s ON u.sentence_id = s.id WHERE s.target_lang = ? AND u.review_mode = 'listening' AND u.user_id = ? AND DATE(u.last_reviewed_at) = CURDATE()");
     $stmtTodayL->execute([CURRENT_LANG, CURRENT_USER_ID]);
     $statTodayL = (int)$stmtTodayL->fetchColumn();
+    // 聽解練習（listen.php）今天作答的題數
+    try {
+        $st = $pdo->prepare("SELECT COUNT(*) FROM listening_logs WHERE user_id = ? AND target_lang = ? AND DATE(created_at) = CURDATE()");
+        $st->execute([CURRENT_USER_ID, CURRENT_LANG]);
+        $statTodayL += (int)$st->fetchColumn();
+    } catch (PDOException $e) {}
 
     $stmtTodayS = $pdo->prepare("SELECT COUNT(DISTINCT u.sentence_id) FROM user_progress u INNER JOIN sentences s ON u.sentence_id = s.id WHERE s.target_lang = ? AND u.review_mode = 'speaking' AND u.user_id = ? AND DATE(u.last_reviewed_at) = CURDATE()");
     $stmtTodayS->execute([CURRENT_LANG, CURRENT_USER_ID]);
@@ -262,6 +292,12 @@ try {
     $stmtTodayF = $pdo->prepare("SELECT COUNT(DISTINCT u.sentence_id) FROM user_progress u INNER JOIN sentences s ON u.sentence_id = s.id WHERE s.target_lang = ? AND u.review_mode = 'fsi' AND u.user_id = ? AND DATE(u.last_reviewed_at) = CURDATE()");
     $stmtTodayF->execute([CURRENT_LANG, CURRENT_USER_ID]);
     $statTodayF = (int)$stmtTodayF->fetchColumn();
+    // FSI 連續變換（fsi.php）今天作答的提示數
+    try {
+        $st = $pdo->prepare("SELECT COUNT(*) FROM fsi_logs WHERE user_id = ? AND target_lang = ? AND DATE(created_at) = CURDATE()");
+        $st->execute([CURRENT_USER_ID, CURRENT_LANG]);
+        $statTodayF += (int)$st->fetchColumn();
+    } catch (PDOException $e) {}
 
     $stmtTodayTotal = $pdo->prepare("SELECT COUNT(DISTINCT u.sentence_id) FROM user_progress u INNER JOIN sentences s ON u.sentence_id = s.id WHERE s.target_lang = ? AND u.user_id = ? AND DATE(u.last_reviewed_at) = CURDATE()");
     $stmtTodayTotal->execute([CURRENT_LANG, CURRENT_USER_ID]);
@@ -327,7 +363,10 @@ if ($currentMode === 'listening') {
     // 口說模式：只抓取一般母句，取消聽力門檻，新卡片可直接練習
     $prereqSql = " AND s.is_drill = 0 "; 
 } elseif ($currentMode === 'output') {
-    $prereqSql = " AND s.is_drill = 0 AND EXISTS (SELECT 1 FROM user_progress up_req WHERE up_req.sentence_id = s.id AND up_req.review_mode = 'speaking' AND up_req.ease_factor >= 2.3 AND up_req.user_id = " . CURRENT_USER_ID . ") ";
+    // 輸出模式：口說最近練穩了才出（複習間隔已到 3 天以上，按困難會歸零），或口說按過「太簡單」封存
+    $uidO = (int)CURRENT_USER_ID;
+    $prereqSql = " AND s.is_drill = 0 AND (EXISTS (SELECT 1 FROM user_progress up_req WHERE up_req.sentence_id = s.id AND up_req.review_mode = 'speaking' AND up_req.interval_days >= 3 AND up_req.user_id = {$uidO})"
+        . " OR EXISTS (SELECT 1 FROM sentence_archives sa_req WHERE sa_req.sentence_id = s.id AND sa_req.review_mode = 'speaking' AND sa_req.user_id = {$uidO})) ";
 } elseif ($currentMode === 'fsi') {
     // FSI模式：這裡是變形題的唯一主場，只抓取變形題
     $prereqSql = " AND s.is_drill = 1 ";
@@ -380,6 +419,14 @@ try {
     $stmtTodayTime = $pdo->prepare("SELECT SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND user_id = ? AND DATE(created_at) = CURDATE()");
     $stmtTodayTime->execute([CURRENT_LANG, CURRENT_USER_ID]);
     $todaySeconds = (int)$stmtTodayTime->fetchColumn();
+    $todayByMode = ['listening' => 0, 'speaking' => 0, 'output' => 0, 'fsi' => 0, 'drill' => 0];
+    $stBM = $pdo->prepare("SELECT study_mode, SUM(duration_sec) FROM study_logs WHERE target_lang = ? AND user_id = ? AND DATE(created_at) = CURDATE() GROUP BY study_mode");
+    $stBM->execute([CURRENT_LANG, CURRENT_USER_ID]);
+    foreach ($stBM->fetchAll(PDO::FETCH_KEY_PAIR) as $k => $v) if (isset($todayByMode[$k])) $todayByMode[$k] = (int)$v;
+    // 「現在先做什麼」建議卡
+    require_once __DIR__ . '/coach_lib.php';
+    $coachD = coachData($pdo, CURRENT_LANG, CURRENT_USER_ID, ['speaking' => $statTodayS ?? 0, 'output' => $statTodayO ?? 0], $todayByMode, DEBT_THRESHOLD);
+    $coach = coachAdvice($coachD);
     
     $h = str_pad(floor($todaySeconds / 3600), 2, '0', STR_PAD_LEFT);
     $m = str_pad(floor(($todaySeconds % 3600) / 60), 2, '0', STR_PAD_LEFT);
@@ -417,15 +464,30 @@ try {
     $newCards = [];
     if ($neededNewCards > 0) {
         // 撈取新卡片 (加入 AND u.user_id = ? 到 LEFT JOIN 的條件中)
-        $sqlNew = "SELECT s.*, NULL as next_review_time, NULL as ease_factor, NULL as interval_days, NULL as dictation_passed, NULL as repetitions, NULL as last_reviewed_at FROM sentences s LEFT JOIN user_progress u ON s.id = u.sentence_id AND u.review_mode = ? AND u.user_id = ? WHERE u.id IS NULL AND s.target_lang = ? {$lessonFilterSql} {$prereqSql} ORDER BY s.id ASC LIMIT " . (int)$neededNewCards;
-        $stmt = $pdo->prepare($sqlNew);
+        $sqlNew = "SELECT s.*, NULL as next_review_time, NULL as ease_factor, NULL as interval_days, NULL as dictation_passed, NULL as repetitions, NULL as last_reviewed_at FROM sentences s LEFT JOIN user_progress u ON s.id = u.sentence_id AND u.review_mode = ? AND u.user_id = ? WHERE u.id IS NULL AND s.target_lang = ? {$lessonFilterSql} {$prereqSql} ORDER BY s.id ASC LIMIT ";
+        // 全部課程的口說、輸出：多抓一些候選，先出含有「這個模式還沒練過的課本句型」的句子，每個句型輪流一句
+        $byPattern = empty($filterLessonIds) && in_array($currentMode, ['speaking', 'output'], true);
+        $stmt = $pdo->prepare($sqlNew . ($byPattern ? 400 : (int)$neededNewCards));
         $stmt->execute([$currentMode, CURRENT_USER_ID, CURRENT_LANG]);
         $newCards = $stmt->fetchAll();
+        if ($byPattern) {
+            require_once __DIR__ . '/coverage_lib.php';
+            $newCards = cvPickNewCards($pdo, $currentMode, CURRENT_USER_ID, CURRENT_LANG, $newCards, $neededNewCards);
+        }
     }
 
     $sentences = array_merge($reviewCards, $newCards);
     shuffle($sentences);
     attachCandidateWords($pdo, $sentences);
+    // 輸出模式：有 AI 換情境的題目就用新題（看過的不再出），沒有的在頁面載入後背景出題
+    $outputReady = false;
+    if ($currentMode === 'output') {
+        require_once __DIR__ . '/output_lib.php';
+        $outputReady = ovReady($pdo);
+        $picked = ovPick($pdo, CURRENT_USER_ID, array_column($sentences, 'id'));
+        foreach ($sentences as &$s) $s['variant'] = $picked[(int)$s['id']] ?? null;
+        unset($s);
+    }
 
 } catch (Exception $e) {
     die("資料庫讀取失敗：" . $e->getMessage());

@@ -9,7 +9,8 @@ const AN_MODES = ['listening' => '聽力', 'speaking' => '口說', 'output' => '
 // 畫面與 AI 診斷顯示的句子模式：聽力改看聽解練習（listening_lib.php），句子聽力紀錄只留在計算裡
 const AN_SHOW_MODES = ['speaking' => '口說', 'output' => '輸出'];
 const AN_REASONS = ['vocab' => '單字不熟', 'listening' => '聽不懂', 'shadowing' => '跟讀卡卡', 'recall' => '想不出來', 'grammar' => '文法／變化不會'];
-const AN_DRILL_TOPICS = ['verb' => '動詞變化', 'adj' => '形容詞變化', 'number' => '數字・價錢・量詞', 'date' => '日期・時間', 'family' => '家族稱謂', 'reltime' => '時間詞', 'period' => '期間與頻率', 'kosoado' => 'こそあど・位置詞'];
+const AN_DRILL_TOPICS = ['verb' => '動詞變化', 'adj' => '形容詞變化', 'number' => '數字・價錢・量詞', 'date' => '日期・時間', 'family' => '家族稱謂', 'reltime' => '時間詞', 'period' => '期間與頻率', 'kosoado' => 'こそあど・位置詞', 'color' => '顏色', 'adjword' => '形容詞單字',
+    'en_irr' => '不規則動詞', 'en_cmp' => '形容詞比較級', 'en_emo' => '-ed／-ing 形容詞', 'en_prep' => '介系詞 in・on・at', 'en_word' => '顏色與形容詞'];
 
 /**
  * 600 小時的能力階段：日文參考舊制 JLPT 學習時數（4級 150h、3級 300h、2級 600h，含上課）；這裡只算系統內練習，所以是保守的參考
@@ -61,7 +62,7 @@ function anCompute(PDO $pdo, $lang, $userId, $withVocab = false) {
     $sentences = [];
     $byLesson = [];
     foreach ($s->fetchAll() as $r) {
-        $sentences[(int)$r['id']] = ['lesson' => (int)$r['lesson_id'], 'text' => lcNormalize($r['jp_plain'])];
+        $sentences[(int)$r['id']] = ['lesson' => (int)$r['lesson_id'], 'text' => lcIsLatin($r['jp_plain']) ? lcSentenceText($r['jp_plain']) : lcNormalize($r['jp_plain'])];
         if ($withVocab) {
             $sentences[(int)$r['id']]['raw'] = trim((string)$r['jp_plain']);
             $sentences[(int)$r['id']]['kana'] = lcKanaText($r['jp_html'], $r['jp_plain']);
@@ -147,6 +148,11 @@ function anCompute(PDO $pdo, $lang, $userId, $withVocab = false) {
     // 聽力：有聽解練習紀錄的級數，改看聽解答對率（句子聽力模式已退場）
     require_once __DIR__ . '/listening_lib.php';
     $out['listening'] = lsStats($pdo, $lang, $userId);
+    require_once __DIR__ . '/fsi_lib.php';
+    $out['fsi'] = fsiStats($pdo, $lang, $userId);
+    require_once __DIR__ . '/output_lib.php';
+    $out['output'] = ovStats($pdo, $lang, $userId, $patterns, $sentPatterns);
+    $out['lang'] = $lang;
     $out['estimate'] = anEstimate($byLevel, $out['levels'], $out['listening']['levels']);
 
     // 單字掌握（只有弱點分析頁要，智能複習不算，省時間）
@@ -299,6 +305,8 @@ function anCompute(PDO $pdo, $lang, $userId, $withVocab = false) {
         $s = $pdo->prepare("SELECT topic, COUNT(*) n, SUM(is_correct) ok FROM drill_logs WHERE user_id = ? AND created_at >= NOW() - INTERVAL 60 DAY GROUP BY topic");
         $s->execute([$userId]);
         foreach ($s->fetchAll() as $r) {
+            // 英文主題是 en_ 開頭，日文、英文的弱點分析各看各的
+            if ((strpos($r['topic'], 'en_') === 0) !== ($lang === 'en')) continue;
             $miss = $pdo->prepare("SELECT prompt, answer, COUNT(*) c FROM drill_logs WHERE user_id = ? AND topic = ? AND is_correct = 0 AND created_at >= NOW() - INTERVAL 60 DAY GROUP BY prompt, answer ORDER BY c DESC LIMIT 3");
             $miss->execute([$userId, $r['topic']]);
             $out['drill'][$r['topic']] = ['n' => (int)$r['n'], 'ok' => (int)$r['ok'], 'rate' => $r['n'] ? $r['ok'] / $r['n'] : 0, 'misses' => $miss->fetchAll()];
@@ -339,7 +347,7 @@ function anDataText(array $a, array $extra = []) {
     foreach ($extra as $k => $v) $lines[] = "{$k}：{$v}";
     $lines[] = '';
     $lines[] = '【各模式】學過的句子／已掌握';
-    foreach (AN_SHOW_MODES + ['fsi' => 'FSI'] as $m => $name) {
+    foreach (AN_SHOW_MODES as $m => $name) {
         $c = $a['modeCards'][$m] ?? ['learned' => 0, 'mature' => 0];
         $lines[] = "{$name}：學過 {$c['learned']} 句，掌握 {$c['mature']} 句";
     }
@@ -396,6 +404,20 @@ function anDataText(array $a, array $extra = []) {
             $miss = array_map(fn($x) => "{$x['prompt']}→{$x['answer']}", $d['misses']);
             $lines[] = (AN_DRILL_TOPICS[$t] ?? $t) . "：{$d['n']} 題，正確率 " . round($d['rate'] * 100) . '%' . ($miss ? '，常錯：' . implode('、', $miss) : '');
         }
+    }
+    $fs = $a['fsi'] ?? null;
+    if ($fs && $fs['total']) {
+        $lines[] = '';
+        $lines[] = '【FSI 連續變換（最近 60 天，看到提示馬上變換說出來）】共 ' . $fs['total'] . ' 個提示，順 ' . round($fs['smooth'] / $fs['total'] * 100) . '%';
+        $names = fsiTypes($a['lang'] ?? 'ja');
+        foreach ($fs['types'] as $t => $T) $lines[] = ($names[$t][0] ?? $t) . "：{$T['n']} 次，順 " . round($T['smooth'] / $T['n'] * 100) . "%，說錯 {$T['wrong']} 次，平均 {$T['sec']} 秒";
+        foreach ($fs['patterns'] as $p) $lines[] = "套用句型 {$p['pattern']}：{$p['n']} 次，順 {$p['smooth']} 次，平均 {$p['sec']} 秒";
+    }
+    $ov = $a['output'] ?? null;
+    if ($ov && $ov['total']) {
+        $lines[] = '';
+        $lines[] = '【輸出模式秒數（最近 60 天，看中文到說出來）】共 ' . $ov['total'] . " 題，平均 {$ov['sec']} 秒，在流利門檻內（依句長）" . round($ov['fast'] / $ov['total'] * 100) . "%，其中 {$ov['variant']} 題是 AI 換情境的新題";
+        foreach ($ov['slow'] as $p) $lines[] = "說得慢的句型 {$p['pattern']}：{$p['n']} 題，平均 {$p['sec']} 秒（門檻 {$p['thr']} 秒）";
     }
     $ls = $a['listening'] ?? null;
     if ($ls && $ls['total']) {
