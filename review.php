@@ -733,6 +733,7 @@
     }
     </script>
     <script src="pron_fix.js?v=<?= time() ?>"></script>
+    <script src="study_idle.js?v=<?= time() ?>"></script>
     <script src="review.js?v=<?= time() ?>"></script>
 </body>
 </html>

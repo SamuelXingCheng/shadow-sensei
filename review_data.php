@@ -248,7 +248,7 @@ try {
         $sentenceLevel = ['solid' => $an['estimate']['solid'], 'learning' => $an['estimate']['learning'], 'mature' => [], 'tagged' => $an['hasLevel'] && count($an['patterns']) > $an['untagged']];
         foreach (AN_SHOW_MODES as $m => $name) $sentenceLevel['mature'][$name] = $an['modeCards'][$m]['mature'];
         $L = $an['listening'];
-        $sentenceLevel['listen'] = $L['total'] ? ['level' => $L['level'], 'next' => $L['next'], 'total' => $L['total'], 'rate' => round($L['correct'] / $L['total'] * 100)] : null;
+        $sentenceLevel['listen'] = $L['total'] ? ['level' => $L['level'], 'next' => $L['next'], 'total' => $L['total'], 'rate' => round($L['correct'] / $L['total'] * 100), 'audioMin' => round(($L['audioSec'] ?? 0) / 60)] : null;
     } catch (Exception $e) {}
     $studyChart = [
         'modes' => $chartModes,

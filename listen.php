@@ -94,12 +94,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $comp = (int)($_POST['comprehension'] ?? 0);
             $comp = $comp >= 1 && $comp <= 3 ? $comp : null;
             if (anColumnExists($pdo, 'listening_logs', 'comprehension'))
-                $pdo->prepare("INSERT IGNORE INTO listening_logs (user_id, item_id, target_lang, type, skill, level, chosen, is_correct, plays, comprehension, is_variant) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
-                    ->execute([$uid, $id, $lang, $item['type'], $item['skill'], $item['level'], $chosen, $correct, $plays, $comp, $item['variant_of'] !== null ? 1 : 0]);
+                $pdo->prepare("INSERT IGNORE INTO listening_logs (user_id, item_id, target_lang, type, skill, level, chosen, is_correct, plays, comprehension, audio_sec, is_variant) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
+                    ->execute([$uid, $id, $lang, $item['type'], $item['skill'], $item['level'], $chosen, $correct, $plays, $comp, max(0, min(3000, (int)($_POST['audio_sec'] ?? 0))), $item['variant_of'] !== null ? 1 : 0]);
             else
                 $pdo->prepare("INSERT IGNORE INTO listening_logs (user_id, item_id, target_lang, type, skill, level, chosen, is_correct, plays, is_variant) VALUES (?,?,?,?,?,?,?,?,?,?)")
                     ->execute([$uid, $id, $lang, $item['type'], $item['skill'], $item['level'], $chosen, $correct, $plays, $item['variant_of'] !== null ? 1 : 0]);
             echo json_encode(['success' => true, 'correct' => (bool)$correct, 'answer' => (int)$q['answer'], 'stats' => lsStats($pdo, $lang, $uid)], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+        if ($action === 'audio') {
+            // 看解答後重聽的秒數，加到這一題
+            if (anColumnExists($pdo, 'listening_logs', 'audio_sec'))
+                $pdo->prepare("UPDATE listening_logs SET audio_sec = LEAST(3000, audio_sec + ?) WHERE user_id = ? AND item_id = ?")
+                    ->execute([max(0, min(3000, (int)($_POST['sec'] ?? 0))), $uid, (int)($_POST['item_id'] ?? 0)]);
+            echo json_encode(['success' => true]);
             exit;
         }
         if ($action === 'word') {
@@ -288,6 +296,7 @@ $pct = fn($c, $n) => $n ? round($c / $n * 100) : 0;
 </div>
 
 <audio id="audio" preload="auto"></audio>
+<script src="study_idle.js?v=<?= time() ?>"></script>
 <script>
 const TTS_LANG = <?= json_encode(TTS_LANG_CODE) ?>;
 const LANG = <?= json_encode($lang) ?>;
@@ -305,6 +314,26 @@ if (READY) (function () {
     const pct = (c, n) => n ? Math.round(c / n * 100) : 0;
     const store = { get(k, d) { try { return localStorage.getItem('ls:' + k) ?? d; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem('ls:' + k, v); } catch (e) {} } };
     const audio = $('audio');
+    // 實際聽了多少：音檔播放中的真實秒數（慢速播放就算比較久）
+    let audioSec = 0, audioT = null;
+    audio.addEventListener('timeupdate', () => {
+        if (audio.paused) { audioT = null; return; }
+        const t = performance.now();
+        if (audioT !== null) audioSec += Math.min(1, (t - audioT) / 1000);
+        audioT = t;
+    });
+    ['pause', 'ended', 'play'].forEach(ev => audio.addEventListener(ev, () => { audioT = null; }));
+    const takeAudio = () => { const s = Math.round(audioSec); audioSec = 0; return s; };
+    // 看完解答離開這一題時，把重聽的秒數補上去
+    function flushAudio(beacon) {
+        const it = set[idx];
+        if (!it || !answered || compPending) return;
+        const sec = takeAudio();
+        if (sec < 1) return;
+        const fd = new FormData(); fd.append('action', 'audio'); fd.append('item_id', it.id); fd.append('sec', sec);
+        if (beacon && navigator.sendBeacon) navigator.sendBeacon('listen.php', fd); else fetch('listen.php', { method: 'POST', body: fd }).catch(() => {});
+    }
+    window.addEventListener('pagehide', () => flushAudio(true));
     const MAX_PLAYS = 2;
     const SPK = { M: '男', F: '女', N: '廣播' };
     const VOICE = { M: 'male', F: 'female', N: 'narrator' };
@@ -334,7 +363,7 @@ if (READY) (function () {
             return `<div class="sk"><span>${TYPES[k.split(':')[0]].name}・${esc(SKILLS[k].name)}</span><b>${s.n ? pct(s.correct, s.n) + '%（' + s.n + ' 題）' : '還沒練'}</b><small>${esc(SKILLS[k].desc)}</small></div>`;
         }).join('');
         $('levelCard').innerHTML = `<h2>聽力程度</h2>
-            <div class="lv-now">${S.total ? solidTxt + nextTxt + `。共答 ${S.total} 題，答對 ${pct(S.correct, S.total)}%。` : '還沒有作答紀錄。先做幾組，一個級數答滿 <?= LS_SOLID_MIN ?> 題就會開始判斷程度。'}</div>
+            <div class="lv-now">${S.total ? solidTxt + nextTxt + `。共答 ${S.total} 題，答對 ${pct(S.correct, S.total)}%。` + (S.audioN ? `<div class="muted">實際聽音檔 ${(S.audioSec / 60).toFixed(1)} 分鐘（有記錄的 ${S.audioN} 題，平均每題 ${Math.round(S.audioSec / S.audioN)} 秒）。學習時數另外算，包含讀題、對照原文和看解析的時間。</div>` : '') : '還沒有作答紀錄。先做幾組，一個級數答滿 <?= LS_SOLID_MIN ?> 題就會開始判斷程度。'}</div>
             <div class="lv-rows">${rows}</div>
             <div class="types">${tiles}</div>
             <details><summary>各訓練目的的答對率（出題會優先練答對率低的）</summary>${sk}</details>`;
@@ -345,15 +374,15 @@ if (READY) (function () {
     renderLevel();
 
     // ===== 學習時數：作答中、頁面看得到的時間算聽力時數 =====
-    let activeSec = 0, tickStart = null;
-    const tickOn = () => { if (tickStart === null && !document.hidden) tickStart = Date.now(); };
-    const tickOff = () => { if (tickStart !== null) { activeSec += Math.min(600, (Date.now() - tickStart) / 1000); tickStart = null; } };
-    document.addEventListener('visibilitychange', () => document.hidden ? tickOff() : (set.length && idx < set.length && tickOn()));
+    // 計時：頁面看得到、而且 90 秒內有操作（或音檔在播）才算，見 study_idle.js
+    const clock = StudyIdle.counter();
+
+    const tickOn = () => clock.start();
+    const tickOff = () => clock.stop();
     function saveTime(beacon) {
         tickOff();
-        const sec = Math.round(activeSec);
-        if (sec < 5) return;
-        activeSec = 0;
+        if (clock.peek() < 5) return;
+        const sec = clock.take();
         const fd = new FormData();
         fd.append('action', 'save_time'); fd.append('target_lang', LANG); fd.append('study_mode', 'listening'); fd.append('duration_sec', sec);
         if (beacon && navigator.sendBeacon) navigator.sendBeacon('review.php', fd); else fetch('review.php', { method: 'POST', body: fd }).catch(() => {});
@@ -519,7 +548,8 @@ if (READY) (function () {
         const it = set[idx];
         $('result').querySelectorAll('.comp-btns button').forEach(b => b.disabled = true);
         let res;
-        try { res = await post({ action: 'answer', item_id: it.id, chosen: i, plays, comprehension: comp }); }
+        const preSec = takeAudio();
+        try { res = await post({ action: 'answer', item_id: it.id, chosen: i, plays, comprehension: comp, audio_sec: preSec }); }
         catch (e) { answered = false; compPending = false; enableOpts(); updatePlayState(); $('result').innerHTML = ''; alert(e.message); return; }
         compPending = false;
         results.push(res.correct);
@@ -559,7 +589,7 @@ if (READY) (function () {
             stopAudio();
             try { await playOnce(await urlFor(l.text, l.speaker)); } catch (err) { alert(err.message); }
         };
-        $('nextBtn').onclick = () => { idx++; renderItem(); $('quiz').scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+        $('nextBtn').onclick = () => { flushAudio(false); idx++; renderItem(); $('quiz').scrollIntoView({ behavior: 'smooth', block: 'start' }); };
         updatePlayState();
     }
     // 原文拆成可以點的單字（英文用空白，日文用瀏覽器內建斷詞）

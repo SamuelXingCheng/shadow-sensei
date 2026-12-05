@@ -1,6 +1,7 @@
--- 聽解：作答後自評聽懂多少（只抓到關鍵句答對的題目不算進聽力程度）
+-- 聽解：作答後自評聽懂多少（只抓到關鍵句答對的題目不算進聽力程度）、實際聽音檔的秒數
 ALTER TABLE `listening_logs`
-  ADD COLUMN `comprehension` tinyint DEFAULT NULL COMMENT '聽懂多少：3=幾乎都懂, 2=大概懂, 1=只抓到關鍵句；舊紀錄為 NULL' AFTER `plays`;
+  ADD COLUMN `comprehension` tinyint DEFAULT NULL COMMENT '聽懂多少：3=幾乎都懂, 2=大概懂, 1=只抓到關鍵句；舊紀錄為 NULL' AFTER `plays`,
+  ADD COLUMN `audio_sec` smallint NOT NULL DEFAULT 0 COMMENT '這一題實際播放音檔的秒數（作答前後的重聽都算）' AFTER `comprehension`;
 
 -- 聽解看解答時點選的不懂單字（之後在弱點分析補例句練）
 CREATE TABLE IF NOT EXISTS `listening_words` (

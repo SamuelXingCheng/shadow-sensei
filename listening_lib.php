@@ -106,6 +106,13 @@ function lsStats(PDO $pdo, $lang, $userId) {
         if ($L['status'] !== 'solid' && $L['recentN'] >= LS_SOLID_MIN) { $out['next'] = $lv; break; }
     }
 
+    // 實際聽音檔的總秒數（2026-12-05 起才有記）
+    $out['audioSec'] = 0; $out['audioN'] = 0;
+    if (anColumnExists($pdo, 'listening_logs', 'audio_sec')) {
+        $st = $pdo->prepare("SELECT COALESCE(SUM(audio_sec), 0), SUM(audio_sec > 0) FROM listening_logs WHERE user_id = ? AND target_lang = ?");
+        $st->execute([$userId, $lang]);
+        [$out['audioSec'], $out['audioN']] = array_map('intval', $st->fetch(PDO::FETCH_NUM));
+    }
     $st = $pdo->prepare("SELECT COUNT(*) FROM listening_logs g WHERE g.user_id = ? AND g.target_lang = ? AND g.is_correct = 0
         AND NOT EXISTS (SELECT 1 FROM listening_items v WHERE v.variant_of = g.item_id AND v.user_id = g.user_id)");
     $st->execute([$userId, $lang]);

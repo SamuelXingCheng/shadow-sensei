@@ -192,6 +192,7 @@ $payload = array_map(fn($r) => [
 </div>
 
 <audio id="audio" preload="auto"></audio>
+<script src="study_idle.js?v=<?= time() ?>"></script>
 <script>
 const ITEMS = <?= json_encode($payload, JSON_UNESCAPED_UNICODE) ?>;
 const TTS_LANG = <?= json_encode(TTS_LANG_CODE) ?>;
@@ -215,14 +216,15 @@ if (ITEMS.length) (function () {
     let relearn = false; // 「沒聽懂的再聽一輪」：作答紀錄標成重考
 
     // 學習時數：只算播放中（暫停不算），送出時存成聽力時數
-    let activeSec = 0, tickStart = null;
-    const tickOn = () => { if (tickStart === null) tickStart = Date.now(); };
-    const tickOff = () => { if (tickStart !== null) { activeSec += (Date.now() - tickStart) / 1000; tickStart = null; } };
+    // 計時：頁面看得到、而且 90 秒內有操作（或音檔在播）才算，見 study_idle.js
+    const clock = StudyIdle.counter();
+
+    const tickOn = () => clock.start();
+    const tickOff = () => clock.stop();
     function saveTime(beacon) {
         tickOff();
-        const sec = Math.round(activeSec);
-        if (sec < 5) return;
-        activeSec = 0;
+        if (clock.peek() < 5) return;
+        const sec = clock.take();
         const fd = new FormData();
         fd.append('action', 'save_time'); fd.append('target_lang', LANG); fd.append('study_mode', 'listening'); fd.append('duration_sec', sec);
         if (beacon && navigator.sendBeacon) navigator.sendBeacon('review.php', fd); else fetch('review.php', { method: 'POST', body: fd }).catch(() => {});

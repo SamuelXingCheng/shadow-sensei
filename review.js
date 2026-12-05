@@ -23,6 +23,8 @@ let cardState = 0;
 let currentDictationPassed = 1;
 
 const globalAudioPlayer = new Audio();
+// 播放中也算有在練（study_idle.js 只聽得到頁面上的 <audio>）
+globalAudioPlayer.addEventListener('timeupdate', () => { if (window.StudyIdle) StudyIdle.mark(); });
 let isRecording = false;
 let mediaRecorder = null;
 let audioChunks = [];
@@ -202,6 +204,13 @@ function startTimer() {
     statusDot.classList.add('active');
 
     timerInterval = setInterval(() => {
+        // 90 秒沒操作（也沒在播音檔）就不累加，見 study_idle.js
+        if (window.StudyIdle && StudyIdle.isIdle()) {
+            displayEl.innerText = formatTime(secondsElapsed) + ' 閒置';
+            statusDot.classList.remove('active');
+            return;
+        }
+        statusDot.classList.add('active');
         secondsElapsed++;
         displayEl.innerText = formatTime(secondsElapsed);
     }, 1000);

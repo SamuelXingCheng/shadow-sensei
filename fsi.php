@@ -273,6 +273,7 @@ $pct = fn($a, $b) => $b ? round($a / $b * 100) : 0;
 </div>
 
 <audio id="audio" preload="auto"></audio>
+<script src="study_idle.js?v=<?= time() ?>"></script>
 <script src="pron_fix.js?v=<?= time() ?>"></script>
 <script>
 const TTS_LANG = <?= json_encode(TTS_LANG_CODE) ?>;
@@ -312,15 +313,15 @@ if (READY) (function () {
     syncMode();
 
     // 學習時數：練習中、頁面看得到的時間算 FSI 時數
-    let activeSec = 0, tickStart = null, running = false;
-    const tickOn = () => { if (tickStart === null && !document.hidden) tickStart = Date.now(); };
-    const tickOff = () => { if (tickStart !== null) { activeSec += Math.min(600, (Date.now() - tickStart) / 1000); tickStart = null; } };
-    document.addEventListener('visibilitychange', () => document.hidden ? tickOff() : (running && tickOn()));
+    // 計時：頁面看得到、而且 90 秒內有操作（或音檔在播）才算，見 study_idle.js
+    const clock = StudyIdle.counter();
+    let running = false;
+    const tickOn = () => clock.start();
+    const tickOff = () => clock.stop();
     function saveTime(beacon) {
         tickOff();
-        const sec = Math.round(activeSec);
-        if (sec < 5) return;
-        activeSec = 0;
+        if (clock.peek() < 5) return;
+        const sec = clock.take();
         const fd = new FormData();
         fd.append('action', 'save_time'); fd.append('target_lang', LANG); fd.append('study_mode', 'fsi'); fd.append('duration_sec', sec);
         if (beacon && navigator.sendBeacon) navigator.sendBeacon('review.php', fd); else fetch('review.php', { method: 'POST', body: fd }).catch(() => {});

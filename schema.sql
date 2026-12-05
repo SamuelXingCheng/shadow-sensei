@@ -747,6 +747,7 @@ CREATE TABLE IF NOT EXISTS `listening_logs` (
   `is_correct` tinyint(1) NOT NULL,
   `plays` tinyint NOT NULL DEFAULT 1 COMMENT '作答前播了幾次',
   `comprehension` tinyint DEFAULT NULL COMMENT '聽懂多少：3=幾乎都懂, 2=大概懂, 1=只抓到關鍵句（migrations/2026-12-05_add_listening_comprehension.sql）',
+  `audio_sec` smallint NOT NULL DEFAULT 0 COMMENT '這一題實際播放音檔的秒數（作答前後的重聽都算）',
   `is_variant` tinyint(1) NOT NULL DEFAULT 0 COMMENT '是不是錯題的變化題',
   `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
