@@ -110,6 +110,77 @@ const checkedValues = selector => [...document.querySelectorAll(selector + ' inp
 
 function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 
+// 題目顯示的動詞：課本寫的是辭書形時，考辭書形就改給ます形（反過來也一樣），不會題目等於答案
+function verbPrompt(raw, v, form) {
+    const from = form === 'dict' ? 'masu' : form === 'masu' ? 'dict' : '';
+    const word = String(raw.word || '').trim();
+    if (from) {
+        const target = VerbDrill.conjugate(v.dictKana, v.group, form);
+        const isTarget = word === VerbDrill.withKanji(v, target) || word === target || (raw.reading || '') === target;
+        if (isTarget || form === 'dict') {
+            const kana = VerbDrill.conjugate(v.dictKana, v.group, from);
+            const shown = VerbDrill.withKanji(v, kana);
+            return { main: shown, sub: shown !== kana ? kana : '' };
+        }
+    }
+    return { main: raw.word, sub: raw.reading || '' };
+}
+
+// 課本式的解析：從ます形出發，列出這一類動詞的變化表，標出這個動詞的那一列與變化的假名
+const VR_ROWS = [ // ます形語尾 → 辭書形語尾
+    ['い', 'う'], ['ち', 'つ'], ['り', 'る'], ['み', 'む'], ['び', 'ぶ'], ['に', 'ぬ'], ['き', 'く'], ['ぎ', 'ぐ'], ['し', 'す'],
+];
+const VR_A = { 'う': 'わ', 'つ': 'た', 'る': 'ら', 'む': 'ま', 'ぶ': 'ば', 'ぬ': 'な', 'く': 'か', 'ぐ': 'が', 'す': 'さ' };
+const VR_E = { 'う': 'え', 'つ': 'て', 'る': 'れ', 'む': 'め', 'ぶ': 'べ', 'ぬ': 'ね', 'く': 'け', 'ぐ': 'げ', 'す': 'せ' };
+const VR_O = { 'う': 'お', 'つ': 'と', 'る': 'ろ', 'む': 'も', 'ぶ': 'ぼ', 'ぬ': 'の', 'く': 'こ', 'ぐ': 'ご', 'す': 'そ' };
+function verbRuleHtml(v, form, answerKana) {
+    const box = t => `<span class="vr-box">${t}</span>`;
+    const masuKana = VerbDrill.conjugate(v.dictKana, v.group, 'masu');
+    const masu = VerbDrill.withKanji(v, masuKana);
+    const answer = VerbDrill.withKanji(v, answerKana);
+    const label = VerbDrill.FORMS[form].label;
+    const head = `<div class="vr-head"><span class="vr-tag">${v.group}グループ</span>${label}</div>`;
+    const ex = `<div class="vr-ex">${form === 'masu' ? VerbDrill.withKanji(v, v.dictKana) : masu} → <b>${answer}</b></div>`;
+    const last = v.dictKana.slice(-1);
+    const isIku = v.dictKana === 'いく' || v.dictKana.endsWith('でいく');
+    const isAru = v.dictKana === 'ある';
+    let line = '', rows = [], note = '';
+    if (v.group === 1) {
+        const te = { 'う': 'って', 'つ': 'って', 'る': 'って', 'む': 'んで', 'ぶ': 'んで', 'ぬ': 'んで', 'く': 'いて', 'ぐ': 'いで', 'す': 'して' };
+        const spec = {
+            masu: { line: 'V -u → V -iます', to: (i, u) => [`-${box(u)}`, `-${box(i)}ます`] },
+            dict: { line: 'V -iます → V -u', to: (i, u) => [`-${box(i)}ます`, `-${box(u)}`] },
+            nai: { line: 'V -iます → V -aない', to: (i, u) => [`-${box(i)}ます`, `-${box(VR_A[u])}ない`] },
+            nakatta: { line: 'V -iます → V -aなかった', to: (i, u) => [`-${box(i)}ます`, `-${box(VR_A[u])}なかった`] },
+            potential: { line: 'V -iます → V -eる', to: (i, u) => [`-${box(i)}ます`, `-${box(VR_E[u])}る`] },
+            volitional: { line: 'V -iます → V -oう', to: (i, u) => [`-${box(i)}ます`, `-${box(VR_O[u])}う`] },
+            te: { line: '看ます形前面那個假名決定音便', to: (i, u) => [`-${box(i)}ます（V-${u}）`, `-${box(te[u])}`] },
+            ta: { line: '看ます形前面那個假名決定音便', to: (i, u) => [`-${box(i)}ます（V-${u}）`, `-${box(te[u].replace('て', 'た').replace('で', 'だ'))}`] },
+        }[form];
+        line = spec.line;
+        rows = VR_ROWS.map(([i, u]) => ({ on: u === last && !(isIku && (form === 'te' || form === 'ta')) && !(isAru && (form === 'nai' || form === 'nakatta')), cells: spec.to(i, u) }));
+        if (form === 'te' || form === 'ta') note = `※行きます → 行っ${form === 'te' ? 'て' : 'た'}（例外）`;
+        if (form === 'nai' || form === 'nakatta') note = `※あります → ${form === 'nai' ? 'ない' : 'なかった'}`;
+        if ((isIku && (form === 'te' || form === 'ta')) || (isAru && (form === 'nai' || form === 'nakatta'))) note = `<b class="vr-on-text">${note}</b>（這題就是例外）`;
+    } else if (v.group === 2) {
+        const suf = { masu: ['る', 'ます'], dict: ['ます', 'る'], te: ['ます', 'て'], ta: ['ます', 'た'], nai: ['ます', 'ない'], nakatta: ['ます', 'なかった'], potential: ['ます', 'られる'], volitional: ['ます', 'よう'] }[form];
+        line = `V -${suf[0]} → V -${suf[1]}`;
+        rows = [{ on: true, cells: [`-${box(suf[0])}`, `-${box(suf[1])}`] }];
+        note = '去掉ます（或る），直接接上去，前面不變';
+    } else {
+        const suru = { masu: 'します', dict: 'する', te: 'して', ta: 'した', nai: 'しない', nakatta: 'しなかった', potential: 'できる', volitional: 'しよう' };
+        const kuru = { masu: 'きます', dict: 'くる', te: 'きて', ta: 'きた', nai: 'こない', nakatta: 'こなかった', potential: 'こられる', volitional: 'こよう' };
+        const isKuru = v.dictKana.endsWith('くる');
+        line = '不規則（irregular），整組背';
+        rows = [
+            { on: !isKuru, cells: [form === 'masu' ? 'する' : 'します', suru[form]] },
+            { on: isKuru, cells: [form === 'masu' ? '来る（くる）' : '来ます（きます）', `来${kuru[form].slice(1)}（${kuru[form]}）`] },
+        ];
+    }
+    const table = `<div class="vr-table">${rows.map(r => `<div class="vr-row${r.on ? ' on' : ''}"><span>${r.cells[0]}</span><span class="vr-arrow">→</span><span>${r.cells[1]}</span></div>`).join('')}</div>`;
+    return `<div class="vr">${head}<div class="vr-line">${line}</div>${ex}${table}${note ? `<div class="vr-note">${note}</div>` : ''}</div>`;
+}
+
 // 把課本資料庫的動詞轉成共用的題目格式
 function verbItems(lessonIds, forms) {
     const items = [];
@@ -122,13 +193,11 @@ function verbItems(lessonIds, forms) {
             const kana = VerbDrill.conjugate(v.dictKana, v.group, form);
             if (!kana) return;
             const display = VerbDrill.withKanji(v, kana);
-            let rule = `${GROUP_NAME[v.group]}動詞，辭書形 ${VerbDrill.withKanji(v, v.dictKana)}。`;
-            rule += (v.group === 1 && (form === 'te' || form === 'ta'))
-                ? ` て形／た形音便：${TE_RULE[v.dictKana.slice(-1)] || ''}`
-                : ' ' + VerbDrill.GROUP_RULE[v.group];
+            const rule = verbRuleHtml(v, form, kana);
             items.push({
                 key: `verb:${raw.id}:${form}`,
-                main: raw.word, sub: raw.reading || '', cue: `→ ${VerbDrill.FORMS[form].label}`,
+                ...verbPrompt(raw, v, form),
+                cue: `→ ${VerbDrill.FORMS[form].label}`,
                 answer: display, kana,
                 wrongs: VerbDrill.distractors(v, form, kana).map(k => VerbDrill.withKanji(v, k)).filter(d => d !== display),
                 rule,
@@ -348,8 +417,8 @@ function record(isCorrect, userAnswer, rightAnswer) {
     fb.style.display = 'block';
     if (listen) {
         document.getElementById('promptWord').innerText = current.main;
-    } else {
-        tts(current.kana);
+    } else if (answerMode() !== 'speak') {
+        tts(current.kana); // 念出來模式在看答案時已經念過
     }
 
     if (isCorrect) {
@@ -375,8 +444,11 @@ function choose(btn, choice, right) {
 function revealSpeak() {
     document.getElementById('revealBtn').style.display = 'none';
     document.getElementById('speakAnswerText').innerText = withKana(current);
+    const sr = document.getElementById('speakRule');
+    sr.innerHTML = current.rule || '';
+    sr.style.display = current.rule ? 'block' : 'none';
     document.getElementById('speakAnswer').style.display = 'block';
-    tts(current.kana);
+    tts(current.kana, true); // 按「念好了」一定念出正確答案，方便對照
 }
 
 function markSpeak(ok) {

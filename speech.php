@@ -1,6 +1,6 @@
 <?php
 // speech.php
-// 一段話口說：給一個題目講 1–2 分鐘，錄音直接交給 AI 聽（不先轉文字），依 CEFR 口說標準評分。
+// 一段話口說：給一個題目講 1–2 分鐘，錄音直接交給 AI 聽（不先轉文字），依程度評分（日文用 JLPT N5–N1，英文用 CEFR）。
 //   - 五個項目各自給等級：用字句型、文法、流暢度、組織、發音
 //   - 逐句修正、發音問題、用自己的內容改寫成目標等級的範例說法、值得學的表達
 //   - 時間記成「一段話」（study_mode speech，獨立一類）
@@ -20,14 +20,20 @@ const SP_TYPES = [
     'situation' => ['name' => '情境回應', 'desc' => '在一個具體情境中回應，例如發表後回答提問、跟教授或同事溝通、處理問題'],
     'own'       => ['name' => '自己出題', 'desc' => '學生自己給的題目'],
 ];
-const SP_LEVELS = ['A2', 'B1', 'B2', 'C1', 'C2'];
+$spLevels = $lang === 'ja' ? ['N5', 'N4', 'N3', 'N2', 'N1'] : ['A2', 'B1', 'B2', 'C1', 'C2'];
+// 前端傳回來的題目只留振假名標籤
+$rubyOnly = function ($v, $plain) use ($h) {
+    $v = trim((string)$v);
+    if ($v === '' || stripos($v, '<ruby') === false) return $h($plain);
+    return mb_substr(preg_replace('/<(ruby|rt)\b[^>]*>/i', '<$1>', strip_tags($v, '<ruby><rt>')), 0, 2000);
+};
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     header('Content-Type: application/json; charset=utf-8');
     $action = $_POST['action'] ?? '';
     try {
         if (!$ready) throw new Exception('請先在 phpMyAdmin 執行 migrations/2026-12-05_add_speech_logs.sql。');
-        $level = in_array($_POST['level'] ?? '', SP_LEVELS, true) ? $_POST['level'] : 'C1';
+        $level = in_array($_POST['level'] ?? '', $spLevels, true) ? $_POST['level'] : ($lang === 'ja' ? 'N5' : 'C1');
 
         if ($action === 'topic') {
             $type = $_POST['type'] ?? 'explain';
@@ -35,7 +41,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($type === 'own') {
                 $own = trim(mb_substr((string)($_POST['own'] ?? ''), 0, 500));
                 if ($own === '') throw new Exception('請先輸入題目。');
-                $topic = ['title' => mb_substr($own, 0, 40), 'prompt' => $own, 'points' => [], 'prompt_tw' => ''];
+                $topic = ['title' => mb_substr($own, 0, 40), 'prompt' => $own, 'points' => [], 'prompt_tw' => '', 'prompt_html' => '', 'points_tw' => [], 'starters' => []];
             } else {
                 $st = $pdo->prepare("SELECT JSON_UNQUOTE(JSON_EXTRACT(topic, '$.title')) FROM speech_logs WHERE user_id = ? AND target_lang = ? ORDER BY id DESC LIMIT 15");
                 $st->execute([$uid, $lang]);
@@ -56,7 +62,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (strpos($mime, 'audio/') !== 0) $mime = 'audio/webm';
             $sec = max(1, min(600, (int)($_POST['seconds'] ?? 0)));
             $topic = ['title' => mb_substr((string)($topic['title'] ?? ''), 0, 80), 'prompt' => mb_substr((string)$topic['prompt'], 0, 600),
-                'points' => array_slice(array_map(fn($p) => mb_substr((string)$p, 0, 80), (array)($topic['points'] ?? [])), 0, 4), 'prompt_tw' => mb_substr((string)($topic['prompt_tw'] ?? ''), 0, 400)];
+                'points' => array_slice(array_map(fn($p) => mb_substr((string)$p, 0, 80), (array)($topic['points'] ?? [])), 0, 4), 'prompt_tw' => mb_substr((string)($topic['prompt_tw'] ?? ''), 0, 400),
+                'prompt_html' => $lang === 'ja' ? $rubyOnly($topic['prompt_html'] ?? '', mb_substr((string)$topic['prompt'], 0, 600)) : '',
+                'points_tw' => array_slice(array_map(fn($p) => mb_substr((string)$p, 0, 80), (array)($topic['points_tw'] ?? [])), 0, 4),
+                'starters' => array_slice(array_values(array_filter(array_map(fn($x) => is_array($x) && trim((string)($x['text'] ?? '')) !== '' ? ['text' => mb_substr((string)$x['text'], 0, 120), 'html' => $lang === 'ja' ? $rubyOnly($x['html'] ?? '', mb_substr((string)$x['text'], 0, 120)) : $h(mb_substr((string)$x['text'], 0, 120)), 'tw' => mb_substr((string)($x['tw'] ?? ''), 0, 120)] : null, (array)($topic['starters'] ?? [])))), 0, 4)];
             $r = (new AiService($config))->evaluateSpeech($topic, ['mime' => $mime, 'data' => base64_encode(file_get_contents($_FILES['audio']['tmp_name']))], $sec, $level);
             $r['level'] = $level;
             $pdo->prepare("INSERT INTO speech_logs (user_id, target_lang, task_type, topic, duration_sec, overall, result) VALUES (?,?,?,?,?,?,?)")
@@ -147,12 +156,16 @@ if ($ready) {
     $history = $st->fetchAll();
 }
 // 最近 5 次的平均等級（A1=1 … C2=6，+ 算半級）
-$lvNum = fn($v) => $v ? (array_search(rtrim($v, '+'), ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'], true) + 1) + (substr($v, -1) === '+' ? 0.5 : 0) : null;
+$scale = $lang === 'ja' ? ['N5', 'N4', 'N3', 'N2', 'N1'] : ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
+$lvNum = function ($v) use ($scale) {
+    $i = $v ? array_search(rtrim($v, '+'), $scale, true) : false;
+    return $i === false ? null : $i + 1 + (substr($v, -1) === '+' ? 0.5 : 0);
+};
 $recent = array_values(array_filter(array_map(fn($r) => $lvNum($r['overall']), array_slice($history, 0, 5))));
 $avgLabel = '';
 if ($recent) {
     $avg = array_sum($recent) / count($recent);
-    $base = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'][max(0, min(5, (int)floor($avg) - 1))];
+    $base = $scale[max(0, min(count($scale) - 1, (int)floor($avg) - 1))];
     $avgLabel = $base . (($avg - floor($avg)) >= 0.5 ? '+' : '');
 }
 ?>
@@ -184,6 +197,8 @@ if ($recent) {
         .topic-title { font-size: 0.8rem; color: var(--primary-color); font-weight: 700; }
         .topic-prompt { font-size: 1.15rem; line-height: 1.7; margin: 4px 0; }
         .topic-tw { font-size: 0.85rem; color: var(--text-muted); }
+        .starters { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--light-bg-1); }
+        .starters .st { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; padding: 2px 0; }
         .points { margin: 10px 0 0; padding-left: 18px; font-size: 0.92rem; line-height: 1.8; }
         .timer { font-size: 2.4rem; font-weight: 800; font-variant-numeric: tabular-nums; text-align: center; margin: 14px 0 6px; }
         .timer small { display: block; font-size: 0.8rem; font-weight: 500; color: var(--text-muted); }
@@ -221,7 +236,7 @@ if ($recent) {
 <?php include 'nav.php'; ?>
 <div class="wrap">
     <h1>一段話口說</h1>
-    <div class="sub">給一個題目，準備 30 秒後講 1 到 2 分鐘。錄音直接交給 AI 聽（不先轉文字），依 CEFR 口說標準評五個項目：用字句型、文法、流暢度、組織、發音，再從你自己的講法出發給最小的改法和記法、下次可以換用的表達；修正句和表達可以加入口說複習，不會的字可以存到弱點分析。練習時間在時數圖單獨算成「一段話」。</div>
+    <div class="sub">給一個題目，準備後講 30 秒到 2 分鐘。錄音直接交給 AI 聽（不先轉文字），依程度（日文 JLPT N5–N1，英文 CEFR）評五個項目：用字句型、文法、流暢度、組織、發音，再從你自己的講法出發給最小的改法和記法、下次可以換用的表達；修正句和表達可以加入口說複習，不會的字可以存到弱點分析。練習時間在時數圖單獨算成「一段話」。</div>
 
     <?php if (!$ready): ?>
         <div class="card">還沒有一段話口說的資料表。請先在 phpMyAdmin 執行 <code>migrations/2026-12-05_add_speech_logs.sql</code>。</div>
@@ -229,8 +244,8 @@ if ($recent) {
     <div class="card" id="startCard">
         <div class="row">
             <select id="typePick"><?php foreach (SP_TYPES as $k => $t): ?><option value="<?= $k ?>"><?= $h($t['name']) ?></option><?php endforeach; ?></select>
-            <select id="levelPick"><?php foreach (SP_LEVELS as $lv): ?><option value="<?= $lv ?>">目標 <?= $lv ?><?= $lang === 'ja' ? '（約 ' . ['A2' => 'N4', 'B1' => 'N3', 'B2' => 'N2', 'C1' => 'N1', 'C2' => 'N1 以上'][$lv] . '）' : '' ?></option><?php endforeach; ?></select>
-            <select id="lenPick"><option value="60">講 1 分鐘</option><option value="120" selected>講 2 分鐘</option></select>
+            <select id="levelPick"><?php foreach ($spLevels as $lv): ?><option value="<?= $lv ?>">目標 <?= $lv ?></option><?php endforeach; ?></select>
+            <select id="lenPick"><option value="30">講 30 秒</option><option value="60">講 1 分鐘</option><option value="120" selected>講 2 分鐘</option></select>
             <button class="btn btn-primary" id="topicBtn">出題</button>
         </div>
         <textarea id="ownTopic" hidden placeholder="輸入你想講的題目，例如：Explain your research to someone outside your field."></textarea>
@@ -268,18 +283,21 @@ if (READY) (function () {
     const $ = id => document.getElementById(id);
     const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     const store = { get(k, d) { try { return localStorage.getItem('speech:' + k) ?? d; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem('speech:' + k, v); } catch (e) {} } };
-    const defLevel = LANG === 'en' ? 'C1' : 'B1';
+    const LEVELS = <?= json_encode($spLevels) ?>;
+    const defLevel = LANG === 'en' ? 'C1' : 'N5';
+    const lowLv = lv => ['N5', 'N4', 'A2'].includes(lv);
     $('typePick').value = store.get('type', 'explain');
-    $('levelPick').value = store.get('level', defLevel);
-    $('lenPick').value = store.get('len', '120');
+    const savedLv = store.get('level_' + LANG, defLevel);
+    $('levelPick').value = LEVELS.includes(savedLv) ? savedLv : defLevel;
+    $('lenPick').value = store.get('len_' + LANG, lowLv($('levelPick').value) ? '60' : '120');
     const syncType = () => {
         $('ownTopic').hidden = $('typePick').value !== 'own';
         $('typeDesc').textContent = TYPES[$('typePick').value].desc;
         store.set('type', $('typePick').value);
     };
     $('typePick').onchange = syncType; syncType();
-    $('levelPick').onchange = () => store.set('level', $('levelPick').value);
-    $('lenPick').onchange = () => store.set('len', $('lenPick').value);
+    $('levelPick').onchange = () => { store.set('level_' + LANG, $('levelPick').value); if (store.get('len_' + LANG, '') === '') $('lenPick').value = lowLv($('levelPick').value) ? '60' : '120'; };
+    $('lenPick').onchange = () => store.set('len_' + LANG, $('lenPick').value);
 
     // 學習時數：算口說，90 秒沒操作不算；錄音中一直算有在練
     const clock = StudyIdle.counter();
@@ -321,23 +339,25 @@ if (READY) (function () {
     const fmt = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
     function topicHtml(t) {
         return `<div class="topic-title">${esc(TYPES[type]?.name || '')}${t.title ? '・' + esc(t.title) : ''}</div>
-            <div class="topic-prompt">${esc(t.prompt)}</div>
+            <div class="topic-prompt">${LANG !== 'en' && /<ruby>/i.test(t.prompt_html || '') ? t.prompt_html : esc(t.prompt)}</div>
             ${t.prompt_tw ? `<div class="topic-tw">${esc(t.prompt_tw)}</div>` : ''}
-            ${(t.points || []).length ? `<ul class="points">${t.points.map(p => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}`;
+            ${(t.points || []).length ? `<ul class="points">${t.points.map((p, i) => `<li>${esc(p)}${t.points_tw?.[i] ? `<span class="topic-tw">（${esc(t.points_tw[i])}）</span>` : ''}</li>`).join('')}</ul>` : ''}
+            ${(t.starters || []).length ? `<div class="starters"><div class="topic-title" style="margin-bottom: 4px;">開口可以這樣說</div>${t.starters.map(x => `<div class="st"><span class="ruby">${x.html || esc(x.text)}</span>${x.tw ? `<span class="topic-tw">${esc(x.tw)}</span>` : ''}</div>`).join('')}</div>` : ''}`;
     }
+    const prepSec = () => lowLv(level) ? 60 : 30; // 低程度準備時間給 60 秒
     function renderTask() {
         clearInterval(timerId);
         $('task').innerHTML = topicHtml(topic) + `
-            <div class="timer" id="tm">0:30<small id="tmNote">準備時間，想一下要講的重點</small></div>
+            <div class="timer" id="tm">${fmt(prepSec())}<small id="tmNote">準備時間，想一下要講的重點${(topic.starters || []).length ? '，可以先看「開口可以這樣說」' : ''}</small></div>
             <div class="bar"><div id="tmBar"></div></div>
             <div class="center" id="ctl"><button class="btn btn-primary" id="recBtn">開始錄音</button><button class="btn" id="newBtn">換一題</button></div>
             <div class="err" id="taskErr" hidden></div>`;
-        let prep = 30;
+        const P = prepSec(); let prep = P;
         timerId = setInterval(() => {
             prep--;
             if (!$('tm')) return clearInterval(timerId);
             $('tm').firstChild.nodeValue = fmt(Math.max(0, prep));
-            $('tmBar').style.width = ((30 - prep) / 30 * 100) + '%';
+            $('tmBar').style.width = ((P - prep) / P * 100) + '%';
             if (prep <= 0) { clearInterval(timerId); $('tmNote').textContent = '準備時間到了，可以開始錄音'; }
         }, 1000);
         $('recBtn').onclick = startRec;
