@@ -24,6 +24,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             echo json_encode(['success' => true]);
             exit;
         }
+        // 每項工作分開設定：值是 smart／fast／自訂模型名稱，空的就用預設分級
+        if ($action === 'save_tasks') {
+            if (!$ready) throw new Exception('請先在 phpMyAdmin 執行 migrations/2026-12-06_add_app_settings.sql。');
+            $sets = json_decode((string)($_POST['tasks'] ?? '{}'), true) ?: [];
+            foreach (AI_TASKS as $tasks) foreach ($tasks as $method => [$label, $def]) {
+                $v = trim((string)($sets[$method] ?? ''));
+                if ($v === $def) $v = '';
+                if ($v !== '' && $v !== 'smart' && $v !== 'fast' && !aiModelValid($v)) throw new Exception("「{$label}」的模型名稱看起來不對：{$v}");
+                aiSettingSet($pdo, 'task_' . $method, $v === '' ? null : $v);
+                if ($v === '' || $v === 'smart' || $v === 'fast') aiSettingSet($pdo, 'warn_task_' . $method, null);
+            }
+            echo json_encode(['success' => true]);
+            exit;
+        }
         if ($action === 'test') {
             $tier = isset(AI_MODEL_DEFAULTS[$_POST['tier'] ?? '']) ? $_POST['tier'] : 'smart';
             $r = (new AiService($config))->ping($tier);
@@ -61,6 +75,9 @@ $cur = aiModels($config, $pdo);
 $srcName = ['db' => '這個頁面的設定', 'config' => 'config.php', 'default' => '內建預設'];
 $warn = ['smart' => aiSettingGet($pdo, 'warn_smart'), 'fast' => aiSettingGet($pdo, 'warn_fast')];
 $legacy = $config['GEMINI_MODEL'] ?? '';
+$taskSet = aiTaskOverrides($pdo);
+$taskWarn = [];
+if ($ready) foreach ($pdo->query("SELECT k, v FROM app_settings WHERE k LIKE 'warn\\_task\\_%'") as $r) $taskWarn[substr($r['k'], 10)] = $r['v'];
 ?>
 <!DOCTYPE html>
 <html lang="zh-TW">
@@ -90,6 +107,12 @@ $legacy = $config['GEMINI_MODEL'] ?? '';
         td { padding: 6px 4px; border-top: 1px solid var(--border-color); vertical-align: top; }
         td code { font-size: 0.85rem; }
         .pick { white-space: nowrap; }
+        .tgroup { font-weight: 700; font-size: 0.9rem; margin: 14px 0 4px; color: var(--primary-color); }
+        .task { display: grid; grid-template-columns: 1fr minmax(220px, 300px); gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid var(--border-color); font-size: 0.9rem; }
+        .task select, .task input { width: 100%; box-sizing: border-box; padding: 5px 7px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--light-bg-1); color: var(--text-main); font-family: inherit; font-size: 0.85rem; }
+        .task input { margin-top: 4px; }
+        .changed { font-size: 0.72rem; border: 1px solid #ffc400; color: #ffc400; border-radius: 999px; padding: 0 6px; }
+        @media (max-width: 560px) { .task { grid-template-columns: 1fr; } }
         .pick .btn { padding: 3px 8px; font-size: 0.78rem; }
     </style>
 </head>
@@ -97,7 +120,7 @@ $legacy = $config['GEMINI_MODEL'] ?? '';
 <?php include 'nav.php'; ?>
 <div class="wrap">
     <h1>AI 模型</h1>
-    <div class="sub">出題、評分、聽錄音、改錯、解析用「出題與評分」的模型；標級數、分類動詞、標單字這類簡單工作用「簡單工作」的模型，比較便宜也比較快。Google 換新模型或下架舊模型時，在這裡換掉就好；設定的模型下架時會自動改用內建預設，並在這裡顯示警告。</div>
+    <div class="sub">模型分兩級：「出題與評分」給需要判斷品質的工作，「簡單工作」給標級數、分類這類工作，比較便宜也比較快。每一項工作預設用哪一級列在下面，也可以一項一項分開改。Google 換新模型或下架舊模型時，在這裡換掉就好；設定的模型下架時會自動改用內建預設，並在這裡顯示警告。</div>
 
     <?php if (!$ready): ?>
         <div class="card warn">要在這頁存設定，請先在 phpMyAdmin 執行 <code>migrations/2026-12-06_add_app_settings.sql</code>。還沒執行時照 config.php 或內建預設。</div>
@@ -123,6 +146,32 @@ $legacy = $config['GEMINI_MODEL'] ?? '';
     </div>
 
     <div class="card">
+        <h2>每一項工作用哪個模型</h2>
+        <div class="muted" style="margin-bottom: 8px;">預設依工作難度分到兩級。想讓某一項用別的，就在這裡改：選另一級，或選「指定模型」填一個模型名稱（例如只讓「一段話評分」用更強的模型）。改完按最下面的儲存。</div>
+        <?php foreach (AI_TASKS as $group => $tasks): ?>
+            <div class="tgroup"><?= $h($group) ?></div>
+            <?php foreach ($tasks as $method => [$label, $def]):
+                $v = $taskSet[$method] ?? '';
+                $mode = $v === '' ? $def : (($v === 'smart' || $v === 'fast') ? $v : 'custom'); ?>
+                <div class="task" data-method="<?= $h($method) ?>" data-def="<?= $def ?>">
+                    <div class="tl"><?= $h($label) ?><?php if ($mode !== $def): ?> <span class="changed">已改</span><?php endif; ?>
+                        <?php if (!empty($taskWarn[$method])): ?><div class="warn"><?= $h($taskWarn[$method]) ?></div><?php endif; ?></div>
+                    <div class="tc">
+                        <select class="tsel">
+                            <?php foreach (AI_MODEL_TIERS as $tier => $tname): ?>
+                                <option value="<?= $tier ?>" <?= $mode === $tier ? 'selected' : '' ?>><?= $h($tname) ?>（<?= $h($cur[$tier][0]) ?>）<?= $tier === $def ? '・預設' : '' ?></option>
+                            <?php endforeach; ?>
+                            <option value="custom" <?= $mode === 'custom' ? 'selected' : '' ?>>指定模型</option>
+                        </select>
+                        <input type="text" class="tcustom" placeholder="模型名稱，例如 gemini-4-carbon" value="<?= $mode === 'custom' ? $h($v) : '' ?>" <?= $mode === 'custom' ? '' : 'hidden' ?>>
+                    </div>
+                </div>
+            <?php endforeach; ?>
+        <?php endforeach; ?>
+        <div style="margin-top: 12px;"><button class="btn btn-primary" id="saveTasks" <?= $ready ? '' : 'disabled' ?>>儲存每項工作的設定</button> <button class="btn" id="resetTasks" type="button">全部改回預設</button> <span id="taskMsg" class="muted"></span></div>
+    </div>
+
+    <div class="card">
         <h2>你的金鑰目前能用的模型</h2>
         <div class="muted" id="listNote">載入中…</div>
         <table id="list"></table>
@@ -144,6 +193,23 @@ document.querySelectorAll('[data-test]').forEach(b => b.onclick = async () => {
     catch (e) { out.className = 'err'; out.textContent = e.message.slice(0, 300); }
     b.disabled = false;
 });
+document.querySelectorAll('.task .tsel').forEach(sel => sel.onchange = () => {
+    const inp = sel.parentNode.querySelector('.tcustom');
+    inp.hidden = sel.value !== 'custom';
+    if (!inp.hidden) inp.focus();
+});
+$('resetTasks').onclick = () => document.querySelectorAll('.task').forEach(t => { t.querySelector('.tsel').value = t.dataset.def; t.querySelector('.tcustom').hidden = true; });
+$('saveTasks').onclick = async () => {
+    const tasks = {};
+    for (const t of document.querySelectorAll('.task')) {
+        const v = t.querySelector('.tsel').value;
+        tasks[t.dataset.method] = v === 'custom' ? t.querySelector('.tcustom').value.trim() : v;
+        if (v === 'custom' && !tasks[t.dataset.method]) { $('taskMsg').textContent = '選了「指定模型」的請填模型名稱。'; t.querySelector('.tcustom').focus(); return; }
+    }
+    $('taskMsg').textContent = '儲存中…';
+    try { await post({ action: 'save_tasks', tasks: JSON.stringify(tasks) }); location.reload(); }
+    catch (e) { $('taskMsg').textContent = e.message; }
+};
 $('saveBtn').onclick = async () => {
     $('saveMsg').textContent = '儲存中…';
     try { await post({ action: 'save', smart: $('in-smart').value.trim(), fast: $('in-fast').value.trim() }); location.reload(); }

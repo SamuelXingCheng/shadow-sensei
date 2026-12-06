@@ -13,8 +13,72 @@
 const AI_MODEL_DEFAULTS = ['smart' => 'gemini-3.8-flash', 'fast' => 'gemini-3.5-flash-lite'];
 const AI_MODEL_TIERS = ['smart' => '出題與評分', 'fast' => '簡單工作'];
 
-// 用輕量模型的方法（其餘都用 smart）
-const AI_FAST_METHODS = ['tagGrammarLevels', 'tagSentenceVocab', 'classifyVerbForms'];
+// 每一項 AI 工作（AiService 的方法）：分類、名稱、預設分級。models.php 可以每一項分開改成另一級或指定模型。
+const AI_TASKS = [
+    '口說與輸出' => [
+        'judgeOutput'             => ['輸出模式：錄音／打字判斷說得對不對', 'smart'],
+        'generateOutputVariants'  => ['輸出模式：換情境出新題', 'smart'],
+        'generateSpeechTopic'     => ['一段話：出題', 'smart'],
+        'evaluateSpeech'          => ['一段話：聽錄音評分與修正', 'smart'],
+    ],
+    '聽解與 FSI' => [
+        'generateListeningSet'      => ['聽解：出一組題目', 'smart'],
+        'generateListeningVariants' => ['聽解：錯題變化題', 'smart'],
+        'generateFsiChains'         => ['FSI：連續變換出題', 'smart'],
+        'generateFsiFocus'          => ['FSI：單一變換出題', 'smart'],
+        'upgradeToFsiDrill'         => ['FSI：舊句子轉成變換題', 'smart'],
+    ],
+    '造句與課本' => [
+        'analyzeSentence'            => ['內容解析台：解析句子並造練習句', 'smart'],
+        'generateRecommendation'     => ['內容解析台：推薦練習句', 'smart'],
+        'compressVocabIntoSentences' => ['單字造句（把單字編進句子）', 'smart'],
+        'generateFromTextbookPages'  => ['依課本頁和句型造句（補句）', 'smart'],
+        'scanTextbookPages'          => ['掃描課本照片', 'smart'],
+        'extractTextbookLibrary'     => ['課本資料庫：照片擷取單字和句型', 'smart'],
+        'extractTextFromImage'       => ['照片文字辨識', 'smart'],
+        'generateSyllabus'           => ['AI 課本：排課表', 'smart'],
+        'generateLessonLibrary'      => ['AI 課本：產生每課單字和句型', 'smart'],
+        'extractLibraryFromText'     => ['AI 課本：從貼上的材料擷取', 'smart'],
+    ],
+    '句庫整理' => [
+        'evaluateLessonSentences' => ['句子管理：AI 評估這一課', 'smart'],
+        'evaluateWholeLibrary'    => ['句子管理：AI 評估整個句庫', 'smart'],
+        'fixSentence'             => ['句子管理：AI 修改句子', 'smart'],
+        'tagGrammarLevels'        => ['標單字和句型的級數', 'fast'],
+        'tagSentenceVocab'        => ['句庫健檢：標句子用到哪些單字', 'fast'],
+        'classifyVerbForms'       => ['句子管理：依動詞變化形分類', 'fast'],
+    ],
+    '解析與分析' => [
+        'generateGrammarAnalysis'         => ['複習時的「深度解析」', 'smart'],
+        'extractAndParseArticleImage'     => ['書籍閱讀：拍照解析文章', 'smart'],
+        'extractAndParseArticleText'      => ['書籍閱讀：解析貼上的文章', 'smart'],
+        'generateArticleSentenceAnalysis' => ['書籍閱讀：句子解析', 'smart'],
+        'diagnoseWeakness'                => ['弱點分析：AI 診斷', 'smart'],
+    ],
+    '模擬考出題' => [
+        'generateMockGrammarQuestions'          => ['文法題', 'smart'],
+        'generateMockReadingQuestions'          => ['閱讀題', 'smart'],
+        'generateMockKanjiQuestions'            => ['漢字題', 'smart'],
+        'generateMockPictureQuestions'          => ['看圖題', 'smart'],
+        'generateMockListeningResponse'         => ['聽力：即時回應', 'smart'],
+        'generateMockListeningConversation'     => ['聽力：會話', 'smart'],
+        'generateMockListeningReadingQuestions' => ['聽讀題', 'smart'],
+    ],
+];
+
+// 某項工作預設的分級（沒列在表上的一律 smart）
+function aiTaskDefault($method) {
+    foreach (AI_TASKS as $tasks) if (isset($tasks[$method])) return $tasks[$method][1];
+    return 'smart';
+}
+
+// 每項工作的個別設定：['方法' => 'smart' | 'fast' | 模型名稱]
+function aiTaskOverrides(?PDO $pdo) {
+    if (!aiSettingsReady($pdo)) return [];
+    $out = [];
+    foreach ($pdo->query("SELECT k, v FROM app_settings WHERE k LIKE 'task\\_%'") as $r) $out[substr($r['k'], 5)] = $r['v'];
+    return $out;
+}
 
 // 已下架、會被 Google 自動轉走的舊模型，config.php 裡寫的是這些就不用
 function aiModelRetired($m) {
