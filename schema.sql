@@ -838,3 +838,15 @@ CREATE TABLE IF NOT EXISTS `speech_logs` (
   PRIMARY KEY (`id`),
   KEY `user_lang` (`user_id`, `target_lang`, `created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+--
+-- 資料表結構 `app_settings`（2026-12-06 新增，見 migrations/2026-12-06_add_app_settings.sql）
+--
+
+CREATE TABLE IF NOT EXISTS `app_settings` (
+  `k` varchar(64) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '設定名稱，例如 model_smart、model_fast、warn_smart',
+  `v` text COLLATE utf8mb4_unicode_ci COMMENT '設定值',
+  `updated_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`k`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

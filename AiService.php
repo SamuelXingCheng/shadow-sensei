@@ -1,14 +1,31 @@
 <?php
 // AiService.php
+require_once __DIR__ . '/ai_models.php';
 
 class AiService {
     private $apiKey;
-    private $model;
+    private $model;      // smart 模型（直接呼叫 API 的舊方法也用這個）
+    private $models;     // ['smart' => 模型, 'fast' => 模型]
+    private $pdo;
+    private $forceTier = null;
 
-    // 建構子：初始化時讀取設定檔
+    // 建構子：初始化時讀取設定檔；模型分級見 ai_models.php
     public function __construct($config) {
         $this->apiKey = $config['GEMINI_API_KEY'] ?? '';
-        $this->model = $config['GEMINI_MODEL'] ?? 'gemini-2.5-flash';
+        $this->pdo = (isset($GLOBALS['pdo']) && $GLOBALS['pdo'] instanceof PDO) ? $GLOBALS['pdo'] : null;
+        $m = aiModels((array)$config, $this->pdo);
+        $this->models = ['smart' => $m['smart'][0], 'fast' => $m['fast'][0]];
+        $this->model = $this->models['smart'];
+    }
+
+    // models.php 的「測試」：用指定分級送一個很小的請求
+    public function ping($tier) {
+        $this->forceTier = isset($this->models[$tier]) ? $tier : 'smart';
+        try {
+            $t0 = microtime(true);
+            $res = $this->callGeminiApi('只回傳 JSON：{"ok": true, "word": "日本語の「ありがとう」を英語で一語で"}');
+            return ['model' => $this->models[$this->forceTier], 'ms' => (int)round((microtime(true) - $t0) * 1000), 'reply' => $res];
+        } finally { $this->forceTier = null; }
     }
 
     /**
@@ -1727,7 +1744,11 @@ PROMPT;
     }
 
     private function callGeminiApi($prompt, $extraParts = []) {
-        $url = "https://generativelanguage.googleapis.com/v1beta/models/{$this->model}:generateContent?key=" . $this->apiKey;
+        // 依呼叫的方法選模型：簡單工作用 fast，其他用 smart
+        $caller = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 2)[1]['function'] ?? '';
+        $tier = $this->forceTier ?? (in_array($caller, AI_FAST_METHODS, true) ? 'fast' : 'smart');
+        $model = $this->models[$tier];
+        $url = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key=" . $this->apiKey;
         // $extraParts 可附加圖片等內容 (例如 ["inlineData" => [...]])，排在文字提示之後
         $parts = array_merge([["text" => $prompt]], $extraParts);
         $data = [
@@ -1764,6 +1785,14 @@ PROMPT;
             if (!isset($responseData['candidates'][0]['content']['parts'][0]['text'])) {
                 // 伺服器忙碌（429/5xx）就稍等再試，其他錯誤直接回報
                 if (in_array($httpCode, [429, 500, 502, 503, 504], true) && $attempt < 3) { sleep(2 * $attempt); continue; }
+                // 模型下架或名稱打錯（404）：改用內建預設再試，並記下警告給 models.php 顯示
+                if ($httpCode === 404 && $model !== AI_MODEL_DEFAULTS[$tier] && $attempt < 3) {
+                    aiSettingSet($this->pdo, 'warn_' . $tier, date('Y-m-d H:i') . " {$model} 呼叫失敗（HTTP 404），已暫時改用 " . AI_MODEL_DEFAULTS[$tier]);
+                    $model = $this->models[$tier] = AI_MODEL_DEFAULTS[$tier];
+                    if ($tier === 'smart') $this->model = $model;
+                    $url = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key=" . $this->apiKey;
+                    continue;
+                }
                 throw new Exception("API 呼叫失敗 (HTTP {$httpCode})。伺服器回應：" . $response);
             }
 
