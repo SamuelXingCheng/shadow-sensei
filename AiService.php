@@ -8,6 +8,7 @@ class AiService {
     private $models;     // ['smart' => 模型, 'fast' => 模型]
     private $pdo;
     private $forceTier = null;
+    private $taskSet = [];  // models.php 每項工作的個別設定
 
     // 建構子：初始化時讀取設定檔；模型分級見 ai_models.php
     public function __construct($config) {
@@ -16,6 +17,16 @@ class AiService {
         $m = aiModels((array)$config, $this->pdo);
         $this->models = ['smart' => $m['smart'][0], 'fast' => $m['fast'][0]];
         $this->model = $this->models['smart'];
+        try { $this->taskSet = aiTaskOverrides($this->pdo); } catch (Exception $e) { $this->taskSet = []; }
+    }
+
+    // 這項工作用哪一級、哪個模型：個別設定 → 預設分級
+    private function taskModel($method) {
+        $set = $this->taskSet[$method] ?? '';
+        if ($set === 'smart' || $set === 'fast') return [$set, $this->models[$set]];
+        if ($set !== '' && aiModelValid($set)) return ['custom', $set];
+        $tier = aiTaskDefault($method);
+        return [$tier, $this->models[$tier]];
     }
 
     // models.php 的「測試」：用指定分級送一個很小的請求
@@ -456,7 +467,7 @@ PROMPT;
 5. 絕對不可使用任何表情符號 (Emojis)。
 PROMPT;
 
-        $url = "https://generativelanguage.googleapis.com/v1beta/models/{$this->model}:generateContent?key=" . $this->apiKey;
+        $url = "https://generativelanguage.googleapis.com/v1beta/models/" . $this->taskModel(__FUNCTION__)[1] . ":generateContent?key=" . $this->apiKey;
         $data = [
             "contents" => [
                 [
@@ -534,7 +545,7 @@ PROMPT;
 ]
 PROMPT;
 
-        $url = "https://generativelanguage.googleapis.com/v1beta/models/{$this->model}:generateContent?key=" . $this->apiKey;
+        $url = "https://generativelanguage.googleapis.com/v1beta/models/" . $this->taskModel(__FUNCTION__)[1] . ":generateContent?key=" . $this->apiKey;
         $data = [
             "contents" => [["parts" => [["text" => $prompt], ["inlineData" => ["mimeType" => $mimeType, "data" => $base64Image]]]]],
             "generationConfig" => ["temperature" => 0.2, "responseMimeType" => "application/json"]
@@ -600,7 +611,7 @@ PROMPT;
 ]
 PROMPT;
 
-        $url = "https://generativelanguage.googleapis.com/v1beta/models/{$this->model}:generateContent?key=" . $this->apiKey;
+        $url = "https://generativelanguage.googleapis.com/v1beta/models/" . $this->taskModel(__FUNCTION__)[1] . ":generateContent?key=" . $this->apiKey;
         $data = [
             "contents" => [["parts" => [["text" => $prompt]]]],
             "generationConfig" => ["temperature" => 0.2, "responseMimeType" => "application/json"]
@@ -1746,8 +1757,9 @@ PROMPT;
     private function callGeminiApi($prompt, $extraParts = []) {
         // 依呼叫的方法選模型：簡單工作用 fast，其他用 smart
         $caller = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 2)[1]['function'] ?? '';
-        $tier = $this->forceTier ?? (in_array($caller, AI_FAST_METHODS, true) ? 'fast' : 'smart');
-        $model = $this->models[$tier];
+        if ($this->forceTier) { $tier = $this->forceTier; $model = $this->models[$tier]; }
+        else { [$tier, $model] = $this->taskModel($caller); }
+        $fallback = AI_MODEL_DEFAULTS[$tier === 'custom' ? aiTaskDefault($caller) : $tier];
         $url = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key=" . $this->apiKey;
         // $extraParts 可附加圖片等內容 (例如 ["inlineData" => [...]])，排在文字提示之後
         $parts = array_merge([["text" => $prompt]], $extraParts);
@@ -1786,10 +1798,11 @@ PROMPT;
                 // 伺服器忙碌（429/5xx）就稍等再試，其他錯誤直接回報
                 if (in_array($httpCode, [429, 500, 502, 503, 504], true) && $attempt < 3) { sleep(2 * $attempt); continue; }
                 // 模型下架或名稱打錯（404）：改用內建預設再試，並記下警告給 models.php 顯示
-                if ($httpCode === 404 && $model !== AI_MODEL_DEFAULTS[$tier] && $attempt < 3) {
-                    aiSettingSet($this->pdo, 'warn_' . $tier, date('Y-m-d H:i') . " {$model} 呼叫失敗（HTTP 404），已暫時改用 " . AI_MODEL_DEFAULTS[$tier]);
-                    $model = $this->models[$tier] = AI_MODEL_DEFAULTS[$tier];
-                    if ($tier === 'smart') $this->model = $model;
+                if ($httpCode === 404 && $model !== $fallback && $attempt < 3) {
+                    $wk = $tier === 'custom' ? 'warn_task_' . $caller : 'warn_' . $tier;
+                    aiSettingSet($this->pdo, $wk, date('Y-m-d H:i') . " {$model} 呼叫失敗（HTTP 404），已暫時改用 {$fallback}");
+                    $model = $fallback;
+                    if ($tier !== 'custom') { $this->models[$tier] = $model; if ($tier === 'smart') $this->model = $model; }
                     $url = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key=" . $this->apiKey;
                     continue;
                 }
