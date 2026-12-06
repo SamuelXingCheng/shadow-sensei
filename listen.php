@@ -93,9 +93,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $correct = $chosen === (int)$q['answer'] ? 1 : 0;
             $comp = (int)($_POST['comprehension'] ?? 0);
             $comp = $comp >= 1 && $comp <= 3 ? $comp : null;
-            if (anColumnExists($pdo, 'listening_logs', 'comprehension'))
+            // 欄位分開檢查：有人只加了 comprehension、還沒有 audio_sec 時也能作答
+            if (anColumnExists($pdo, 'listening_logs', 'comprehension') && anColumnExists($pdo, 'listening_logs', 'audio_sec'))
                 $pdo->prepare("INSERT IGNORE INTO listening_logs (user_id, item_id, target_lang, type, skill, level, chosen, is_correct, plays, comprehension, audio_sec, is_variant) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
                     ->execute([$uid, $id, $lang, $item['type'], $item['skill'], $item['level'], $chosen, $correct, $plays, $comp, max(0, min(3000, (int)($_POST['audio_sec'] ?? 0))), $item['variant_of'] !== null ? 1 : 0]);
+            elseif (anColumnExists($pdo, 'listening_logs', 'comprehension'))
+                $pdo->prepare("INSERT IGNORE INTO listening_logs (user_id, item_id, target_lang, type, skill, level, chosen, is_correct, plays, comprehension, is_variant) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
+                    ->execute([$uid, $id, $lang, $item['type'], $item['skill'], $item['level'], $chosen, $correct, $plays, $comp, $item['variant_of'] !== null ? 1 : 0]);
             else
                 $pdo->prepare("INSERT IGNORE INTO listening_logs (user_id, item_id, target_lang, type, skill, level, chosen, is_correct, plays, is_variant) VALUES (?,?,?,?,?,?,?,?,?,?)")
                     ->execute([$uid, $id, $lang, $item['type'], $item['skill'], $item['level'], $chosen, $correct, $plays, $item['variant_of'] !== null ? 1 : 0]);

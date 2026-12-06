@@ -26,6 +26,7 @@ $navLinks = [
     'audio_manager.php' => '句子管理',
     'textbook.php'      => '課本資料庫',
     'mock_test.php'     => '模擬考',
+    'models.php'        => 'AI 模型',
 ];
 // 編輯模擬考時，導航列仍標在「模擬考」
 $navActive = ['mock_editor.php' => 'mock_test.php', 'library_check.php' => 'textbook.php', 'listen.php' => 'review.php', 'listen_sentences.php' => 'review.php', 'fsi.php' => 'review.php', 'speech.php' => 'review.php', 'textbook_ai.php' => 'textbook.php'][$navCurrent] ?? $navCurrent;

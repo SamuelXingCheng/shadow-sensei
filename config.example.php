@@ -13,7 +13,11 @@ return [
 
     // ----- Google Gemini（AiService.php、gemini_test.php 讀取）-----
     'GEMINI_API_KEY' => 'your_gemini_api_key',
-    'GEMINI_MODEL'   => 'gemini-2.5-flash',  // 省略時 AiService 預設也是這個
+    // 模型分級（見 ai_models.php）：出題、評分用 SMART，標級數、分類這類簡單工作用 FAST。
+    // 也可以在網站的「AI 模型」頁（models.php）直接選，頁面上的設定優先。都沒寫就用內建預設。
+    'GEMINI_MODEL_SMART' => 'gemini-3.8-flash',
+    'GEMINI_MODEL_FAST'  => 'gemini-3.5-flash-lite',
+    // 舊的 GEMINI_MODEL 仍可用（當成 SMART），但 gemini-2.5-flash 已在 2026-12-01 下架，會被忽略。
 ];
 
 // 注意：Google Text-to-Speech 的金鑰不在這裡，
