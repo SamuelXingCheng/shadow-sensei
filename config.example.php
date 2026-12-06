@@ -18,6 +18,12 @@ return [
     'GEMINI_MODEL_SMART' => 'gemini-3.8-flash',
     'GEMINI_MODEL_FAST'  => 'gemini-3.5-flash-lite',
     // 舊的 GEMINI_MODEL 仍可用（當成 SMART），但 gemini-2.5-flash 已在 2026-12-01 下架，會被忽略。
+
+    // 登入密碼：只有這兩個人能用網站。值放 password_hash 產生的雜湊（打開 login.php 就能產生），沒設定的話誰都進不來。
+    'LOGIN_PASSWORDS' => [
+        1 => '$2y$10$...信呈的雜湊...',
+        2 => '$2y$10$...倚恩的雜湊...',
+    ],
 ];
 
 // 注意：Google Text-to-Speech 的金鑰不在這裡，
