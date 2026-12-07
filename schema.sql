@@ -255,7 +255,7 @@ CREATE TABLE `study_logs` (
   `id` int NOT NULL,
   `user_id` int NOT NULL DEFAULT '1',
   `target_lang` varchar(10) NOT NULL,
-  `study_mode` enum('listening','speaking','output','fsi','drill','class','speech') NOT NULL DEFAULT 'listening' COMMENT 'drill=主題特訓 (2026-12-03 新增), class=學校上課, speech=一段話口說 (2026-12-05 新增)',
+  `study_mode` enum('listening','speaking','output','fsi','drill','class','speech','vocab') NOT NULL DEFAULT 'listening' COMMENT 'drill=主題特訓 (2026-12-03 新增), class=學校上課, speech=一段話口說 (2026-12-05 新增), vocab=刷單字 (2026-12-07 新增)',
   `duration_sec` int NOT NULL DEFAULT '0',
   `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
@@ -849,4 +849,49 @@ CREATE TABLE IF NOT EXISTS `app_settings` (
   `v` text COLLATE utf8mb4_unicode_ci COMMENT '設定值',
   `updated_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`k`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+--
+-- 刷單字模式（2026-12-07 新增，見 migrations/2026-12-07_add_vocab_cards.sql）
+--
+
+CREATE TABLE IF NOT EXISTS `vocab_cards` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `user_id` int NOT NULL COMMENT '使用者 ID (1=信呈, 2=倚恩)',
+  `target_lang` varchar(10) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'ja',
+  `word` varchar(100) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '單字（照課本或原文的寫法）',
+  `reading` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '假名讀音',
+  `meaning` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '中文意思',
+  `source` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'lesson' COMMENT 'lesson=課本單字, marked=複習時標不熟, listening=聽解不懂, speech=一段話想講但不會',
+  `lesson_vocab_id` int DEFAULT NULL COMMENT '對應的課本單字 (lesson_vocab.id)',
+  `weak_count` int NOT NULL DEFAULT '0' COMMENT '在其他練習被標成不熟的次數',
+  `ex_html` text COLLATE utf8mb4_unicode_ci COMMENT '例句（日文標假名）',
+  `ex_plain` varchar(500) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '例句純文字',
+  `ex_tw` varchar(500) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '例句中文',
+  `ex_source` varchar(20) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT 'library=句庫, context=原本出現的句子, ai=刷單字時生成',
+  `ease_factor` float NOT NULL DEFAULT '2.5',
+  `interval_days` int NOT NULL DEFAULT '0',
+  `repetitions` int NOT NULL DEFAULT '0',
+  `lapses` int NOT NULL DEFAULT '0' COMMENT '按「困難」的次數',
+  `next_review_time` datetime DEFAULT NULL COMMENT 'NULL = 還沒練過的新單字',
+  `introduced_at` datetime DEFAULT NULL COMMENT '第一次練的時間（算每天新單字上限）',
+  `last_reviewed_at` datetime DEFAULT NULL,
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `user_lang_word` (`user_id`, `target_lang`, `word`),
+  KEY `due` (`user_id`, `target_lang`, `next_review_time`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `vocab_logs` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `user_id` int NOT NULL,
+  `card_id` int NOT NULL COMMENT '關聯至 vocab_cards',
+  `score` tinyint NOT NULL COMMENT '1 困難 2 勉強 3 流利 4 太簡單',
+  `stage` tinyint NOT NULL DEFAULT '0' COMMENT '評分時翻到哪：0 只看單字 1 看了例句 2 看了中文',
+  `is_relearn` tinyint(1) NOT NULL DEFAULT '0' COMMENT '同一輪重考',
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `user_card` (`user_id`, `card_id`),
+  CONSTRAINT `vocab_logs_ibfk_1` FOREIGN KEY (`card_id`) REFERENCES `vocab_cards` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -39,6 +39,7 @@ const AI_TASKS = [
         'generateSyllabus'           => ['AI 課本：排課表', 'smart'],
         'generateLessonLibrary'      => ['AI 課本：產生每課單字和句型', 'smart'],
         'extractLibraryFromText'     => ['AI 課本：從貼上的材料擷取', 'smart'],
+        'generateVocabExamples'      => ['刷單字：沒有例句時造例句', 'smart'],
     ],
     '句庫整理' => [
         'evaluateLessonSentences' => ['句子管理：AI 評估這一課', 'smart'],

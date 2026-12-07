@@ -424,7 +424,7 @@
                     <span>今日累計學習時數</span>
                     <span style="color: var(--btn-hard); font-weight: 800; font-size: 1.1rem;"><?= $todayTotalTimeDisplay ?? '00:00:00' ?></span>
                 </div>
-                <?php $tmNames = ['listening' => '聽力', 'speaking' => '口說', 'output' => '輸出', 'fsi' => 'FSI', 'drill' => '特訓', 'speech' => '一段話', 'class' => '上課']; $tmBy = $todayByMode ?? []; ?>
+                <?php $tmNames = ['listening' => '聽力', 'speaking' => '口說', 'output' => '輸出', 'fsi' => 'FSI', 'drill' => '特訓', 'speech' => '一段話', 'vocab' => '單字', 'class' => '上課']; $tmBy = $todayByMode ?? []; ?>
                 <div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 4px;">
                     <?= implode('・', array_map(fn($k) => $tmNames[$k] . ' ' . round(($tmBy[$k] ?? 0) / 60) . ' 分', array_keys($tmNames))) ?>
                     <a href="#" onclick="document.getElementById('tm-edit').hidden = !document.getElementById('tm-edit').hidden; return false;" style="color: var(--primary-color); margin-left: 6px;">修改</a>
@@ -527,6 +527,7 @@
                 <a href="?<?= http_build_query(array_merge($queryParams ?? [], ['mode' => 'output'])) ?>" class="mode-btn <?= $currentMode === 'output' ? 'active' : '' ?>" style="<?= $currentMode === 'output' ? '' : 'color: var(--danger-color);' ?>">輸出</a>
                 <a href="fsi.php" class="mode-btn" style="color: var(--btn-hard);" title="一個母句連續變換 5 次，記錄秒數">FSI</a>
                 <a href="speech.php" class="mode-btn" title="給題目講 1–2 分鐘，錄音直接給 AI 依 CEFR 評分">一段話</a>
+                <a href="vocab.php" class="mode-btn" title="刷單字：先看單字，點一下看例句，再點一下看中文；不熟的單字優先">單字</a>
             </div>
             
             <details style="background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 6px; overflow: hidden; box-shadow: 0 1px 2px rgba(0,0,0,0.03);">
