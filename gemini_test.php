@@ -1,5 +1,5 @@
 <?php
-$config = require_once __DIR__ . '/config.php';
+require_once __DIR__ . '/db.php'; // 要登入才能用
 $geminiApiKey = $config['GEMINI_API_KEY'] ?? '';
 // 讀取模型設定，若未設定則預設使用 gemini-1.5-flash
 $geminiModel = $config['GEMINI_MODEL'] ?? 'gemini-1.5-flash';

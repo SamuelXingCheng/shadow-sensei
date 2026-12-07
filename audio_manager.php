@@ -61,7 +61,8 @@ if ($action === 'edit') {
         if (!$row || $jp === '') throw new Exception('找不到這句，或日文是空的');
         $html = ($jp === trim($row['jp_plain'])) ? $row['jp_html'] : htmlspecialchars($jp, ENT_QUOTES, 'UTF-8');
         $pdo->prepare("UPDATE sentences SET jp_plain = ?, jp_html = ?, tw_translation = ? WHERE id = ?")->execute([$jp, $html, $tw, $id]);
-        echo json_encode(['success' => true, 'jp_html' => $html, 'tw' => $tw, 'ruby_lost' => $html !== $row['jp_html']], JSON_UNESCAPED_UNICODE);
+        if ($jp !== trim($row['jp_plain'])) amSentenceChanged($pdo, $id);
+        echo json_encode(['success' => true, 'jp_html' => $html, 'tw' => $tw, 'ruby_lost' => $html !== $row['jp_html'], 'audio_missing' => amAudioMissing($pdo, $jp, $html)], JSON_UNESCAPED_UNICODE);
     } catch (Exception $e) {
         echo json_encode(['success' => false, 'error' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
     }
@@ -89,7 +90,8 @@ if ($action === 'ai_fix' || $action === 'apply_fix') {
             if ($plain === '') throw new Exception('日文是空的');
             if ($html === '') $html = htmlspecialchars($plain, ENT_QUOTES, 'UTF-8');
             $pdo->prepare("UPDATE sentences SET jp_plain = ?, jp_html = ?, tw_translation = ? WHERE id = ?")->execute([$plain, $html, $tw, $id]);
-            echo json_encode(['success' => true, 'jp_html' => $html, 'tw' => $tw], JSON_UNESCAPED_UNICODE);
+            if ($plain !== trim($row['jp_plain'])) amSentenceChanged($pdo, $id);
+            echo json_encode(['success' => true, 'jp_html' => $html, 'tw' => $tw, 'audio_missing' => amAudioMissing($pdo, $plain, $html)], JSON_UNESCAPED_UNICODE);
         }
     } catch (Exception $e) {
         echo json_encode(['success' => false, 'error' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
@@ -467,6 +469,36 @@ function getChunks($text, $lang) {
     }
 }
 
+// 一句要準備的音檔：整句，句子長的話再加上每一段。hash 跟 api.php 用同一套算法（日文有標假名時是 SSML）
+function amAudioPieces(PDO $pdo, $text, $html) {
+    require_once __DIR__ . '/tts_ruby.php';
+    $pieces = [];
+    $texts = [$text];
+    $chunks = getChunks($text, CURRENT_LANG);
+    if (count($chunks) > 1) $texts = array_merge($texts, $chunks);
+    foreach ($texts as $t) {
+        $pieces[] = ['text' => $t, 'html' => $html, 'hash' => ttsCacheKey($pdo, $t, TTS_LANG_CODE, $html, '', true)[1]];
+    }
+    return $pieces;
+}
+
+// 還沒生成的音檔（看快取表或實體檔案）
+function amAudioMissing(PDO $pdo, $text, $html) {
+    $out = [];
+    $st = $pdo->prepare("SELECT 1 FROM audio_cache WHERE text_hash = ?");
+    foreach (amAudioPieces($pdo, $text, $html) as $p) {
+        $st->execute([$p['hash']]);
+        if (!$st->fetchColumn() && !file_exists(__DIR__ . '/audio/' . $p['hash'] . '.mp3')) $out[] = ['text' => $p['text'], 'html' => $p['html']];
+    }
+    return $out;
+}
+
+// 句子內容改了：舊的換情境題（還沒看過的）和深度解析快取都是照舊句子做的，清掉讓它重新產生
+function amSentenceChanged(PDO $pdo, $id) {
+    try { $pdo->prepare("DELETE FROM output_variants WHERE sentence_id = ? AND seen_at IS NULL")->execute([$id]); } catch (PDOException $e) {}
+    try { $pdo->prepare("UPDATE sentences SET ai_grammar_analysis = NULL WHERE id = ?")->execute([$id]); } catch (PDOException $e) {}
+}
+
 // 8. 數據分析與狀態盤點
 $allUniqueTexts = [];
 $tableData = [];
@@ -479,26 +511,13 @@ foreach ($sentences as $s) {
     $isReady = true;
     $missingCount = 0;
 
-    $hash = md5($text . TTS_LANG_CODE);
-    if (!isset($cachedHashes[$hash])) {
-        $allUniqueTexts[$text] = true;
-        $isReady = false;
-        $missingCount++;
-    } else {
-        $localCacheCount++;
-    }
-
-    $chunks = getChunks($text, CURRENT_LANG);
-    if (count($chunks) > 1) {
-        foreach ($chunks as $chunk) {
-            $chunkHash = md5($chunk . TTS_LANG_CODE);
-            if (!isset($cachedHashes[$chunkHash])) {
-                $allUniqueTexts[$chunk] = true;
-                $isReady = false;
-                $missingCount++;
-            } else {
-                $localCacheCount++;
-            }
+    foreach (amAudioPieces($pdo, $text, (string)$s['jp_html']) as $piece) {
+        if (!isset($cachedHashes[$piece['hash']])) {
+            $allUniqueTexts[$piece['hash']] = ['text' => $piece['text'], 'html' => $piece['html']];
+            $isReady = false;
+            $missingCount++;
+        } else {
+            $localCacheCount++;
         }
     }
 
@@ -521,7 +540,7 @@ foreach ($sentences as $s) {
     ];
 }
 
-$missingTasks = array_keys($allUniqueTexts);
+$missingTasks = array_values($allUniqueTexts);
 $readyCount = count(array_filter($tableData, fn($t) => $t['is_ready']));
 $totalCount = count($tableData);
 // 語音狀態篩選（要先算過語音才知道）
@@ -807,14 +826,14 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
                         <div class="edit-box">
                             <textarea class="input-control e-jp" rows="2"><?= $h($row['jp_plain']) ?></textarea>
                             <input type="text" class="input-control e-tw" value="<?= $h($row['tw_translation']) ?>" placeholder="中文翻譯">
-                            <div class="edit-note"><?= CURRENT_LANG === 'en' ? '改了英文，語音要重新補。' : '只改中文不影響假名；改了日文會拿掉原本的假名標注，語音也要重新補。' ?></div>
+                            <div class="edit-note"><?= CURRENT_LANG === 'en' ? '改了英文，儲存後會自動生成新語音。' : '只改中文不影響假名；改了日文會拿掉原本的假名標注，儲存後會自動生成新語音。' ?></div>
                             <button type="button" class="btn btn-primary" onclick="saveEdit(this)">儲存</button>
                             <button type="button" class="btn btn-ghost" onclick="toggleEdit(this, false)">取消</button>
                         </div>
                         <div class="chips">
                             <?php if (!$filterLesson): ?><span class="chip lesson"><?= $h($lessonMap[$row['lesson_id']] ?? '未知課程') ?></span><?php endif; ?>
                             <span class="chip <?= $scoreClass ?>"><?= $scoreText ?></span>
-                            <?php if (!$row['is_ready']): ?><span class="chip bad">缺語音 <?= (int)$row['missing_count'] ?> 段</span><?php endif; ?>
+                            <?php if (!$row['is_ready']): ?><span class="chip bad audio-chip">缺語音 <?= (int)$row['missing_count'] ?> 段</span><?php endif; ?>
                             <?php if ($isDrill): ?><span class="chip lesson">舊 FSI 變形題：<?= $h($row['drill_cue']) ?></span><?php endif; ?>
                             <?php if ($hasFsi): ?><span class="chip">已做 FSI</span><?php endif; ?>
                             <?php foreach ($row['archived_modes'] as $am): ?>
@@ -959,10 +978,36 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
                 row.querySelector('.tw').innerText = data.tw;
                 row.dataset.search = (row.querySelector('.jp').innerText + ' ' + data.tw).toLowerCase();
                 row.classList.remove('editing');
+                refreshRowAudio(row, data.audio_missing);
             } catch (err) {
                 alert('儲存失敗：' + err.message);
             }
             btn.disabled = false;
+        }
+
+        // 句子改過後，馬上把新句子的語音生成好，「缺語音」標籤跟著更新
+        async function refreshRowAudio(row, missing) {
+            let chip = row.querySelector('.audio-chip');
+            if (!missing || !missing.length) { if (chip) chip.remove(); return; }
+            if (!chip) {
+                chip = document.createElement('span');
+                chip.className = 'chip bad audio-chip';
+                row.querySelector('.chips')?.appendChild(chip);
+            }
+            let left = missing.length;
+            chip.innerText = '生成語音中…';
+            for (const m of missing) {
+                const fd = new FormData();
+                fd.append('text', m.text);
+                fd.append('html', m.html || '');
+                fd.append('lang', '<?= TTS_LANG_CODE ?>');
+                try {
+                    const r = await (await fetch('api.php', { method: 'POST', body: fd })).json();
+                    if (r.success) left--;
+                } catch (e) {}
+            }
+            if (left === 0) chip.remove();
+            else chip.innerText = `缺語音 ${left} 段`;
         }
 
         function deleteSentence(id) {
@@ -1140,7 +1185,7 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
             addLog(`啟動批次作業，共計 ${tasks.length} 項缺漏任務。`);
 
             for (let i = 0; i < tasks.length; i++) {
-                const text = tasks[i];
+                const text = tasks[i].text;
                 const percent = Math.round(((i) / tasks.length) * 100);
                 
                 progressFill.style.width = percent + '%';
@@ -1150,6 +1195,7 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
                 try {
                     const formData = new FormData();
                     formData.append('text', text);
+                    formData.append('html', tasks[i].html || '');
                     formData.append('lang', '<?= TTS_LANG_CODE ?>');
 
                     const response = await fetch('api.php', { method: 'POST', body: formData });
@@ -1281,6 +1327,7 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
                 row.querySelector('.e-tw').value = data.tw;
                 row.dataset.search = (box.fix.jp_plain + ' ' + data.tw).toLowerCase();
                 box.remove();
+                refreshRowAudio(row, data.audio_missing);
                 // 改好了：標籤換成「已修改」，從建議清單拿掉
                 if (aiData && aiData.items[row.dataset.id]) {
                     aiData.items[row.dataset.id] = { ...aiData.items[row.dataset.id], verdict: 'keep', reason: '已依建議修改' };

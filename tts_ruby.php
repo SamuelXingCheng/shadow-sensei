@@ -147,3 +147,20 @@ function buildRubySsml($pdo, $text, $html = '') {
     // 沒有標讀音的句子：只套字典
     return $dict ? rubyHtmlToSsml(htmlspecialchars($text, ENT_QUOTES, 'UTF-8'), $text, $dict) : null;
 }
+
+// 實際送給 TTS 的內容和快取用的 hash（api.php 生成、句子管理檢查有沒有音檔都用這個，兩邊才對得上）
+// 日文有標假名時送 SSML，hash 也跟著 SSML 算，所以改了句子或讀音就會是新的音檔
+// $quick：句子本身沒標假名時不去資料庫找別句（句子管理一次檢查上千句用，結果幾乎都一樣）
+function ttsCacheKey($pdo, $text, $lang, $html = '', $voiceKey = '', $quick = false) {
+    $ttsText = $text;
+    if ($lang === 'ja-JP' && strpos($text, '<speak>') !== 0) {
+        if ($quick && strpos((string)$html, '<ruby') === false) {
+            $dict = ttsDict($pdo, 'ja');
+            $ssml = $dict ? rubyHtmlToSsml(htmlspecialchars($text, ENT_QUOTES, 'UTF-8'), $text, $dict) : null;
+        } else {
+            $ssml = buildRubySsml($pdo, $text, (string)$html);
+        }
+        if ($ssml !== null) $ttsText = $ssml;
+    }
+    return [$ttsText, md5($ttsText . $lang . $voiceKey)];
+}

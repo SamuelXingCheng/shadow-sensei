@@ -33,7 +33,7 @@ $navActive = ['mock_editor.php' => 'mock_test.php', 'library_check.php' => 'text
 
 // 切換語言時保留目前頁面的網址參數（例如選好的課程）
 $navQuery = $_GET;
-unset($navQuery['set_lang'], $navQuery['u']);
+unset($navQuery['set_lang']);
 $navLangUrl = fn($lang) => '?' . http_build_query(array_merge($navQuery, ['set_lang' => $lang]));
 ?>
 <nav class="site-nav">
@@ -43,9 +43,9 @@ $navLangUrl = fn($lang) => '?' . http_build_query(array_merge($navQuery, ['set_l
             <a href="<?= htmlspecialchars($navLangUrl('ja')) ?>" class="<?= CURRENT_LANG === 'ja' ? 'on' : '' ?>">日文</a>
             <a href="<?= htmlspecialchars($navLangUrl('en')) ?>" class="<?= CURRENT_LANG === 'en' ? 'on' : '' ?>">英文</a>
         </span>
-        <span class="seg user<?= CURRENT_USER_ID === 2 ? ' u2' : '' ?>" title="目前身分（紀錄分開存）">
-            <a href="?u=1" class="<?= CURRENT_USER_ID === 1 ? 'on' : '' ?>">信呈</a>
-            <a href="?u=2" class="<?= CURRENT_USER_ID === 2 ? 'on' : '' ?>">倚恩</a>
+        <span class="seg user<?= CURRENT_USER_ID === 2 ? ' u2' : '' ?>" title="目前登入的人（紀錄分開存）">
+            <a class="on"><?= htmlspecialchars(AUTH_USERS[CURRENT_USER_ID] ?? '') ?></a>
+            <a href="login.php?logout=1" title="登出，換另一個人登入">登出</a>
         </span>
     </div>
     <div class="links">
