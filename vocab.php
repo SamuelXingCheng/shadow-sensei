@@ -31,9 +31,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $st->execute(array_merge([$uid, $lang], $ids));
             $words = [];
             foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $c) {
+                if (vlIsPhrase($c['word']) && trim((string)$c['meaning']) !== '') continue; // 整句說法不用造例句
                 $hasEx = trim((string)$c['ex_plain']) !== '';
                 if (!$force && $hasEx && trim((string)$c['meaning']) !== '') continue;
-                $words[(int)$c['id']] = ['word' => $c['word'], 'reading' => (string)$c['reading'], 'meaning' => (string)$c['meaning'], 'keep' => $hasEx && !$force];
+                $words[(int)$c['id']] = ['word' => $c['word'], 'reading' => (string)$c['reading'], 'meaning' => (string)$c['meaning'], 'keep' => ($hasEx || vlIsPhrase($c['word'])) && !$force];
             }
             $out = [];
             if ($words) {
@@ -123,6 +124,7 @@ $isJa = $lang === 'ja';
         .tag.new { border-color: var(--primary-color); color: var(--primary-color); }
         .face { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 18px 0 6px; gap: 10px; }
         .word { font-size: 2.6rem; font-weight: 800; line-height: 1.3; word-break: break-word; }
+        .word.phrase { font-size: 1.6rem; line-height: 1.6; }
         .reading { font-size: 1.05rem; color: var(--primary-color); }
         .meaning { font-size: 1.05rem; color: #57d9a3; font-weight: 600; }
         .ex { font-size: 1.3rem; line-height: 2.1; margin-top: 8px; padding-top: 14px; border-top: 1px dotted var(--border-color); width: 100%; }
@@ -143,7 +145,7 @@ $isJa = $lang === 'ja';
         .done { text-align: center; padding: 30px 10px; }
         .done b { font-size: 1.6rem; }
         .notice { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 8px; padding: 16px 18px; line-height: 1.8; }
-        @media (max-width: 520px) { .word { font-size: 2.2rem; } .ex { font-size: 1.15rem; } .mode-btn { font-size: 0.85rem; } }
+        @media (max-width: 520px) { .word { font-size: 2.2rem; } .word.phrase { font-size: 1.3rem; } .ex { font-size: 1.15rem; } .mode-btn { font-size: 0.85rem; } }
     </style>
 </head>
 <body>
@@ -228,7 +230,7 @@ $isJa = $lang === 'ja';
 
     // 沒有例句的卡：先幫接下來幾張造好，翻到時就有
     function prefetchExamples(force = null) {
-        const ids = force ? [force.id] : [...new Set(queue.slice(idx, idx + 6).map(q => q.c).filter(c => (!c.ex_plain || !c.meaning) && !genPending.has(c.id) && !genFailed.has(c.id)).map(c => c.id))];
+        const ids = force ? [force.id] : [...new Set(queue.slice(idx, idx + 6).map(q => q.c).filter(c => (c.phrase ? !c.meaning : (!c.ex_plain || !c.meaning)) && !genPending.has(c.id) && !genFailed.has(c.id)).map(c => c.id))];
         if (!ids.length) return;
         ids.forEach(id => genPending.add(id));
         if (cur() && ids.includes(cur().id)) render();
@@ -268,11 +270,19 @@ $isJa = $lang === 'ja';
         if (c.source !== 'lesson') tags.push(`<span class="tag weak">${esc(SOURCES[c.source] || '')}</span>`);
         else if (c.weak > 0) tags.push(`<span class="tag weak">標過不熟 ${c.weak} 次</span>`);
         if (c.lapses > 0) tags.push(`<span class="tag weak">困難 ${c.lapses} 次</span>`);
+        if (c.phrase) tags.push('<span class="tag">常用說法</span>');
         if (c.level) tags.push(`<span class="tag">${esc(c.level)}</span>`);
         if (queue[idx].relearn) tags.push('<span class="tag">再來一次</span>');
 
-        let face = `<div class="word">${esc(c.word)}</div>`;
-        if (stage >= 1) {
+        let face = `<div class="word${c.phrase ? ' phrase' : ''}">${esc(c.word)}</div>`;
+        if (c.phrase) {
+            // 整句說法：本身就是一句，不另外找例句，翻一次就看讀音和中文
+            if (stage >= 1) {
+                if (c.reading && c.reading !== c.word) face += `<div class="reading">${esc(c.reading)}</div>`;
+                if (c.meaning) face += `<div class="meaning">${esc(c.meaning)}</div>`;
+                else if (genPending.has(c.id)) face += `<div class="muted">正在查中文意思…</div>`;
+            }
+        } else if (stage >= 1) {
             if (c.reading && c.reading !== c.word) face += `<div class="reading">${esc(c.reading)}</div>`;
             if (c.ex_plain) {
                 face += `<div class="ex">${c.ex_html || esc(c.ex_plain)}</div>`;
@@ -282,20 +292,20 @@ $isJa = $lang === 'ja';
                 face += `<div class="ex muted">句庫裡沒有這個字的句子。<div class="err" id="exErr"></div><div class="tools"><button class="btn" data-act="gen">請 AI 造一句</button></div></div>`;
             }
         }
-        if (stage >= 2) {
+        if (!c.phrase && stage >= 2) {
             if (c.meaning) face += `<div class="meaning">${esc(c.meaning)}</div>`;
             if (c.ex_tw) face += `<div class="ex-tw">${esc(c.ex_tw)}</div>`;
             if (c.ex_plain) face += `<div class="ex-note">${c.ex_source === 'ai' ? '例句由 AI 造' : c.ex_source === 'context' ? '例句是你當時遇到這個字的句子' : '例句來自句庫'}</div>`;
         }
-        const hint = stage === 0 ? '點一下看例句' : stage === 1 ? '再點一下看中文' : '';
+        const hint = c.phrase ? (stage === 0 ? '點一下看中文' : '') : stage === 0 ? '點一下看例句' : stage === 1 ? '再點一下看中文' : '';
         box.innerHTML = `<div class="card" id="card">
             <div class="card-top">${tags.join('')}<span class="sp"></span><span>${idx + 1} / ${queue.length}</span></div>
             <div class="face">${face}${hint ? `<div class="hint">${hint}</div>` : ''}</div>
             <div class="tools">
-                <button class="btn" data-act="say">播放單字</button>
-                <button class="btn" data-act="ex" ${c.ex_plain ? '' : 'disabled'}>播放例句</button>
-                <button class="btn" data-act="exslow" ${c.ex_plain ? '' : 'disabled'}>慢速例句</button>
-                ${stage >= 1 && c.ex_plain ? `<button class="btn" data-act="regen" ${genPending.has(c.id) ? 'disabled' : ''}>換一句例句</button>` : ''}
+                <button class="btn" data-act="say">${c.phrase ? '播放' : '播放單字'}</button>
+                ${c.phrase ? '<button class="btn" data-act="sayslow">慢速</button>' : `<button class="btn" data-act="ex" ${c.ex_plain ? '' : 'disabled'}>播放例句</button>
+                <button class="btn" data-act="exslow" ${c.ex_plain ? '' : 'disabled'}>慢速例句</button>`}
+                ${!c.phrase && stage >= 1 && c.ex_plain ? `<button class="btn" data-act="regen" ${genPending.has(c.id) ? 'disabled' : ''}>換一句例句</button>` : ''}
             </div>
         </div>`;
     }
@@ -313,18 +323,19 @@ $isJa = $lang === 'ja';
             player.src = j.audioUrl; player.playbackRate = rate; await player.play();
         } catch (e) { console.log('播放失敗', e); }
     }
-    function sayWord() {
+    function sayWord(rate = 1) {
         const c = cur(); if (!c) return;
         const kanji = /[一-鿿]/.test(c.say);
-        play(c.say, IS_JA && kanji && c.reading && !/[（(／\/・、]/.test(c.reading) ? `<ruby>${esc(c.say)}<rt>${esc(c.reading)}</rt></ruby>` : '');
+        play(c.say, IS_JA && kanji && c.reading && !c.phrase && !/[（(／\/・、]/.test(c.reading) ? `<ruby>${esc(c.say)}<rt>${esc(c.reading)}</rt></ruby>` : '', rate);
     }
     const sayEx = (rate = 1) => { const c = cur(); if (c && c.ex_plain) play(c.ex_plain, c.ex_html, rate); };
 
     function flip() {
-        const c = cur(); if (!c || stage >= 2) return;
+        const c = cur(); if (!c || stage >= (c.phrase ? 1 : 2)) return;
         clock.start();
         stage++;
-        if (stage === 1 && !c.ex_plain && !genPending.has(c.id) && !genFailed.has(c.id)) prefetchExamples();
+        if (stage === 1 && c.phrase && !c.meaning && !genPending.has(c.id) && !genFailed.has(c.id)) prefetchExamples();
+        else if (stage === 1 && !c.phrase && !c.ex_plain && !genPending.has(c.id) && !genFailed.has(c.id)) prefetchExamples();
         render();
     }
 
@@ -354,6 +365,7 @@ $isJa = $lang === 'ja';
             e.stopPropagation();
             const act = b.dataset.act;
             if (act === 'say') sayWord();
+            else if (act === 'sayslow') sayWord(0.7);
             else if (act === 'ex') sayEx(1);
             else if (act === 'exslow') sayEx(0.7);
             else if (act === 'gen') { genFailed.delete(cur().id); prefetchExamples(); render(); }
@@ -368,7 +380,7 @@ $isJa = $lang === 'ja';
         if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); flip(); }
         else if (['1', '2', '3', '4'].includes(e.key)) rate(+e.key);
         else if (e.key === 'p' || e.key === 'P') sayWord();
-        else if (e.key === 's' || e.key === 'S') sayEx(1);
+        else if (e.key === 's' || e.key === 'S') { if (cur() && cur().phrase) sayWord(0.7); else sayEx(1); }
     });
 
     render();

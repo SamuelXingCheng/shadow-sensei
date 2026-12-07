@@ -220,8 +220,18 @@ function vlQueue(PDO $pdo, $uid, $lang, $scope = 'all', $newLimit = 20) {
 }
 
 // 給前端的卡片資料（沒有例句的先去句庫找，找到就存起來）
+// 課本單字表裡有些是整句說法（すみません、ちょっと時間を貸してください），不是單字：不找例句，翻開直接看中文
+function vlIsPhrase($word) {
+    $w = trim((string)$word);
+    if ($w === '') return false;
+    if (lcIsLatin($w)) return preg_match('/[.?!,;]/', $w) === 1 || count(preg_split('/\s+/', $w)) >= 4;
+    $w = lcCleanWord($w) ?: $w;
+    return preg_match('/[、。？！?!，,]/u', $w) === 1 || preg_match('/\S[ 　]+\S/u', $w) === 1 || mb_strlen($w) >= 12;
+}
+
 function vlCardOut(PDO $pdo, $lang, array $c, array $vocabById) {
-    if (empty($c['ex_plain'])) {
+    $phrase = vlIsPhrase($c['word']);
+    if (!$phrase && empty($c['ex_plain'])) {
         $ex = vlFindExample($pdo, $lang, $c, $c['lesson_vocab_id'] ? ($vocabById[(int)$c['lesson_vocab_id']] ?? null) : null);
         if ($ex) {
             $c['ex_plain'] = trim($ex['jp_plain']); $c['ex_html'] = $ex['jp_html']; $c['ex_tw'] = $ex['tw_translation']; $c['ex_source'] = $ex['src'] ?? 'library';
@@ -234,7 +244,7 @@ function vlCardOut(PDO $pdo, $lang, array $c, array $vocabById) {
         'source' => $c['source'], 'weak' => (int)$c['weak_count'], 'lapses' => (int)$c['lapses'], 'isNew' => $c['next_review_time'] === null,
         'level' => (string)($c['level'] ?? ''), 'pos' => (string)($c['part_of_speech'] ?? ''),
         'ex_html' => (string)$c['ex_html'], 'ex_plain' => (string)$c['ex_plain'], 'ex_tw' => (string)$c['ex_tw'], 'ex_source' => (string)$c['ex_source'],
-        'interval' => (int)$c['interval_days'],
+        'interval' => (int)$c['interval_days'], 'phrase' => $phrase,
     ];
 }
 
