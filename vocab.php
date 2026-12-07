@@ -291,7 +291,7 @@ $isJa = $lang === 'ja';
         box.innerHTML = `<div class="card" id="card">
             <div class="card-top">${tags.join('')}<span class="sp"></span><span>${idx + 1} / ${queue.length}</span></div>
             <div class="face">${face}${hint ? `<div class="hint">${hint}</div>` : ''}</div>
-            <div class="tools" onclick="event.stopPropagation()">
+            <div class="tools">
                 <button class="btn" data-act="say">播放單字</button>
                 <button class="btn" data-act="ex" ${c.ex_plain ? '' : 'disabled'}>播放例句</button>
                 <button class="btn" data-act="exslow" ${c.ex_plain ? '' : 'disabled'}>慢速例句</button>
@@ -360,7 +360,7 @@ $isJa = $lang === 'ja';
             else if (act === 'regen') prefetchExamples(cur());
             return;
         }
-        if (e.target.closest('#card')) flip();
+        if (e.target.closest('#card') && !e.target.closest('.tools')) flip();
     });
     document.querySelectorAll('#rateRow button').forEach(b => b.addEventListener('click', () => rate(+b.dataset.s)));
     document.addEventListener('keydown', e => {
