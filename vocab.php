@@ -79,7 +79,7 @@ if ($ready) {
     $vocabById = [];
     $vids = array_filter(array_map(fn($c) => (int)$c['lesson_vocab_id'], $queue['cards']));
     if ($vids) {
-        $st = $pdo->query("SELECT id, lesson_id, word, reading, meaning, part_of_speech, dict_form FROM lesson_vocab WHERE id IN (" . implode(',', array_unique($vids)) . ")");
+        $st = $pdo->query("SELECT * FROM lesson_vocab WHERE id IN (" . implode(',', array_unique($vids)) . ")");
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $v) $vocabById[(int)$v['id']] = $v;
     }
     foreach ($queue['cards'] as $c) {
@@ -124,6 +124,7 @@ $isJa = $lang === 'ja';
         .tag.new { border-color: var(--primary-color); color: var(--primary-color); }
         .face { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 18px 0 6px; gap: 10px; }
         .word { font-size: 2.6rem; font-weight: 800; line-height: 1.3; word-break: break-word; }
+        .word-note { font-size: 0.95rem; color: var(--text-muted); margin-top: -6px; }
         .word.phrase { font-size: 1.6rem; line-height: 1.6; }
         .reading { font-size: 1.05rem; color: var(--primary-color); }
         .meaning { font-size: 1.05rem; color: #57d9a3; font-weight: 600; }
@@ -274,7 +275,8 @@ $isJa = $lang === 'ja';
         if (c.level) tags.push(`<span class="tag">${esc(c.level)}</span>`);
         if (queue[idx].relearn) tags.push('<span class="tag">再來一次</span>');
 
-        let face = `<div class="word${c.phrase ? ' phrase' : ''}">${esc(c.word)}</div>`;
+        let face = `<div class="word${c.phrase ? ' phrase' : ''}">${esc(c.main || c.word)}</div>`;
+        if (c.note) face += `<div class="word-note">${esc(c.note)}</div>`;
         if (c.phrase) {
             // 整句說法：本身就是一句，不另外找例句，翻一次就看讀音和中文
             if (stage >= 1) {

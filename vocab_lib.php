@@ -163,9 +163,12 @@ function vlVocabInSentence(array $v, $plain, $html) {
 function vlFindExample(PDO $pdo, $lang, array $card, array $vocabRow = null) {
     if (!empty($card['lesson_vocab_id']) && vlTableExists($pdo, 'sentence_vocab_tags')) {
         $st = $pdo->prepare("SELECT s.jp_plain, s.jp_html, s.tw_translation FROM sentence_vocab_tags t JOIN sentences s ON s.id = t.sentence_id
-            WHERE t.lesson_vocab_id = ? AND s.target_lang = ? AND s.jp_plain <> '' AND s.tw_translation <> '' ORDER BY CHAR_LENGTH(s.jp_plain) LIMIT 1");
+            WHERE t.lesson_vocab_id = ? AND s.target_lang = ? AND s.jp_plain <> '' AND s.tw_translation <> '' ORDER BY CHAR_LENGTH(s.jp_plain) LIMIT 20");
         $st->execute([(int)$card['lesson_vocab_id'], $lang]);
-        if ($r = $st->fetch(PDO::FETCH_ASSOC)) return $r + ['src' => 'tag'];
+        // AI 標記偶爾會標錯（しお、はし被標到「本当に大丈夫ですか」），句子裡要真的有這個字才用
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            if (!$vocabRow || vlVocabInSentence($vocabRow, $r['jp_plain'], $r['jp_html'])) return $r + ['src' => 'tag'];
+        }
     }
     // 課本單字只用 AI 標過的句子：文字比對分不出同一個字的不同意思（課本「かけます」是打電話，句庫裡的可能是鎖門），找不到就照課本意思請 AI 造
     if (!empty($card['lesson_vocab_id'])) return null;
@@ -231,8 +234,14 @@ function vlIsPhrase($word) {
 
 function vlCardOut(PDO $pdo, $lang, array $c, array $vocabById) {
     $phrase = vlIsPhrase($c['word']);
+    $vrow = $c['lesson_vocab_id'] ? ($vocabById[(int)$c['lesson_vocab_id']] ?? null) : null;
+    // 之前存下來、從標錯的句子拿的例句：句子裡沒有這個字就丟掉重找
+    if ($vrow && ($c['ex_source'] ?? '') === 'tag' && !empty($c['ex_plain']) && !vlVocabInSentence($vrow, $c['ex_plain'], (string)$c['ex_html'])) {
+        $c['ex_plain'] = $c['ex_html'] = $c['ex_tw'] = $c['ex_source'] = '';
+        $pdo->prepare("UPDATE vocab_cards SET ex_plain = NULL, ex_html = NULL, ex_tw = NULL, ex_source = NULL WHERE id = ?")->execute([$c['id']]);
+    }
     if (!$phrase && empty($c['ex_plain'])) {
-        $ex = vlFindExample($pdo, $lang, $c, $c['lesson_vocab_id'] ? ($vocabById[(int)$c['lesson_vocab_id']] ?? null) : null);
+        $ex = vlFindExample($pdo, $lang, $c, $vrow);
         if ($ex) {
             $c['ex_plain'] = trim($ex['jp_plain']); $c['ex_html'] = $ex['jp_html']; $c['ex_tw'] = $ex['tw_translation']; $c['ex_source'] = $ex['src'] ?? 'library';
             $pdo->prepare("UPDATE vocab_cards SET ex_plain = ?, ex_html = ?, ex_tw = ?, ex_source = ? WHERE id = ?")
@@ -245,6 +254,9 @@ function vlCardOut(PDO $pdo, $lang, array $c, array $vocabById) {
         'level' => (string)($c['level'] ?? ''), 'pos' => (string)($c['part_of_speech'] ?? ''),
         'ex_html' => (string)$c['ex_html'], 'ex_plain' => (string)$c['ex_plain'], 'ex_tw' => (string)$c['ex_tw'], 'ex_source' => (string)$c['ex_source'],
         'interval' => (int)$c['interval_days'], 'phrase' => $phrase,
+        // 「とる [コピーをとる]」：方括號裡是用法提示，分開顯示
+        'main' => trim(preg_replace('/\s*[\[［【][^\]］】]*[\]］】]\s*/u', ' ', $c['word'])) ?: $c['word'],
+        'note' => preg_match_all('/[\[［【]([^\]］】]*)[\]］】]/u', $c['word'], $m) ? implode('、', array_map('trim', $m[1])) : '',
     ];
 }
 
