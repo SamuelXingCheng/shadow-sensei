@@ -26,7 +26,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $focusType = (string)($_POST['focus'] ?? '');
             if ($focusType !== '' && (!isset($types[$focusType]) || $focusType === 'substitute')) throw new Exception('變換種類不正確');
             if ($focusType !== '') $n = in_array((int)($_POST['n'] ?? 8), [8, 10], true) ? (int)$_POST['n'] : 8;
-            $take = $focusType !== '' ? $n + 4 : $n;  // 有些母句不適合這種變換，多給幾句讓 AI 挑
+            $take = $focusType !== '' ? $n * 2 : $n;  // 有些母句不適合這種變換（尤其是套用句型），多給一倍讓 AI 挑
             // 母句：口說練過的一般句子（指定課程時該課全部），最近 FSI 練得少的優先
             $lessonSql = $lid ? ' AND s.lesson_id = ' . $lid : '';
             $learnedSql = $lid ? '' : " AND EXISTS (SELECT 1 FROM user_progress u WHERE u.sentence_id = s.id AND u.user_id = {$uid} AND u.review_mode = 'speaking')";
@@ -79,9 +79,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             if ($focusType !== '') {
                 if ($focusType === 'pattern' && !$patterns) throw new Exception('這些句子的課沒有課本句型可以練，請選一課或換一種變換。');
-                // 句型：挑排最前面的（還沒在 FSI 用過、或最不順的）
-                $pat = $focusType === 'pattern' ? [array_key_first($patterns), reset($patterns)] : [];
-                $items = (new AiService($config))->generateFsiFocus($bases, $focusType, $types[$focusType][1], $pat);
+                // 句型：從排最前面的（還沒在 FSI 用過、或最不順的）開始試；套得上的句子太少就換下一個句型，最多試 3 個
+                $ai = new AiService($config);
+                $cands = $focusType === 'pattern' ? array_slice($patterns, 0, 3, true) : [0 => ''];
+                $pat = []; $items = [];
+                foreach ($cands as $gid => $ptext) {
+                    $try = $focusType === 'pattern' ? [$gid, $ptext] : [];
+                    $got = $ai->generateFsiFocus($bases, $focusType, $types[$focusType][1], $try);
+                    if (count($got) > count($items)) { $items = $got; $pat = $try; }
+                    if (count($items) >= min($n, 6)) break;
+                }
                 $out = [];
                 foreach ($rows as $r) {
                     $sid = (int)$r['id'];
@@ -91,7 +98,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         'steps' => [['type' => $focusType, 'grammar_id' => $pat ? (int)$pat[0] : null, 'cue' => $it['cue'], 'form' => $it['form'],
                             'jp_html' => $it['jp_html'], 'jp_plain' => $it['jp_plain'], 'tw' => $it['tw'], 'typeName' => $types[$focusType][0], 'pattern' => $pat ? $pat[1] : '']]];
                 }
-                if (count($out) < 3) throw new Exception('這些句子大多不適合這種變換，請換一課或換一種變換再試。');
+                if (count($out) < 3) throw new Exception($focusType === 'pattern' ? '試了 ' . count($cands) . ' 個課本句型，這些句子都很難自然套用。請選一課（句型和句子同一課比較套得上），或換一種變換。' : '這些句子大多不適合這種變換，請換一課或換一種變換再試。');
                 $label = $pat ? $pat[1] : $types[$focusType][0];
                 echo json_encode(['success' => true, 'session' => bin2hex(random_bytes(8)), 'chains' => $out, 'focusMode' => true, 'focusLabel' => $label, 'focus' => []], JSON_UNESCAPED_UNICODE);
                 exit;
