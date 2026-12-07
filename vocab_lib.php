@@ -20,7 +20,7 @@ function vlTableExists(PDO $pdo, $t) {
 
 // 課本單字表（比對不熟單字是哪個課本單字用）
 function vlLessonVocab(PDO $pdo, $lang) {
-    $st = $pdo->prepare("SELECT v.id, v.lesson_id, v.word, v.reading, v.meaning, v.part_of_speech, v.dict_form FROM lesson_vocab v JOIN lessons l ON l.id = v.lesson_id WHERE l.target_lang = ? ORDER BY v.lesson_id, v.sort_order, v.id");
+    $st = $pdo->prepare("SELECT v.id, v.lesson_id, v.word, v.reading, v.meaning, v.part_of_speech, v.dict_form, v.verb_group FROM lesson_vocab v JOIN lessons l ON l.id = v.lesson_id WHERE l.target_lang = ? ORDER BY v.lesson_id, v.sort_order, v.id");
     $st->execute([$lang]);
     return $st->fetchAll(PDO::FETCH_ASSOC);
 }
@@ -33,6 +33,9 @@ function vlSync(PDO $pdo, $uid, $lang) {
             SELECT ?, ?, v.word, v.reading, v.meaning, 'lesson', v.id FROM lesson_vocab v JOIN lessons l ON l.id = v.lesson_id WHERE l.target_lang = ?")
             ->execute([$uid, $lang, $lang]);
     }
+    // 課本單字卡不用「當時那句」當例句（意思可能跟課本不同），以前存的清掉，改用句庫或 AI 照課本意思造的
+    $pdo->prepare("UPDATE vocab_cards SET ex_plain = NULL, ex_html = NULL, ex_tw = NULL, ex_source = NULL
+        WHERE user_id = ? AND target_lang = ? AND lesson_vocab_id IS NOT NULL AND ex_source IN ('context', 'library')")->execute([$uid, $lang]);
     $vocabRows = vlTableExists($pdo, 'lesson_vocab') ? vlLessonVocab($pdo, $lang) : [];
     $byId = [];
     foreach ($vocabRows as $v) $byId[(int)$v['id']] = $v;
@@ -56,34 +59,61 @@ function vlSync(PDO $pdo, $uid, $lang) {
             $weak[$w] = $item;
         }
     }
-    // 3. 複習時「卡在哪」勾的不熟單字（最近 120 天）
+    // 3. 複習時「卡在哪」勾的不熟單字（最近 120 天）：每次標記和標的那一句一起記，下面要用句子確認是哪個字
+    $marks = [];
     if (vlTableExists($pdo, 'review_logs')) {
         $st = $pdo->prepare("SELECT r.weak_words, s.jp_plain, s.jp_html, s.tw_translation FROM review_logs r JOIN sentences s ON s.id = r.sentence_id
             WHERE r.user_id = ? AND s.target_lang = ? AND r.weak_words IS NOT NULL AND r.weak_words <> '' AND r.created_at >= NOW() - INTERVAL 120 DAY ORDER BY r.id");
         $st->execute([$uid, $lang]);
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
-            foreach (array_filter(array_map('trim', explode('、', (string)$r['weak_words']))) as $w) {
-                if (!isset($weak[$w])) $weak[$w] = ['n' => 0, 'source' => 'marked', 'ex' => null, 'meaning' => null];
-                $weak[$w]['n']++;
-                // 例句用標這個字的那一句（句子後來被改過、已經沒有這個字就不用）
-                if (($weak[$w]['source'] === 'marked' || !$weak[$w]['ex']) && mb_stripos((string)$r['jp_plain'], $w) !== false)
-                    $weak[$w]['ex'] = [trim($r['jp_plain']), (string)$r['jp_html'], (string)$r['tw_translation']];
+            foreach (array_filter(array_map('trim', explode('、', (string)$r['weak_words']))) as $w) $marks[] = [$w, $r];
+        }
+    }
+
+    // 不熟單字能對到課本單字的，算在那張課本卡上（「行き」→ 課本的「行きます」）。
+    // 一定要那一句真的有這個課本單字才算：斷詞常切出「出」「見」這種片段，以前會被對到「出します」「見せます」，
+    // 例句卻是「出かける」「見つけました」。對不到課本單字的片段（一個字、或兩個假名以內）直接略過。
+    $vocabCache = [];
+    $withKeys = function ($v) use (&$vocabCache) {
+        $id = (int)$v['id'];
+        return $vocabCache[$id] ??= $v + ['keys' => lcVocabKeys($v), 'rkeys' => lcReadingKeys($v)];
+    };
+    $inSentence = function ($vid, $plain, $html) use ($byId, $withKeys) {
+        if (!$vid || !isset($byId[$vid])) return false;
+        return vlVocabInSentence($withKeys($byId[$vid]), $plain, $html);
+    };
+    $tooShort = fn($w) => !lcIsLatin($w) && (mb_strlen($w) < 2 || (!lcHasKanji($w) && mb_strlen($w) <= 2));
+    $resolved = [];
+    $add = function ($key, $word, $vid, $source, $n, $ex, $meaning) use (&$resolved) {
+        if (!isset($resolved[$key])) { $resolved[$key] = ['word' => $word, 'vid' => $vid, 'source' => $source, 'n' => 0, 'ex' => null, 'meaning' => $meaning]; }
+        $resolved[$key]['n'] += $n;
+        if ($ex && !$resolved[$key]['ex']) $resolved[$key]['ex'] = $ex;
+        if ($source !== 'marked' && $resolved[$key]['source'] === 'marked') $resolved[$key]['source'] = $source;
+    };
+    foreach ($weak as $w => $item) { // 聽解、一段話
+        $vid = $vocabRows ? lcResolveVocabId($w, $vocabRows) : null;
+        if ($vid && $item['ex'] && !$inSentence($vid, $item['ex'][0], $item['ex'][1])) $vid = null;
+        if (!$vid && $tooShort($w)) continue;
+        // 課本單字用課本的意思，例句另外找（當時那句的意思可能不同，例如「かけます」課本是打電話、句子是鎖門）
+        $add($vid ? 'v' . $vid : 'w' . $w, $vid ? $byId[$vid]['word'] : $w, $vid, $item['source'], $item['n'], $vid ? null : $item['ex'], $item['meaning']);
+    }
+    foreach ($marks as [$w, $r]) {
+        $vid = $vocabRows ? lcResolveVocabId($w, $vocabRows) : null;
+        if ($vid && !$inSentence($vid, $r['jp_plain'], $r['jp_html'])) {
+            // 第一個對到的不在句子裡：在這一句裡用到的課本單字中再找一次
+            $vid = null;
+            foreach ($vocabRows as $v) {
+                if (lcTagMatches($w, $v) && $inSentence((int)$v['id'], $r['jp_plain'], $r['jp_html'])) { $vid = (int)$v['id']; break; }
             }
         }
+        if (!$vid && $tooShort($w)) continue;
+        $ex = (!$vid && mb_stripos((string)$r['jp_plain'], $w) !== false) ? [trim($r['jp_plain']), (string)$r['jp_html'], (string)$r['tw_translation']] : null;
+        $add($vid ? 'v' . $vid : 'w' . $w, $vid ? $byId[$vid]['word'] : $w, $vid, 'marked', 1, $ex, null);
     }
-    if (!$weak) return;
+    if (!$resolved) return;
 
-    // 不熟單字能對到課本單字的，算在那張課本卡上（「行き」→ 課本的「行きます」）
-    $resolved = [];
-    foreach ($weak as $w => $item) {
-        $vid = $vocabRows ? lcResolveVocabId($w, $vocabRows) : null;
-        $key = $vid ? 'v' . $vid : 'w' . $w;
-        if (!isset($resolved[$key])) $resolved[$key] = $item + ['word' => $vid ? $byId[$vid]['word'] : $w, 'vid' => $vid];
-        else {
-            $resolved[$key]['n'] += $item['n'];
-            if (!$resolved[$key]['ex'] && $item['ex']) $resolved[$key]['ex'] = $item['ex'];
-        }
-    }
+    // 不熟的來源每次重算：課本卡先改回「課本單字」，下面有標記的再改成標記來源
+    $pdo->prepare("UPDATE vocab_cards SET source = 'lesson' WHERE user_id = ? AND target_lang = ? AND lesson_vocab_id IS NOT NULL AND source <> 'lesson'")->execute([$uid, $lang]);
     $pdo->prepare("UPDATE vocab_cards SET weak_count = 0 WHERE user_id = ? AND target_lang = ? AND weak_count > 0")->execute([$uid, $lang]);
     $ins = $pdo->prepare("INSERT INTO vocab_cards (user_id, target_lang, word, reading, meaning, source, lesson_vocab_id, weak_count, ex_plain, ex_html, ex_tw, ex_source)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
@@ -98,6 +128,35 @@ function vlSync(PDO $pdo, $uid, $lang) {
         $ins->execute([$uid, $lang, mb_substr($r['word'], 0, 100), $v['reading'] ?? null, $v['meaning'] ?? $r['meaning'], $r['source'], $r['vid'],
             max(1, $r['n']), $ex ? mb_substr($ex[0], 0, 500) : null, $ex[1] ?? null, $ex ? mb_substr($ex[2], 0, 500) : null, $ex ? 'context' : null]);
     }
+    // 以前斷詞片段建的卡（現在已經對不到任何標記、也還沒練過）刪掉
+    $pdo->prepare("DELETE FROM vocab_cards WHERE user_id = ? AND target_lang = ? AND lesson_vocab_id IS NULL AND source = 'marked' AND weak_count = 0 AND next_review_time IS NULL")
+        ->execute([$uid, $lang]);
+}
+
+// 單字有沒有出現在這一句（比 lcHasVocab 嚴格）：只靠一個漢字對到的（「出します」的「出」對到「出かける」），
+// 要再看句子標的假名讀音對不對得上（で≠だ），沒標假名的就不算
+function vlVocabInSentence(array $v, $plain, $html) {
+    $text = lcSentenceText($plain);
+    $kana = lcKanaText($html, $plain);
+    $v += ['keys' => lcVocabKeys($v), 'rkeys' => lcReadingKeys($v)];
+    if (lcIsLatin($v['word'])) return lcHasVocab(['text' => $text, 'kana' => $kana], $v);
+    $long = array_filter($v['keys'], fn($k) => mb_strlen($k) >= 2);
+    if (lcContainsAny($text, $long) || lcContainsAny($kana, array_filter($v['rkeys'], fn($k) => mb_strlen($k) >= 2))) return true;
+    $short = array_filter($v['keys'], fn($k) => mb_strlen($k) === 1);
+    if (!$short || !lcContainsAny($text, $short)) return false;
+    if ($kana === $plain) return false; // 沒有假名標注，判斷不了
+    $r = lcCleanWord((string)($v['reading'] ?? ''));
+    if ($r === '') return false;
+    $isVerb = mb_strpos((string)($v['part_of_speech'] ?? ''), '動詞') !== false;
+    if ($isVerb) {
+        $stem = mb_substr($r, -2) === 'ます' ? mb_substr($r, 0, -2) : mb_substr($r, 0, -1);
+        // 1 類動詞語尾會變（だし→ださ、だせ），只比語尾前面；其他用整個語幹
+        if ((int)($v['verb_group'] ?? 0) === 1 && mb_strlen($stem) >= 2) $stem = mb_substr($stem, 0, -1);
+        $r = $stem;
+    } else {
+        $r = preg_replace('/(い|な)$/u', '', $r);
+    }
+    return $r !== '' && mb_strpos($kana, $r) !== false;
 }
 
 // 句庫裡找一句用到這個單字的句子（先看 AI 標記，再用文字比對），找不到回傳 null
@@ -106,8 +165,10 @@ function vlFindExample(PDO $pdo, $lang, array $card, array $vocabRow = null) {
         $st = $pdo->prepare("SELECT s.jp_plain, s.jp_html, s.tw_translation FROM sentence_vocab_tags t JOIN sentences s ON s.id = t.sentence_id
             WHERE t.lesson_vocab_id = ? AND s.target_lang = ? AND s.jp_plain <> '' AND s.tw_translation <> '' ORDER BY CHAR_LENGTH(s.jp_plain) LIMIT 1");
         $st->execute([(int)$card['lesson_vocab_id'], $lang]);
-        if ($r = $st->fetch(PDO::FETCH_ASSOC)) return $r;
+        if ($r = $st->fetch(PDO::FETCH_ASSOC)) return $r + ['src' => 'tag'];
     }
+    // 課本單字只用 AI 標過的句子：文字比對分不出同一個字的不同意思（課本「かけます」是打電話，句庫裡的可能是鎖門），找不到就照課本意思請 AI 造
+    if (!empty($card['lesson_vocab_id'])) return null;
     $v = $vocabRow ?: ['id' => 0, 'word' => $card['word'], 'reading' => $card['reading'], 'part_of_speech' => '', 'dict_form' => ''];
     $keys = array_values(array_filter(lcVocabKeys($v), fn($k) => lcIsLatin($k) || (lcHasKanji($k) ? mb_strlen($k) >= 1 : mb_strlen($k) >= 2)));
     if (!$keys) return null;
@@ -115,8 +176,7 @@ function vlFindExample(PDO $pdo, $lang, array $card, array $vocabRow = null) {
     $st = $pdo->prepare("SELECT jp_plain, jp_html, tw_translation FROM sentences WHERE target_lang = ? AND jp_plain LIKE ? AND tw_translation <> '' AND CHAR_LENGTH(jp_plain) BETWEEN 4 AND 80 ORDER BY CHAR_LENGTH(jp_plain) LIMIT 20");
     $st->execute([$lang, '%' . addcslashes($keys[0], '%_\\') . '%']);
     foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
-        $s = ['text' => lcSentenceText($r['jp_plain']), 'kana' => lcKanaText($r['jp_html'], $r['jp_plain'])];
-        if (lcHasVocab($s, $v + ['keys' => lcVocabKeys($v), 'rkeys' => lcReadingKeys($v)])) return $r;
+        if (vlVocabInSentence($v, $r['jp_plain'], $r['jp_html'])) return $r;
     }
     return null;
 }
@@ -164,9 +224,9 @@ function vlCardOut(PDO $pdo, $lang, array $c, array $vocabById) {
     if (empty($c['ex_plain'])) {
         $ex = vlFindExample($pdo, $lang, $c, $c['lesson_vocab_id'] ? ($vocabById[(int)$c['lesson_vocab_id']] ?? null) : null);
         if ($ex) {
-            $c['ex_plain'] = trim($ex['jp_plain']); $c['ex_html'] = $ex['jp_html']; $c['ex_tw'] = $ex['tw_translation']; $c['ex_source'] = 'library';
-            $pdo->prepare("UPDATE vocab_cards SET ex_plain = ?, ex_html = ?, ex_tw = ?, ex_source = 'library' WHERE id = ?")
-                ->execute([mb_substr($c['ex_plain'], 0, 500), $c['ex_html'], mb_substr((string)$c['ex_tw'], 0, 500), $c['id']]);
+            $c['ex_plain'] = trim($ex['jp_plain']); $c['ex_html'] = $ex['jp_html']; $c['ex_tw'] = $ex['tw_translation']; $c['ex_source'] = $ex['src'] ?? 'library';
+            $pdo->prepare("UPDATE vocab_cards SET ex_plain = ?, ex_html = ?, ex_tw = ?, ex_source = ? WHERE id = ?")
+                ->execute([mb_substr($c['ex_plain'], 0, 500), $c['ex_html'], mb_substr((string)$c['ex_tw'], 0, 500), $c['ex_source'], $c['id']]);
         }
     }
     return [
