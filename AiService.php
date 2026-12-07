@@ -662,6 +662,84 @@ PROMPT;
     }
 
     /**
+     * 刷單字：幫沒有例句的單字造一句短例句。$words: [id => ['word','reading','meaning','level']]
+     * 回傳 [id => ['jp_html','jp_plain','tw','reading','meaning']]
+     */
+    public function generateVocabExamples(array $words) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $L = $this->libLang();
+        $lines = [];
+        foreach ($words as $id => $w) {
+            $extra = array_filter([$w['reading'] ?? '', $w['meaning'] ?? '', $w['level'] ?? '']);
+            $lines[] = "{$id}: {$w['word']}" . ($extra ? '（' . implode('／', $extra) . '）' : '');
+        }
+        $text = implode("\n", $lines);
+        $count = count($words);
+        if ($L['en']) {
+            $fmt = <<<FMT
+- jp_html：英文例句，不要用任何 HTML 標籤。
+- jp_plain：跟 jp_html 一樣的純文字。
+- reading：留空字串。
+FMT;
+            $level = '句子程度大約 CEFR A2–B1，除了這個單字，其他用字盡量簡單。';
+        } else {
+            $fmt = <<<FMT
+- jp_html：日文例句，所有漢字都用 <ruby> 與 <rt> 標平假名，例如 `<ruby>勉強<rt>べんきょう</rt></ruby>します`，照這句裡的實際讀音標（連濁也要標對，例如 大丈夫＝だいじょうぶ、一本＝いっぽん）；除了 ruby、rt 不要用其他標籤。
+- jp_plain：同一句的純文字，要跟 jp_html 拿掉 rt 後完全一樣。
+- reading：這個單字的平假名讀音。
+FMT;
+            $level = '句子程度大約 JLPT N5–N4（單字本身比較難時可以到 N3），除了這個單字，其他用字盡量簡單，用です・ます體。';
+        }
+        $prompt = <<<PROMPT
+你是{$L['name']}老師。學生在刷單字，下面每個單字都要一句例句，幫助學生記住這個字怎麼用。
+
+規則：
+1. 每個單字造一句 8–20 字（英文 6–14 個字）的自然短句，一定要用到這個單字，照括號裡的意思用。
+2. {$level}
+3. 情境要具體、日常（學校、打工、吃飯、購物、旅行、朋友），讓人看了容易聯想。
+4. 動詞、形容詞可以變化（例如ます形、て形、過去式），但要看得出是這個字。
+5. 不要用表情符號。
+
+格式：
+{$fmt}
+- tw：例句的繁體中文翻譯。
+- meaning：這個單字在這句的繁體中文意思，10 字以內。
+
+【單字】(編號: 單字（讀音／意思／級數）)
+{$text}
+
+只回傳 JSON：
+{"items": [{"id": 編號, "jp_html": "...", "jp_plain": "...", "tw": "...", "reading": "...", "meaning": "..."}]}
+一共 {$count} 個，items 必須剛好 {$count} 筆。
+PROMPT;
+        $res = $this->callGeminiApi($prompt);
+        $out = [];
+        foreach (($res['items'] ?? []) as $row) {
+            $id = (int)($row['id'] ?? 0);
+            if (!isset($words[$id])) continue;
+            if ($L['en']) {
+                $plain = trim(strip_tags((string)($row['jp_plain'] ?? $row['jp_html'] ?? '')));
+                $html = htmlspecialchars($plain, ENT_QUOTES, 'UTF-8');
+            } else {
+                $raw = preg_replace('/<rp>.*?<\/rp>/us', '', (string)($row['jp_html'] ?? ''));
+                $html = preg_replace('/>\s+</u', '><', trim(strip_tags($raw, '<ruby><rt>')));
+                $plain = trim(strip_tags(preg_replace('/<rt>.*?<\/rt>/us', '', $html)));
+                if ($plain === '') { $plain = trim(strip_tags((string)($row['jp_plain'] ?? ''))); $html = htmlspecialchars($plain, ENT_QUOTES, 'UTF-8'); }
+                else $html = self::fixKuruReading($html);
+            }
+            if ($plain === '') continue;
+            $out[$id] = [
+                'jp_html' => $html,
+                'jp_plain' => mb_substr($plain, 0, 500),
+                'tw' => mb_substr(trim((string)($row['tw'] ?? '')), 0, 500),
+                'reading' => mb_substr(trim((string)($row['reading'] ?? '')), 0, 100),
+                'meaning' => mb_substr(trim((string)($row['meaning'] ?? '')), 0, 255),
+            ];
+        }
+        return $out;
+    }
+
+    /**
      * 弱點分析：幫課本句型標程度級數（日文 N5–N1，英文 A1–C2）
      * $patterns: [句型id => "句型（意思）"]，回傳 [句型id => 級數]
      */

@@ -1,0 +1,380 @@
+<?php
+// vocab.php
+// 智能複習的「單字」模式：先看單字，點一下看例句，再點一下看中文。
+// 評分跟句子複習一樣四個按鈕（困難／勉強／流利／太簡單），每個單字有自己的排程。
+// 不熟的單字（複習時標的、聽解點的、一段話想講但不會的、刷單字按困難的）優先出現；沒有例句的當場請 AI 造一句。
+require_once 'db.php';
+require_once 'vocab_lib.php';
+
+$uid = (int)CURRENT_USER_ID;
+$lang = CURRENT_LANG;
+$h = fn($s) => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    header('Content-Type: application/json; charset=utf-8');
+    try {
+        if (!vlReady($pdo)) throw new Exception('請先在 phpMyAdmin 執行 migrations/2026-12-07_add_vocab_cards.sql。');
+        $action = $_POST['action'] ?? '';
+        if ($action === 'rate') {
+            $score = (int)($_POST['score'] ?? 0);
+            if ($score < 1 || $score > 4) throw new Exception('評分不對');
+            $r = vlRate($pdo, $uid, (int)($_POST['card_id'] ?? 0), $score, (int)($_POST['stage'] ?? 0), !empty($_POST['is_relearn']));
+            echo json_encode(['success' => true] + $r, JSON_UNESCAPED_UNICODE);
+        } elseif ($action === 'gen') {
+            // 幫這幾張卡造例句（最多 6 張）；force=1 時就算已經有例句也換一句新的。
+            // 已經有例句、只是缺讀音或意思的（複習時標的字不在課本裡），AI 一樣造一句，但只拿它的讀音和意思
+            $ids = array_slice(array_values(array_filter(array_map('intval', explode(',', (string)($_POST['ids'] ?? ''))))), 0, 6);
+            if (!$ids) throw new Exception('沒有要造句的單字');
+            $force = !empty($_POST['force']);
+            $in = implode(',', array_fill(0, count($ids), '?'));
+            $st = $pdo->prepare("SELECT c.id, c.word, c.reading, c.meaning, c.ex_plain FROM vocab_cards c WHERE c.user_id = ? AND c.target_lang = ? AND c.id IN ($in)");
+            $st->execute(array_merge([$uid, $lang], $ids));
+            $words = [];
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $c) {
+                $hasEx = trim((string)$c['ex_plain']) !== '';
+                if (!$force && $hasEx && trim((string)$c['meaning']) !== '') continue;
+                $words[(int)$c['id']] = ['word' => $c['word'], 'reading' => (string)$c['reading'], 'meaning' => (string)$c['meaning'], 'keep' => $hasEx && !$force];
+            }
+            $out = [];
+            if ($words) {
+                require_once 'AiService.php';
+                $ai = new AiService($config);
+                $res = $ai->generateVocabExamples($words);
+                $missing = array_diff_key($words, $res);
+                if ($missing) $res += $ai->generateVocabExamples($missing); // 漏掉的再問一次
+                $up = $pdo->prepare("UPDATE vocab_cards SET ex_plain = ?, ex_html = ?, ex_tw = ?, ex_source = 'ai',
+                    reading = IF(reading IS NULL OR reading = '', ?, reading), meaning = IF(meaning IS NULL OR meaning = '', ?, meaning) WHERE id = ? AND user_id = ?");
+                $gloss = $pdo->prepare("UPDATE vocab_cards SET reading = IF(reading IS NULL OR reading = '', ?, reading), meaning = IF(meaning IS NULL OR meaning = '', ?, meaning) WHERE id = ? AND user_id = ?");
+                foreach ($res as $id => $r) {
+                    if ($words[$id]['keep']) {
+                        $gloss->execute([$r['reading'] ?: null, $r['meaning'] ?: null, $id, $uid]);
+                        $out[$id] = ['reading' => $r['reading'], 'meaning' => $r['meaning']];
+                    } else {
+                        $up->execute([$r['jp_plain'], $r['jp_html'], $r['tw'], $r['reading'] ?: null, $r['meaning'] ?: null, $id, $uid]);
+                        $out[$id] = $r;
+                    }
+                }
+            }
+            echo json_encode(['success' => true, 'items' => $out], JSON_UNESCAPED_UNICODE);
+        } else {
+            throw new Exception('不知道要做什麼');
+        }
+    } catch (Exception $e) {
+        echo json_encode(['success' => false, 'error' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
+    }
+    exit;
+}
+
+$ready = vlReady($pdo);
+$scope = (string)($_GET['scope'] ?? 'all');
+if (!in_array($scope, ['all', 'weak'], true) && !preg_match('/^L\d+$/', $scope)) $scope = 'all';
+$newLimit = (int)($_GET['n'] ?? 20);
+if (!in_array($newLimit, [0, 10, 20, 30, 50], true)) $newLimit = 20;
+
+$cards = []; $queue = null; $lessons = [];
+if ($ready) {
+    vlSync($pdo, $uid, $lang);
+    $queue = vlQueue($pdo, $uid, $lang, $scope, $newLimit);
+    $vocabById = [];
+    $vids = array_filter(array_map(fn($c) => (int)$c['lesson_vocab_id'], $queue['cards']));
+    if ($vids) {
+        $st = $pdo->query("SELECT id, lesson_id, word, reading, meaning, part_of_speech, dict_form FROM lesson_vocab WHERE id IN (" . implode(',', array_unique($vids)) . ")");
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $v) $vocabById[(int)$v['id']] = $v;
+    }
+    foreach ($queue['cards'] as $c) {
+        $o = vlCardOut($pdo, $lang, $c, $vocabById);
+        $o['say'] = lcIsLatin($o['word']) ? trim($o['word']) : (lcCleanWord($o['word']) ?: $o['word']);
+        $cards[] = $o;
+    }
+    // 範圍選單：有課本單字的課
+    try {
+        $st = $pdo->prepare("SELECT l.id, l.title, COALESCE(t.title, '') AS book, COUNT(v.id) AS n FROM lessons l JOIN lesson_vocab v ON v.lesson_id = l.id
+            LEFT JOIN textbooks t ON t.id = l.textbook_id WHERE l.target_lang = ? GROUP BY l.id, l.title, t.id, t.title ORDER BY t.id, l.id");
+        $st->execute([$lang]);
+        $lessons = $st->fetchAll(PDO::FETCH_ASSOC);
+    } catch (PDOException $e) { $lessons = []; }
+}
+$stats = $queue['stats'] ?? [];
+$isJa = $lang === 'ja';
+?>
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>刷單字 - 語言加強中心</title>
+    <link rel="stylesheet" href="theme.css">
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; margin: 0; }
+        .wrap { max-width: 760px; margin: 0 auto; padding: 20px 16px 60px; box-sizing: border-box; }
+        .mode-switch { display: flex; background: var(--light-bg-1); border-radius: 6px; padding: 4px; margin-bottom: 14px; }
+        .mode-btn { flex: 1; text-align: center; padding: 8px 0; font-size: 0.95rem; font-weight: 600; color: var(--text-muted); text-decoration: none; border-radius: 4px; }
+        .mode-btn:hover:not(.active) { background: var(--border-color); }
+        .mode-btn.active { background: var(--card-bg); color: var(--primary-color); pointer-events: none; }
+        .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; font-size: 0.85rem; color: var(--text-muted); }
+        .bar b { color: var(--text-main); }
+        .bar .sp { flex: 1; }
+        select { padding: 6px 8px; border-radius: 6px; font-size: 0.85rem; font-family: inherit; background: var(--light-bg-1); color: var(--text-main); border: 1px solid var(--border-color); max-width: 100%; }
+        .card { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 8px; padding: 16px 18px 20px; min-height: 300px; display: flex; flex-direction: column; cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent; }
+        .card-top { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: 0.78rem; color: var(--text-muted); }
+        .card-top .sp { flex: 1; }
+        .tag { border: 1px solid var(--border-color); border-radius: 999px; padding: 1px 8px; }
+        .tag.weak { border-color: #ff8f73; color: #ff8f73; }
+        .tag.new { border-color: var(--primary-color); color: var(--primary-color); }
+        .face { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 18px 0 6px; gap: 10px; }
+        .word { font-size: 2.6rem; font-weight: 800; line-height: 1.3; word-break: break-word; }
+        .reading { font-size: 1.05rem; color: var(--primary-color); }
+        .meaning { font-size: 1.05rem; color: #57d9a3; font-weight: 600; }
+        .ex { font-size: 1.3rem; line-height: 2.1; margin-top: 8px; padding-top: 14px; border-top: 1px dotted var(--border-color); width: 100%; }
+        .ex rt { font-size: 0.55em; color: var(--primary-color); }
+        .ex-tw { font-size: 1rem; color: var(--text-muted); }
+        .ex-note { font-size: 0.75rem; color: var(--text-muted); }
+        .hint { font-size: 0.82rem; color: var(--text-muted); margin-top: 6px; }
+        .tools { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 12px; }
+        .btn { display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--border-color); background: var(--light-bg-1); color: var(--text-main); border-radius: 6px; padding: 8px 14px; font-size: 0.9rem; cursor: pointer; font-family: inherit; white-space: nowrap; }
+        .btn:hover { border-color: var(--primary-color); }
+        .btn:disabled { opacity: 0.5; cursor: default; }
+        .rate { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 14px; }
+        .rate button { border: 0; border-radius: 6px; padding: 16px 0; font-size: 1rem; font-weight: 700; color: #fff; cursor: pointer; font-family: inherit; }
+        .rate .r1 { background: var(--btn-again, #ff5630); } .rate .r2 { background: var(--btn-hard, #ffab00); } .rate .r3 { background: var(--btn-good, #36b37e); } .rate .r4 { background: var(--btn-easy, #00b8d9); }
+        .rate button:disabled { opacity: 0.5; }
+        .muted { color: var(--text-muted); font-size: 0.85rem; line-height: 1.7; }
+        .err { color: var(--danger-color); font-size: 0.85rem; }
+        .done { text-align: center; padding: 30px 10px; }
+        .done b { font-size: 1.6rem; }
+        .notice { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 8px; padding: 16px 18px; line-height: 1.8; }
+        @media (max-width: 520px) { .word { font-size: 2.2rem; } .ex { font-size: 1.15rem; } .mode-btn { font-size: 0.85rem; } }
+    </style>
+</head>
+<body>
+<?php include 'nav.php'; ?>
+<div class="wrap">
+    <div class="mode-switch">
+        <a href="listen.php" class="mode-btn">聽解</a>
+        <a href="review.php?mode=speaking" class="mode-btn">口說</a>
+        <a href="review.php?mode=output" class="mode-btn">輸出</a>
+        <a href="fsi.php" class="mode-btn">FSI</a>
+        <a href="speech.php" class="mode-btn">一段話</a>
+        <a href="vocab.php" class="mode-btn active">單字</a>
+    </div>
+
+<?php if (!$ready): ?>
+    <div class="notice">刷單字需要新的資料表。請先在 phpMyAdmin 執行 <b>migrations/2026-12-07_add_vocab_cards.sql</b>，再重新整理這頁。</div>
+<?php else: ?>
+    <form class="bar" method="get" id="scopeForm">
+        <span>到期 <b><?= (int)$queue['due'] ?></b>・新單字 <b><?= (int)$queue['new'] ?></b>・不熟的單字共 <b><?= (int)($stats['weak'] ?? 0) ?></b></span>
+        <span class="sp"></span>
+        <select name="scope" onchange="this.form.submit()">
+            <option value="all" <?= $scope === 'all' ? 'selected' : '' ?>>全部（不熟的優先）</option>
+            <option value="weak" <?= $scope === 'weak' ? 'selected' : '' ?>>只刷不熟的單字</option>
+            <?php $book = null; foreach ($lessons as $l): if ($l['book'] !== $book): if ($book !== null) echo '</optgroup>'; $book = $l['book']; ?><optgroup label="<?= $h($book !== '' ? $book : '未指定課本') ?>"><?php endif; ?>
+                <option value="L<?= (int)$l['id'] ?>" <?= $scope === 'L' . $l['id'] ? 'selected' : '' ?>><?= $h($l['title']) ?>（<?= (int)$l['n'] ?> 字）</option>
+            <?php endforeach; if ($book !== null) echo '</optgroup>'; ?>
+        </select>
+        <select name="n" onchange="this.form.submit()" title="每天最多加入幾個新單字（選了某一課時不限）">
+            <?php foreach ([0, 10, 20, 30, 50] as $n): ?><option value="<?= $n ?>" <?= $newLimit === $n ? 'selected' : '' ?>>每天新單字 <?= $n ?></option><?php endforeach; ?>
+        </select>
+    </form>
+
+    <div id="stage"></div>
+    <div class="rate" id="rateRow">
+        <button class="r1" data-s="1">困難</button>
+        <button class="r2" data-s="2">勉強</button>
+        <button class="r3" data-s="3">流利</button>
+        <button class="r4" data-s="4">太簡單</button>
+    </div>
+    <p class="muted" style="margin-top:14px">點卡片：單字 → 例句 → 中文。鍵盤：空白鍵翻面，1–4 評分，P 播放單字，S 播放例句。
+        不熟的單字來自複習時「卡在哪」勾的字、聽解點的不懂單字、一段話想講但不會的字，還有這裡按「困難」的字，會排在前面；按困難的單字這一輪最後會再出一次。例句先從句庫找，找不到會請 AI 造一句。</p>
+<?php endif; ?>
+</div>
+
+<?php if ($ready): ?>
+<script src="study_idle.js?v=<?= @filemtime(__DIR__ . '/study_idle.js') ?>"></script>
+<script>
+(() => {
+    const LANG = <?= json_encode($lang) ?>;
+    const TTS = <?= json_encode(TTS_LANG_CODE) ?>;
+    const IS_JA = <?= $isJa ? 'true' : 'false' ?>;
+    const SOURCES = <?= json_encode(VL_SOURCES, JSON_UNESCAPED_UNICODE) ?>;
+    const cards = <?= json_encode($cards, JSON_UNESCAPED_UNICODE) ?>;
+    const $ = id => document.getElementById(id);
+    const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const MAX_RELEARN = 2;
+
+    let queue = cards.map(c => ({ c, relearn: 0 }));
+    let idx = 0, stage = 0, busy = false;
+    const tally = { 1: 0, 2: 0, 3: 0, 4: 0 };
+    const genPending = new Set();
+    const genFailed = new Set();
+
+    // 學習時數：算「單字」，90 秒沒操作不算
+    const clock = StudyIdle.counter();
+    function saveTime(beacon) {
+        if (clock.peek() < 5) return;
+        const fd = new FormData();
+        fd.append('action', 'save_time'); fd.append('target_lang', LANG); fd.append('study_mode', 'vocab'); fd.append('duration_sec', clock.take());
+        if (beacon && navigator.sendBeacon) navigator.sendBeacon('review.php', fd); else fetch('review.php', { method: 'POST', body: fd }).catch(() => {});
+    }
+    window.addEventListener('pagehide', () => saveTime(true));
+    setInterval(() => saveTime(false), 5 * 60 * 1000);
+
+    async function post(data) {
+        const fd = new FormData();
+        Object.entries(data).forEach(([k, v]) => fd.append(k, v ?? ''));
+        const j = await (await fetch('vocab.php', { method: 'POST', body: fd })).json();
+        if (!j.success) throw new Error(j.error || '失敗');
+        return j;
+    }
+
+    // 沒有例句的卡：先幫接下來幾張造好，翻到時就有
+    function prefetchExamples(force = null) {
+        const ids = force ? [force.id] : [...new Set(queue.slice(idx, idx + 6).map(q => q.c).filter(c => (!c.ex_plain || !c.meaning) && !genPending.has(c.id) && !genFailed.has(c.id)).map(c => c.id))];
+        if (!ids.length) return;
+        ids.forEach(id => genPending.add(id));
+        if (cur() && ids.includes(cur().id)) render();
+        post({ action: 'gen', ids: ids.join(','), force: force ? 1 : '' }).then(j => {
+            ids.forEach(id => { genPending.delete(id); if (!j.items[id]) genFailed.add(id); });
+            Object.entries(j.items).forEach(([id, r]) => {
+                cards.filter(c => c.id === +id).forEach(c => {
+                    if (r.jp_plain) { c.ex_html = r.jp_html; c.ex_plain = r.jp_plain; c.ex_tw = r.tw; c.ex_source = 'ai'; }
+                    if (!c.reading && r.reading) c.reading = r.reading;
+                    if (!c.meaning && r.meaning) c.meaning = r.meaning;
+                });
+            });
+            if (cur() && ids.includes(cur().id)) render();
+        }).catch(err => {
+            ids.forEach(id => { genPending.delete(id); genFailed.add(id); });
+            if (cur() && ids.includes(cur().id)) { render(); const e = $('exErr'); if (e) e.textContent = '例句生成失敗：' + err.message; }
+        });
+    }
+
+    const cur = () => queue[idx] ? queue[idx].c : null;
+
+    function render() {
+        const c = cur();
+        const box = $('stage');
+        document.querySelectorAll('#rateRow button').forEach(b => b.disabled = !c || busy);
+        if (!c) {
+            const total = tally[1] + tally[2] + tally[3] + tally[4];
+            box.innerHTML = `<div class="card done" style="cursor:default">${total ? `<div><b>這一輪完成</b></div>
+                <p class="muted">評了 ${total} 次：困難 ${tally[1]}、勉強 ${tally[2]}、流利 ${tally[3]}、太簡單 ${tally[4]}</p>` : `<div><b>現在沒有要刷的單字</b></div>
+                <p class="muted">到期的單字都刷完了。可以在上面換範圍、調高每天新單字數，或明天再來。</p>`}
+                <div class="tools"><a class="btn" href="vocab.php?<?= $h(http_build_query(['scope' => $scope, 'n' => $newLimit])) ?>">重新整理</a><a class="btn" href="analysis.php">看弱點分析</a></div></div>`;
+            saveTime(false);
+            return;
+        }
+        const tags = [];
+        if (c.isNew) tags.push('<span class="tag new">新單字</span>');
+        if (c.source !== 'lesson') tags.push(`<span class="tag weak">${esc(SOURCES[c.source] || '')}</span>`);
+        else if (c.weak > 0) tags.push(`<span class="tag weak">標過不熟 ${c.weak} 次</span>`);
+        if (c.lapses > 0) tags.push(`<span class="tag weak">困難 ${c.lapses} 次</span>`);
+        if (c.level) tags.push(`<span class="tag">${esc(c.level)}</span>`);
+        if (queue[idx].relearn) tags.push('<span class="tag">再來一次</span>');
+
+        let face = `<div class="word">${esc(c.word)}</div>`;
+        if (stage >= 1) {
+            if (c.reading && c.reading !== c.word) face += `<div class="reading">${esc(c.reading)}</div>`;
+            if (c.ex_plain) {
+                face += `<div class="ex">${c.ex_html || esc(c.ex_plain)}</div>`;
+            } else if (genPending.has(c.id)) {
+                face += `<div class="ex muted">句庫裡沒有這個字的句子，正在請 AI 造一句…</div>`;
+            } else {
+                face += `<div class="ex muted">句庫裡沒有這個字的句子。<div class="err" id="exErr"></div><div class="tools"><button class="btn" data-act="gen">請 AI 造一句</button></div></div>`;
+            }
+        }
+        if (stage >= 2) {
+            if (c.meaning) face += `<div class="meaning">${esc(c.meaning)}</div>`;
+            if (c.ex_tw) face += `<div class="ex-tw">${esc(c.ex_tw)}</div>`;
+            if (c.ex_plain) face += `<div class="ex-note">${c.ex_source === 'ai' ? '例句由 AI 造' : c.ex_source === 'context' ? '例句是你當時遇到這個字的句子' : '例句來自句庫'}</div>`;
+        }
+        const hint = stage === 0 ? '點一下看例句' : stage === 1 ? '再點一下看中文' : '';
+        box.innerHTML = `<div class="card" id="card">
+            <div class="card-top">${tags.join('')}<span class="sp"></span><span>${idx + 1} / ${queue.length}</span></div>
+            <div class="face">${face}${hint ? `<div class="hint">${hint}</div>` : ''}</div>
+            <div class="tools" onclick="event.stopPropagation()">
+                <button class="btn" data-act="say">播放單字</button>
+                <button class="btn" data-act="ex" ${c.ex_plain ? '' : 'disabled'}>播放例句</button>
+                <button class="btn" data-act="exslow" ${c.ex_plain ? '' : 'disabled'}>慢速例句</button>
+                ${stage >= 1 && c.ex_plain ? `<button class="btn" data-act="regen" ${genPending.has(c.id) ? 'disabled' : ''}>換一句例句</button>` : ''}
+            </div>
+        </div>`;
+    }
+
+    // 播放：日文單字有讀音時用假名標注念，避免 TTS 念錯
+    const player = new Audio();
+    async function play(text, html, rate = 1) {
+        if (!text) return;
+        clock.start(); StudyIdle.mark();
+        const fd = new FormData();
+        fd.append('text', text); fd.append('lang', TTS); fd.append('html', html || '');
+        try {
+            const j = await (await fetch('api.php', { method: 'POST', body: fd })).json();
+            if (!j.audioUrl) throw new Error(j.error || '沒有音檔');
+            player.src = j.audioUrl; player.playbackRate = rate; await player.play();
+        } catch (e) { console.log('播放失敗', e); }
+    }
+    function sayWord() {
+        const c = cur(); if (!c) return;
+        const kanji = /[一-鿿]/.test(c.say);
+        play(c.say, IS_JA && kanji && c.reading && !/[（(／\/・、]/.test(c.reading) ? `<ruby>${esc(c.say)}<rt>${esc(c.reading)}</rt></ruby>` : '');
+    }
+    const sayEx = (rate = 1) => { const c = cur(); if (c && c.ex_plain) play(c.ex_plain, c.ex_html, rate); };
+
+    function flip() {
+        const c = cur(); if (!c || stage >= 2) return;
+        clock.start();
+        stage++;
+        if (stage === 1 && !c.ex_plain && !genPending.has(c.id) && !genFailed.has(c.id)) prefetchExamples();
+        render();
+    }
+
+    async function rate(score) {
+        const q = queue[idx];
+        if (!q || busy) return;
+        clock.start();
+        busy = true; render();
+        try {
+            await post({ action: 'rate', card_id: q.c.id, score, stage, is_relearn: q.relearn ? 1 : '' });
+            tally[score]++;
+            if (!q.relearn) { q.c.isNew = false; if (score === 1) q.c.lapses++; }
+            // 困難的單字這一輪最後再考一次（最多兩次）
+            if (score === 1 && q.relearn < MAX_RELEARN) queue.push({ c: q.c, relearn: q.relearn + 1 });
+            idx++; stage = 0;
+        } catch (e) {
+            alert('評分沒有存到：' + e.message);
+        }
+        busy = false;
+        render();
+        prefetchExamples();
+    }
+
+    $('stage').addEventListener('click', e => {
+        const b = e.target.closest('[data-act]');
+        if (b) {
+            e.stopPropagation();
+            const act = b.dataset.act;
+            if (act === 'say') sayWord();
+            else if (act === 'ex') sayEx(1);
+            else if (act === 'exslow') sayEx(0.7);
+            else if (act === 'gen') { genFailed.delete(cur().id); prefetchExamples(); render(); }
+            else if (act === 'regen') prefetchExamples(cur());
+            return;
+        }
+        if (e.target.closest('#card')) flip();
+    });
+    document.querySelectorAll('#rateRow button').forEach(b => b.addEventListener('click', () => rate(+b.dataset.s)));
+    document.addEventListener('keydown', e => {
+        if (e.target.closest('input, select, textarea')) return;
+        if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); flip(); }
+        else if (['1', '2', '3', '4'].includes(e.key)) rate(+e.key);
+        else if (e.key === 'p' || e.key === 'P') sayWord();
+        else if (e.key === 's' || e.key === 'S') sayEx(1);
+    });
+
+    render();
+    prefetchExamples();
+})();
+</script>
+<?php endif; ?>
+</body>
+</html>

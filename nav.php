@@ -29,7 +29,7 @@ $navLinks = [
     'models.php'        => 'AI 模型',
 ];
 // 編輯模擬考時，導航列仍標在「模擬考」
-$navActive = ['mock_editor.php' => 'mock_test.php', 'library_check.php' => 'textbook.php', 'listen.php' => 'review.php', 'listen_sentences.php' => 'review.php', 'fsi.php' => 'review.php', 'speech.php' => 'review.php', 'textbook_ai.php' => 'textbook.php'][$navCurrent] ?? $navCurrent;
+$navActive = ['mock_editor.php' => 'mock_test.php', 'library_check.php' => 'textbook.php', 'listen.php' => 'review.php', 'listen_sentences.php' => 'review.php', 'fsi.php' => 'review.php', 'speech.php' => 'review.php', 'vocab.php' => 'review.php', 'textbook_ai.php' => 'textbook.php'][$navCurrent] ?? $navCurrent;
 
 // 切換語言時保留目前頁面的網址參數（例如選好的課程）
 $navQuery = $_GET;
