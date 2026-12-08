@@ -1222,6 +1222,8 @@ PROMPT;
         $avoid = $hints['scenes'] ? implode('、', $hints['scenes']) : '（無）';
         $skillText = '';
         foreach ($skills as $type => $desc) $skillText .= "- {$type}：{$desc}\n";
+        $shapeText = '';
+        foreach (['point', 'task', 'announce'] as $type) if (isset($skills[$type])) $shapeText .= "- {$type}：" . $this->listeningShape($type) . "\n";
         $prompt = <<<PROMPT
 你是 {$L['exam']} 聽力測驗的出題老師。學生是{$L['learner']}，程度約 {$level}。請出 4 題{$L['name']}聽力題，每種題型一題，每題要練到指定的訓練目的。
 
@@ -1232,6 +1234,8 @@ PROMPT;
 
 【這次每題的訓練目的】
 {$skillText}
+【這次每題的結構】（每次隨機指定，避免學生猜到「答案都在最後轉折」，一定要照做）
+{$shapeText}
 【題型】
 1. point（抓重點）：兩個人的對話。question.prompt 是先告訴學生要聽什麼的問題（例如「女の人はどうして遅れましたか」）。對話裡要有干擾：會提到其他看起來像答案的東西，正解要靠聽懂關鍵那一句。4 個選項。
 2. task（接下來做什麼）：兩個人的對話，通常一方請另一方做事，中間會提到好幾件事，有的已經做了、有的不用做、有的改了。question.prompt 例如「男の人はこのあとまず何をしますか」。4 個選項。
@@ -1245,6 +1249,8 @@ PROMPT;
 - key_line：關鍵那一句在 script 的索引（0 起算）。
 - scene：情境，短短幾個字（例如「車站月台」「公司茶水間」），四題的情境都要不一樣。
 - 說話要自然，像真的會聽到的{$L['name']}，不要像課本例句一句一句念。
+- 句數照【程度】的範圍，不要超過上限；每一句一到兩個短句就好，不要每句都很長。
+- 不要老是用固定的轉折開場白（例如 Actually / The truth is / Wait, scratch that / 実は / やっぱり），轉折要自然，四題不要用同一種說法。
 - 不要用任何表情符號或特殊符號。
 
 只回傳 JSON：
@@ -1276,7 +1282,9 @@ PROMPT;
 請每題出一題「變化題」：題型、訓練目的、程度都一樣，讓他再練一次同一種聽力技巧，但是：
 - 換一個情境和人物，數字、時間、地點、物品都要換掉；
 - 換一個問法或問的角度（例如原本問理由，可以改成問「不是因為什麼」；原本問第一件事，可以改成問最後決定的事），但仍然練同一個訓練目的；
-- 正解不能跟原題一樣，干擾要設計在同樣容易聽錯的地方。
+- 正解不能跟原題一樣，干擾要設計在同樣容易聽錯的地方；
+- 關鍵句的位置和結構要跟原題不一樣（原題答案在最後轉折，就改成答案在前面或中間、後面再講別的；或者沒有轉折、要把兩句合起來才知道），不要讓學生學到「只聽最後」；
+- 句數照原題程度的範圍，不要比原題長，每一句一到兩個短句就好；不要用 Actually / The truth is / Wait, scratch that / 実は 這類固定開場白。
 
 {$text}
 
@@ -1470,21 +1478,51 @@ PROMPT;
     }
 
     // 聽解：各級數的長度與說話方式
+    // 程度＝用字、速度、暗示的難度，不是越長越難：實際考試的對話題大約 6–12 句，高級也不會無限拉長
     private function listeningSpec($level) {
         $map = [
             'N5' => '對話 4–6 句、每句很短，用です・ます形，速度慢，只用最基本的單字。',
             'N4' => '對話 6–8 句，です・ます形為主，可以有一點普通體，日常生活話題。',
             'N3' => '對話 8–10 句，自然速度，普通體與です・ます形混用，有省略和口語說法（〜ちゃう、〜てる）。',
-            'N2' => '對話 10–12 句，自然速度，職場與社會話題，有敬語和委婉說法。',
-            'N1' => '對話 12 句以上，自然快速，抽象或專業話題，大量委婉、暗示與敬語。',
+            'N2' => '對話 8–11 句，自然速度，職場與社會話題，有敬語和委婉說法。',
+            'N1' => '對話 9–12 句（最多 12 句），自然快速，抽象或專業話題，難在委婉、暗示與敬語，不是靠拉長。',
             'A1' => 'Dialogue of 4–6 very short lines, slow and clear, basic everyday words.',
             'A2' => 'Dialogue of 6–8 lines, everyday topics, simple past and future.',
-            'B1' => 'Dialogue of 8–10 lines at natural speed, some phrasal verbs and contractions.',
-            'B2' => 'Dialogue of 10–12 lines at natural speed, work and social topics, idioms.',
-            'C1' => 'Dialogue of 12+ lines, fast natural speech, implied meaning and nuance.',
-            'C2' => 'Dialogue of 12+ lines, fast natural speech, abstract topics, subtle implication.',
+            'B1' => 'Dialogue of 7–9 lines at natural speed, some phrasal verbs and contractions.',
+            'B2' => 'Dialogue of 8–10 lines at natural speed, work and social topics, idioms.',
+            'C1' => 'Dialogue of 8–11 lines (11 at most), fast natural speech; difficulty comes from implied meaning, nuance and vocabulary, not from length.',
+            'C2' => 'Dialogue of 9–12 lines (12 at most), fast natural speech, abstract topics, subtle implication; not longer, just harder.',
         ];
         return $map[$level] ?? $map['N4'];
+    }
+
+    // 每題隨機指定關鍵句的位置和結構，避免題目都是「前面干擾、最後一句轉折」
+    private function listeningShape($type) {
+        $shapes = [
+            'point' => [
+                '答案在前三分之一就說了，後面在聊別的或提到看似相關、但不是被問的事（干擾在後面）。',
+                '答案在中間，前後都有干擾。',
+                '沒有轉折：一路講下來，答案要把兩句的資訊合起來才知道（key_line 填比較關鍵的那句）。',
+                '有轉折，但轉了兩次：先說 A，改成 B，最後又回到 A 或變成 C。',
+                '答案是對方確認或補充出來的（例如另一人追問後才說清楚），不是用「其實」開頭的那句。',
+                '經典的轉折：前面講表面理由，後面才講真正的。這種結構這次可以用。',
+            ],
+            'task' => [
+                '第一件要做的事在前半就決定了，後半在講之後才做或不用做的事。',
+                '中途改過一次，改的地方在中間，後面還有幾句在講其他已經做完的事。',
+                '沒有改變決定：從幾件事裡靠條件判斷（例如「那個要等某人回來才能做」）找出第一件。',
+                '改了兩次：先 A，改 B，最後因為某原因又決定 A 或 C。',
+                '最後一句才改變決定。這種結構這次可以用。',
+            ],
+            'announce' => [
+                '被問的資訊在廣播一開始就說了，後面是其他注意事項。',
+                '被問的資訊在中間，前後有其他數字或地點。',
+                '廣播最後才補充變更。這種結構這次可以用。',
+                '同一件事說了兩次但第二次有更正（例如人數或時間），要聽更正後的。',
+            ],
+        ];
+        $list = $shapes[$type] ?? [''];
+        return $list[array_rand($list)];
     }
 
     /**
