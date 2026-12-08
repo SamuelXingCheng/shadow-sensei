@@ -83,6 +83,33 @@ function vlSync(PDO $pdo, $uid, $lang) {
         return vlVocabInSentence($withKeys($byId[$vid]), $plain, $html);
     };
     $tooShort = fn($w) => !lcIsLatin($w) && (mb_strlen($w) < 2 || (!lcHasKanji($w) && mb_strlen($w) <= 2));
+    // 比對很花時間（每個標記都要跟全部課本單字比、每次重算語幹），先把每個課本單字比對要用的東西算好，同一個字的結果也記下來
+    $prep = [];
+    foreach ($vocabRows as $v) {
+        $prep[] = ['id' => (int)$v['id'], 'v' => $v, 'latin' => lcIsLatin($v['word'] ?? ''), 'lw' => mb_strtolower(trim((string)$v['word'])),
+            'cw' => lcCleanWord($v['word']), 'cr' => lcCleanWord($v['reading'] ?? ''), 'cd' => !empty($v['dict_form']) ? lcCleanWord($v['dict_form']) : null,
+            'keys' => array_values(array_filter($withKeys($v)['keys'], fn($k) => mb_strlen($k) >= 2 || lcHasKanji($k)))];
+    }
+    $matchCache = [];
+    // 跟 lcTagMatches 同一套規則，回傳對得到的課本單字 id（照課本順序）；英文照舊用 lcTagMatches
+    $matches = function ($w) use (&$matchCache, $prep) {
+        if (isset($matchCache[$w])) return $matchCache[$w];
+        $out = [];
+        $latin = lcIsLatin($w);
+        $t = $latin ? '' : lcCleanWord($w);
+        foreach ($prep as $p) {
+            if ($latin || $p['latin']) { if (lcTagMatches($w, $p['v'])) $out[] = $p['id']; continue; }
+            if ($t === '') break;
+            $ok = $t === $p['cw'] || ($p['cr'] !== '' && $t === $p['cr']) || $t === (string)$p['v']['word'] || ($p['cd'] !== null && $t === $p['cd']);
+            if (!$ok) foreach ($p['keys'] as $k) if (mb_strpos($t, $k) === 0) { $ok = true; break; }
+            if ($ok) $out[] = $p['id'];
+        }
+        return $matchCache[$w] = $out;
+    };
+    $resolveCache = [];
+    $resolve = function ($w) use (&$resolveCache, $vocabRows) {
+        return array_key_exists($w, $resolveCache) ? $resolveCache[$w] : ($resolveCache[$w] = $vocabRows ? lcResolveVocabId($w, $vocabRows) : null);
+    };
     $resolved = [];
     $add = function ($key, $word, $vid, $source, $n, $ex, $meaning) use (&$resolved) {
         if (!isset($resolved[$key])) { $resolved[$key] = ['word' => $word, 'vid' => $vid, 'source' => $source, 'n' => 0, 'ex' => null, 'meaning' => $meaning]; }
@@ -91,19 +118,19 @@ function vlSync(PDO $pdo, $uid, $lang) {
         if ($source !== 'marked' && $resolved[$key]['source'] === 'marked') $resolved[$key]['source'] = $source;
     };
     foreach ($weak as $w => $item) { // 聽解、一段話
-        $vid = $vocabRows ? lcResolveVocabId($w, $vocabRows) : null;
+        $vid = $resolve($w);
         if ($vid && $item['ex'] && !$inSentence($vid, $item['ex'][0], $item['ex'][1])) $vid = null;
         if (!$vid && $tooShort($w)) continue;
         // 課本單字用課本的意思，例句另外找（當時那句的意思可能不同，例如「かけます」課本是打電話、句子是鎖門）
         $add($vid ? 'v' . $vid : 'w' . $w, $vid ? $byId[$vid]['word'] : $w, $vid, $item['source'], $item['n'], $vid ? null : $item['ex'], $item['meaning']);
     }
     foreach ($marks as [$w, $r]) {
-        $vid = $vocabRows ? lcResolveVocabId($w, $vocabRows) : null;
+        $vid = $resolve($w);
         if ($vid && !$inSentence($vid, $r['jp_plain'], $r['jp_html'])) {
             // 第一個對到的不在句子裡：在這一句裡用到的課本單字中再找一次
             $vid = null;
-            foreach ($vocabRows as $v) {
-                if (lcTagMatches($w, $v) && $inSentence((int)$v['id'], $r['jp_plain'], $r['jp_html'])) { $vid = (int)$v['id']; break; }
+            foreach ($matches($w) as $cand) {
+                if ($inSentence($cand, $r['jp_plain'], $r['jp_html'])) { $vid = $cand; break; }
             }
         }
         if (!$vid && $tooShort($w)) continue;
