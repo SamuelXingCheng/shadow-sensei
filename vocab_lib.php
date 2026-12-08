@@ -249,6 +249,24 @@ function vlQueue(PDO $pdo, $uid, $lang, $scope = 'all', $newLimit = 20) {
     return ['cards' => array_merge($due, $new), 'due' => count($due), 'new' => count($new), 'stats' => $stats];
 }
 
+// 今天的份刷完後「繼續刷」：還沒到期的卡和超過每天上限的新卡，越不熟越前面；$exclude 是這次已經出過的卡
+function vlExtra(PDO $pdo, $uid, $lang, $scope, array $exclude, $limit = 20) {
+    $where = "c.user_id = ? AND c.target_lang = ?";
+    $params = [$uid, $lang];
+    if ($scope === 'weak') $where .= " AND (c.weak_count > 0 OR c.lapses > 0 OR c.source <> 'lesson')";
+    elseif (preg_match('/^L(\d+)$/', $scope, $m)) { $where .= " AND v.lesson_id = ?"; $params[] = (int)$m[1]; }
+    $exclude = array_values(array_filter(array_map('intval', $exclude)));
+    if ($exclude) $where .= " AND c.id NOT IN (" . implode(',', $exclude) . ")";
+    $cols = "c.*, v.lesson_id, v.part_of_speech, v.dict_form, v.level";
+    try { $pdo->query("SELECT level FROM lesson_vocab LIMIT 1"); } catch (PDOException $e) { $cols = "c.*, v.lesson_id, v.part_of_speech, v.dict_form, NULL AS level"; }
+    // 不熟程度：困難次數、標記次數、不熟的來源；同樣不熟的，練過但係數低、快到期的先出，沒練過的新卡排後面
+    $st = $pdo->prepare("SELECT $cols FROM vocab_cards c LEFT JOIN lesson_vocab v ON v.id = c.lesson_vocab_id WHERE $where
+        ORDER BY (c.lapses * 2 + c.weak_count + (c.source <> 'lesson')) DESC, (c.next_review_time IS NULL), c.ease_factor ASC, c.next_review_time ASC, v.lesson_id, v.sort_order, c.id
+        LIMIT " . (int)$limit);
+    $st->execute($params);
+    return $st->fetchAll(PDO::FETCH_ASSOC);
+}
+
 // 給前端的卡片資料（沒有例句的先去句庫找，找到就存起來）
 // 課本單字表裡有些是整句說法（すみません、ちょっと時間を貸してください），不是單字：不找例句，翻開直接看中文
 function vlIsPhrase($word) {
@@ -288,11 +306,13 @@ function vlCardOut(PDO $pdo, $lang, array $c, array $vocabById) {
 }
 
 // 評分：跟句子複習同一套 SM-2（困難當天再來、勉強小幅拉長、流利照係數、太簡單拉更長）
-function vlRate(PDO $pdo, $uid, $cardId, $score, $stage = 0, $isRelearn = false) {
+function vlRate(PDO $pdo, $uid, $cardId, $score, $stage = 0, $isRelearn = false, $isExtra = false) {
     $st = $pdo->prepare("SELECT * FROM vocab_cards WHERE id = ? AND user_id = ?");
     $st->execute([$cardId, $uid]);
     $c = $st->fetch(PDO::FETCH_ASSOC);
     if (!$c) throw new Exception('找不到這張單字卡');
+    // 加練（還沒到期就拿出來刷）：答得出來不把間隔拉長（提早複習拉長會排太遠），只記紀錄；按困難一樣重新排程
+    if ($isExtra && $c['next_review_time'] !== null && $score > 1) $isRelearn = true;
     $ease = (float)$c['ease_factor']; $iv = (int)$c['interval_days']; $reps = (int)$c['repetitions']; $lapses = (int)$c['lapses'];
     // 同一輪重考只記紀錄，不再動排程（第一次評分已經排好了）
     if (!$isRelearn) {

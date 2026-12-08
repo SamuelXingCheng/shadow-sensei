@@ -6,6 +6,22 @@
 require_once 'db.php';
 require_once 'vocab_lib.php';
 
+function vlBuildCards(PDO $pdo, $lang, array $rows) {
+    $vocabById = [];
+    $vids = array_filter(array_map(fn($c) => (int)$c['lesson_vocab_id'], $rows));
+    if ($vids) {
+        $st = $pdo->query("SELECT * FROM lesson_vocab WHERE id IN (" . implode(',', array_unique($vids)) . ")");
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $v) $vocabById[(int)$v['id']] = $v;
+    }
+    $out = [];
+    foreach ($rows as $c) {
+        $o = vlCardOut($pdo, $lang, $c, $vocabById);
+        $o['say'] = lcIsLatin($o['word']) ? trim($o['word']) : (lcCleanWord($o['word']) ?: $o['word']);
+        $out[] = $o;
+    }
+    return $out;
+}
+
 $uid = (int)CURRENT_USER_ID;
 $lang = CURRENT_LANG;
 $h = fn($s) => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
@@ -18,8 +34,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($action === 'rate') {
             $score = (int)($_POST['score'] ?? 0);
             if ($score < 1 || $score > 4) throw new Exception('評分不對');
-            $r = vlRate($pdo, $uid, (int)($_POST['card_id'] ?? 0), $score, (int)($_POST['stage'] ?? 0), !empty($_POST['is_relearn']));
+            $r = vlRate($pdo, $uid, (int)($_POST['card_id'] ?? 0), $score, (int)($_POST['stage'] ?? 0), !empty($_POST['is_relearn']), !empty($_POST['is_extra']));
             echo json_encode(['success' => true] + $r, JSON_UNESCAPED_UNICODE);
+        } elseif ($action === 'more') {
+            $scope = (string)($_POST['scope'] ?? 'all');
+            if (!in_array($scope, ['all', 'weak'], true) && !preg_match('/^L\d+$/', $scope)) $scope = 'all';
+            $rows = vlExtra($pdo, $uid, $lang, $scope, explode(',', (string)($_POST['exclude'] ?? '')), 20);
+            echo json_encode(['success' => true, 'cards' => vlBuildCards($pdo, $lang, $rows)], JSON_UNESCAPED_UNICODE);
         } elseif ($action === 'gen') {
             // 幫這幾張卡造例句（最多 6 張）；force=1 時就算已經有例句也換一句新的。
             // 已經有例句、只是缺讀音或意思的（複習時標的字不在課本裡），AI 一樣造一句，但只拿它的讀音和意思
@@ -76,17 +97,7 @@ $cards = []; $queue = null; $lessons = [];
 if ($ready) {
     vlSync($pdo, $uid, $lang);
     $queue = vlQueue($pdo, $uid, $lang, $scope, $newLimit);
-    $vocabById = [];
-    $vids = array_filter(array_map(fn($c) => (int)$c['lesson_vocab_id'], $queue['cards']));
-    if ($vids) {
-        $st = $pdo->query("SELECT * FROM lesson_vocab WHERE id IN (" . implode(',', array_unique($vids)) . ")");
-        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $v) $vocabById[(int)$v['id']] = $v;
-    }
-    foreach ($queue['cards'] as $c) {
-        $o = vlCardOut($pdo, $lang, $c, $vocabById);
-        $o['say'] = lcIsLatin($o['word']) ? trim($o['word']) : (lcCleanWord($o['word']) ?: $o['word']);
-        $cards[] = $o;
-    }
+    $cards = vlBuildCards($pdo, $lang, $queue['cards']);
     // 範圍選單：有課本單字的課
     try {
         $st = $pdo->prepare("SELECT l.id, l.title, COALESCE(t.title, '') AS book, COUNT(v.id) AS n FROM lessons l JOIN lesson_vocab v ON v.lesson_id = l.id
@@ -136,6 +147,7 @@ $isJa = $lang === 'ja';
         .tools { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 12px; }
         .btn { display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--border-color); background: var(--light-bg-1); color: var(--text-main); border-radius: 6px; padding: 8px 14px; font-size: 0.9rem; cursor: pointer; font-family: inherit; white-space: nowrap; }
         .btn:hover { border-color: var(--primary-color); }
+        .btn.primary { background: var(--primary-color); border-color: var(--primary-color); color: #fff; font-weight: 600; }
         .btn:disabled { opacity: 0.5; cursor: default; }
         .rate { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 14px; }
         .rate button { border: 0; border-radius: 6px; padding: 16px 0; font-size: 1rem; font-weight: 700; color: #fff; cursor: pointer; font-family: inherit; }
@@ -179,6 +191,7 @@ $isJa = $lang === 'ja';
         </select>
     </form>
 
+    <div class="err" id="saveErr" style="display:none"></div>
     <div id="stage"></div>
     <div class="rate" id="rateRow">
         <button class="r1" data-s="1">困難</button>
@@ -203,6 +216,7 @@ $isJa = $lang === 'ja';
     const $ = id => document.getElementById(id);
     const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     const MAX_RELEARN = 2;
+    const SCOPE = <?= json_encode($scope) ?>;
 
     let queue = cards.map(c => ({ c, relearn: 0 }));
     let idx = 0, stage = 0, busy = false;
@@ -258,10 +272,13 @@ $isJa = $lang === 'ja';
         const box = $('stage');
         document.querySelectorAll('#rateRow button').forEach(b => b.disabled = !c || busy);
         if (!c) {
+            if (loadingMore) { box.innerHTML = `<div class="card done" style="cursor:default"><p class="muted">正在找下一批不熟的單字…</p></div>`; return; }
             const total = tally[1] + tally[2] + tally[3] + tally[4];
+            const more = noMore ? '<p class="muted">這個範圍的單字都刷過一遍了。</p>'
+                : '<div class="tools"><button class="btn primary" data-act="more">繼續刷（最不熟的先出）</button></div><p class="muted">一直刷下去，不受每天數量限制。還沒到期的單字答對不會把下次複習排更遠，按困難一樣會排回來。</p>';
             box.innerHTML = `<div class="card done" style="cursor:default">${total ? `<div><b>這一輪完成</b></div>
-                <p class="muted">評了 ${total} 次：困難 ${tally[1]}、勉強 ${tally[2]}、流利 ${tally[3]}、太簡單 ${tally[4]}</p>` : `<div><b>現在沒有要刷的單字</b></div>
-                <p class="muted">到期的單字都刷完了。可以在上面換範圍、調高每天新單字數，或明天再來。</p>`}
+                <p class="muted">評了 ${total} 次：困難 ${tally[1]}、勉強 ${tally[2]}、流利 ${tally[3]}、太簡單 ${tally[4]}</p>` : `<div><b>今天到期的單字都刷完了</b></div>`}
+                ${more}
                 <div class="tools"><a class="btn" href="vocab.php?<?= $h(http_build_query(['scope' => $scope, 'n' => $newLimit])) ?>">重新整理</a><a class="btn" href="analysis.php">看弱點分析</a></div></div>`;
             saveTime(false);
             return;
@@ -274,6 +291,7 @@ $isJa = $lang === 'ja';
         if (c.phrase) tags.push('<span class="tag">常用說法</span>');
         if (c.level) tags.push(`<span class="tag">${esc(c.level)}</span>`);
         if (queue[idx].relearn) tags.push('<span class="tag">再來一次</span>');
+        else if (queue[idx].extra) tags.push('<span class="tag">加練</span>');
 
         let face = `<div class="word${c.phrase ? ' phrase' : ''}">${esc(c.main || c.word)}</div>`;
         if (c.note) face += `<div class="word-note">${esc(c.note)}</div>`;
@@ -341,22 +359,47 @@ $isJa = $lang === 'ja';
         render();
     }
 
-    async function rate(score) {
+    // 評分不等伺服器：馬上換下一張，背景依序存；沒存到的會重試，真的失敗才提示
+    let saveChain = Promise.resolve();
+    let saveFails = 0;
+    function saveRate(data) {
+        saveChain = saveChain.then(async () => {
+            for (let i = 0; i < 3; i++) {
+                try { await post(data); return; } catch (e) { if (i === 2) { saveFails++; showSaveErr(e.message); } else await new Promise(r => setTimeout(r, 800 * (i + 1))); }
+            }
+        });
+    }
+    function showSaveErr(msg) { const e = $('saveErr'); if (e) { e.textContent = `有 ${saveFails} 次評分沒有存到（${msg}），請檢查網路後重新整理。`; e.style.display = 'block'; } }
+
+    function rate(score) {
         const q = queue[idx];
         if (!q || busy) return;
         clock.start();
-        busy = true; render();
+        saveRate({ action: 'rate', card_id: q.c.id, score, stage, is_relearn: q.relearn ? 1 : '', is_extra: q.extra ? 1 : '' });
+        tally[score]++;
+        seen.add(q.c.id);
+        if (!q.relearn) { q.c.isNew = false; if (score === 1) q.c.lapses++; }
+        // 困難的單字這一輪最後再考一次（最多兩次）
+        if (score === 1 && q.relearn < MAX_RELEARN) queue.push({ c: q.c, relearn: q.relearn + 1, extra: q.extra });
+        idx++; stage = 0;
+        if (keepGoing && queue.length - idx <= 3) loadMore();
+        render();
+        prefetchExamples();
+    }
+
+    // 一直刷：今天的份刷完後，接著出還沒到期、但最不熟的單字
+    const seen = new Set();
+    let keepGoing = false, loadingMore = false, noMore = false;
+    async function loadMore() {
+        if (loadingMore || noMore) return;
+        loadingMore = true; if (!cur()) render();
         try {
-            await post({ action: 'rate', card_id: q.c.id, score, stage, is_relearn: q.relearn ? 1 : '' });
-            tally[score]++;
-            if (!q.relearn) { q.c.isNew = false; if (score === 1) q.c.lapses++; }
-            // 困難的單字這一輪最後再考一次（最多兩次）
-            if (score === 1 && q.relearn < MAX_RELEARN) queue.push({ c: q.c, relearn: q.relearn + 1 });
-            idx++; stage = 0;
-        } catch (e) {
-            alert('評分沒有存到：' + e.message);
-        }
-        busy = false;
+            const exclude = [...new Set([...seen, ...queue.slice(idx).map(q => q.c.id)])];
+            const j = await post({ action: 'more', scope: SCOPE, exclude: exclude.join(',') });
+            if (!j.cards.length) noMore = true;
+            j.cards.forEach(c => { cards.push(c); queue.push({ c, relearn: 0, extra: !c.isNew }); });
+        } catch (e) { alert('載入更多單字失敗：' + e.message); keepGoing = false; }
+        loadingMore = false;
         render();
         prefetchExamples();
     }
@@ -372,6 +415,7 @@ $isJa = $lang === 'ja';
             else if (act === 'exslow') sayEx(0.7);
             else if (act === 'gen') { genFailed.delete(cur().id); prefetchExamples(); render(); }
             else if (act === 'regen') prefetchExamples(cur());
+            else if (act === 'more') { keepGoing = true; loadMore(); }
             return;
         }
         if (e.target.closest('#card') && !e.target.closest('.tools')) flip();
