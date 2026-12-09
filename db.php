@@ -29,6 +29,10 @@ define('CURRENT_LANG', $_SESSION['target_lang']);
 define('TTS_LANG_CODE', CURRENT_LANG === 'ja' ? 'ja-JP' : 'en-US');
 define('CURRENT_USER_ID', $_SESSION['user_id']);
 
+// 之後的程式只讀 session、不寫：先放掉 session 鎖。PHP 同一個人的請求會排隊等 session，
+// 不放的話一個慢的請求（例如請 AI 造例句、出題要好幾秒）會讓評分、播放語音、換頁全部跟著等。
+session_write_close();
+
 $dbHost = $config['DB_HOST'] ?? 'localhost'; 
 $dbName = $config['DB_NAME'] ?? 'wlqqsjda_jp_driller_db';
 $dbUser = $config['DB_USER'] ?? '';
