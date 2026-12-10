@@ -14,6 +14,7 @@ $h = fn($s) => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
 $uid = (int)CURRENT_USER_ID;
 $lang = CURRENT_LANG;
 $ready = mtReady($pdo);
+$fmtTime = fn($s) => sprintf('%d:%02d', intdiv((int)$s, 60), (int)$s % 60);
 
 // 每塊上傳多大：看主機的上傳限制，留一點空間
 $iniBytes = function ($v) {
@@ -149,7 +150,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             $from = (int)$m['progress_sec'];
                             $dur = (int)$m['duration_sec'];
                             $to = $dur > 0 ? min($dur, $from + MT_WINDOW_SEC) : $from + MT_WINDOW_SEC;
-                            $r = $ai->transcribeMaterial($file, $from, $to, (string)$m['field']);
+                            try {
+                                $r = $ai->transcribeMaterial($file, $from, $to, (string)$m['field']);
+                            } catch (AiBlockedException $e) {
+                                // 換了說法和模型還是被安全過濾擋：這一段先略過（標出來），繼續轉下一段，不要整份卡住
+                                $r = ['segments' => [['t' => $from, 'sp' => '', 'text' => '（' . $fmtTime($from) . '–' . $fmtTime($to) . ' 這一段被 AI 的安全過濾擋下，沒有轉出來）', 'skip' => 1]], 'ended' => false];
+                                $out['note'] = '有一段被 AI 的安全過濾擋下，已略過，繼續轉下一段';
+                            }
                             $segs = array_merge($segs, $r['segments']);
                             // 長度不知道時（有些格式瀏覽器讀不到長度）：AI 說錄音結束了、或這段完全沒聲音就停（最多 6 小時）
                             $done = $dur > 0 ? $to >= $dur : ($r['ended'] || !$r['segments'] || $to >= 21600);
@@ -163,6 +170,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         }
                         if ($done) {
                             if (!$segs) throw new Exception('錄音裡沒有聽到說話。');
+                            if (!array_filter($segs, fn($x) => empty($x['skip']))) {
+                                // 每一段都被擋：清掉重來的話也一樣，先停在這裡讓使用者決定
+                                $pdo->prepare("UPDATE materials SET transcript = NULL, progress_sec = 0 WHERE id = ?")->execute([$m['id']]);
+                                throw new Exception('整份錄音每一段都被 AI 的安全過濾擋下（多半是誤判，例如討論災害、事故、安全分析）。可以到「AI 模型」頁把「錄音／文件：轉逐字稿」換成別的模型，再回來按「繼續」重新轉。');
+                            }
                             $ai->geminiDeleteFile($m['gemini_file']);
                             $pdo->prepare("UPDATE materials SET status = 'extracting', gemini_file = NULL, gemini_uri = NULL WHERE id = ?")->execute([$m['id']]);
                             $out['status'] = 'extracting';
@@ -178,8 +190,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
                 if ($m['error']) $pdo->prepare("UPDATE materials SET error = NULL WHERE id = ?")->execute([$m['id']]);
             } catch (Exception $e) {
-                $pdo->prepare("UPDATE materials SET error = ? WHERE id = ?")->execute([mb_substr($e->getMessage(), 0, 1000), $m['id']]);
-                throw $e;
+                $msg = mtFriendlyError($e->getMessage());
+                $pdo->prepare("UPDATE materials SET error = ? WHERE id = ?")->execute([mb_substr($msg, 0, 1000), $m['id']]);
+                throw new Exception($msg);
             }
         }
 
@@ -252,7 +265,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 // ===== 頁面資料 =====
 $detail = null; $list = []; $watch = []; $studying = [];
 $needRematch = false;
-$fmtTime = fn($s) => sprintf('%d:%02d', intdiv((int)$s, 60), (int)$s % 60);
 if ($ready) {
     // 待學句型：每個句型出現幾次、在哪幾份
     $patRows = function ($where, array $params) use ($pdo) {
@@ -442,7 +454,7 @@ $patCard = function (array $p, $mode) use ($h) {
             <h2 id="runTitle"><?= $h($statusName[$detail['status']] ?? $detail['status']) ?></h2>
             <div class="muted" id="runNote"><?= $detail['status'] === 'uploading' ? '上傳沒有完成，請刪掉這份重新上傳。' : '可以留在這頁等，關掉之後回來按「繼續」也可以。' ?></div>
             <div class="bar"><div id="runBar"></div></div>
-            <?php if ($detail['error']): ?><div class="err"><?= $h($detail['error']) ?></div><?php endif; ?>
+            <?php if ($detail['error']): ?><div class="err"><?= $h(mtFriendlyError($detail['error'])) ?></div><?php endif; ?>
             <?php if ($detail['status'] !== 'uploading'): ?><div class="row" style="margin-top:10px"><button class="btn btn-primary" id="runBtn" onclick="runSteps(<?= (int)$detail['id'] ?>)">繼續</button></div><?php endif; ?>
             <div class="err" id="runErr"></div>
         </div>
@@ -498,7 +510,7 @@ $patCard = function (array $p, $mode) use ($h) {
                     <div class="tr-line">
                         <?php if ($s['t'] !== null && $detail['kind'] === 'audio'): ?><span class="t" onclick="seek(<?= (int)$s['t'] ?>)"><?= $fmtTime($s['t']) ?></span><?php endif; ?>
                         <?php if (($s['sp'] ?? '') !== ''): ?><span class="sp"><?= $h($s['sp']) ?></span><?php endif; ?>
-                        <span><?= $h($s['text']) ?></span>
+                        <span<?= !empty($s['skip']) ? ' class="muted"' : '' ?>><?= $h($s['text']) ?></span>
                     </div>
                 <?php endforeach; ?>
             </div>
