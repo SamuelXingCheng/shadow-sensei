@@ -42,6 +42,7 @@ const AI_TASKS = [
         'generateVocabExamples'      => ['刷單字：沒有例句時造例句', 'smart'],
         'generateVocabExtensions'    => ['刷單字：延伸單字（字根、漢字詞群、自他動詞）', 'smart'],
         'pickUsefulVocab'            => ['單字覆蓋度：補強時挑常用字', 'smart'],
+        'translateRefVocab'          => ['單字覆蓋度：標準單字翻中文', 'fast'],
         'transcribeMaterial'         => ['錄音／文件：轉逐字稿', 'smart'],
         'extractMaterial'            => ['錄音／文件：擷取專業單字和句型', 'smart'],
         'matchMaterialPatterns'      => ['錄音／文件：待學句型對課本句型', 'fast'],

@@ -12,6 +12,11 @@ function vrReady(PDO $pdo) {
     static $ok = null;
     return $ok ??= vlTableExists($pdo, 'vocab_ref');
 }
+// 中文翻譯表（migrations/2026-12-10_add_vocab_ref_zh.sql）；沒跑就只顯示英文意思／詞性
+function vrZhReady(PDO $pdo) {
+    static $ok = null;
+    return $ok ??= vlTableExists($pdo, 'vocab_ref_zh');
+}
 
 // 從 data/vocab_ref/ 匯入（版本沒變就不動）。同一個字出現在好幾級時留比較簡單的那一級
 function vrImport(PDO $pdo) {
@@ -86,7 +91,9 @@ function vrStatusOf(array $idx, array $ref) {
 function vrAll(PDO $pdo, $uid, $lang) {
     static $cache = [];
     if (isset($cache["$uid|$lang"])) return $cache["$uid|$lang"];
-    $st = $pdo->prepare("SELECT id, level, level_rank, word, reading, alts, gloss, sort_order FROM vocab_ref WHERE target_lang = ? ORDER BY level_rank, sort_order");
+    $st = $pdo->prepare(vrZhReady($pdo)
+        ? "SELECT r.id, r.level, r.level_rank, r.word, r.reading, r.alts, r.gloss, r.sort_order, z.zh FROM vocab_ref r LEFT JOIN vocab_ref_zh z ON z.target_lang = r.target_lang AND z.word = r.word AND z.reading = r.reading WHERE r.target_lang = ? ORDER BY r.level_rank, r.sort_order"
+        : "SELECT id, level, level_rank, word, reading, alts, gloss, sort_order, NULL AS zh FROM vocab_ref WHERE target_lang = ? ORDER BY level_rank, sort_order");
     $st->execute([$lang]);
     $idx = vlCardIndex($pdo, $uid, $lang);
     $out = [];
@@ -118,7 +125,7 @@ function vrList(PDO $pdo, $uid, $lang, $level, $status, $limit = 300) {
     $out = [];
     foreach (vrAll($pdo, $uid, $lang) as $r) {
         if ($r['level'] !== $level || ($status !== '' && $r['status'] !== $status)) continue;
-        $out[] = ['id' => (int)$r['id'], 'word' => $r['word'], 'reading' => $r['reading'] !== $r['word'] ? $r['reading'] : '', 'gloss' => $r['gloss'], 'status' => $r['status'], 'card_word' => $r['card_word']];
+        $out[] = ['id' => (int)$r['id'], 'word' => $r['word'], 'reading' => $r['reading'] !== $r['word'] ? $r['reading'] : '', 'gloss' => $r['gloss'], 'zh' => (string)$r['zh'], 'status' => $r['status'], 'card_word' => $r['card_word']];
         if (count($out) >= $limit) break;
     }
     return $out;
@@ -142,7 +149,8 @@ function vrFill(PDO $pdo, array $config, $uid, $lang, $level, $n) {
     foreach ($picked as $id => $meaning) {
         if (!isset($byId[$id])) continue;
         $r = $byId[$id];
-        $res = vlAddCard($pdo, $uid, $lang, $r['word'], $r['reading'] !== $r['word'] ? $r['reading'] : '', $meaning, 'ref');
+        if ($meaning !== '') vrZhSave($pdo, $lang, $r, $meaning);
+        $res = vlAddCard($pdo, $uid, $lang, $r['word'], $r['reading'] !== $r['word'] ? $r['reading'] : '', $meaning !== '' ? $meaning : (string)$r['zh'], 'ref');
         if ($res['dup']) { $skipped++; continue; }
         $added[] = $r['word'];
         if (count($added) >= $n) break;
@@ -152,16 +160,74 @@ function vrFill(PDO $pdo, array $config, $uid, $lang, $level, $n) {
 
 // 單一個字加進單字卡（熱力圖清單裡按「加入」、快速篩選按「不會」）
 // $known = true：「早就會」，加進去直接斬掉（算已掌握，不會出現在刷單字）；單字卡裡已經有但還沒學的，也改成斬掉
+// 回傳 undo：快速篩選按「上一個」時怎麼還原（new＝這次新建的卡、known＝原本就有的卡被改成斬掉、空＝沒動到）
 function vrAddOne(PDO $pdo, $uid, $lang, $refId, $known = false) {
-    $st = $pdo->prepare("SELECT word, reading FROM vocab_ref WHERE id = ? AND target_lang = ?");
-    $st->execute([(int)$refId, $lang]);
-    $r = $st->fetch(PDO::FETCH_ASSOC);
-    if (!$r) throw new Exception('找不到這個字');
-    $res = vlAddCard($pdo, $uid, $lang, $r['word'], $r['reading'] !== $r['word'] ? $r['reading'] : '', '', 'ref');
+    $r = vrRef($pdo, $lang, $refId);
+    $zh = vrZhReady($pdo) ? vrZhGet($pdo, $lang, [$r])[(int)$r['id']] ?? '' : '';
+    $res = vlAddCard($pdo, $uid, $lang, $r['word'], $r['reading'] !== $r['word'] ? $r['reading'] : '', $zh, 'ref');
+    $res['undo'] = $res['dup'] === null ? 'new' : '';
     if ($known && $res['status'] === 'card') {
-        $pdo->prepare("UPDATE vocab_cards SET next_review_time = ?, interval_days = 36500, introduced_at = COALESCE(introduced_at, NOW()), last_reviewed_at = NOW() WHERE id = ? AND user_id = ? AND next_review_time IS NULL")
-            ->execute([VL_KNOWN_AT, $res['id'], $uid]);
+        $st = $pdo->prepare("UPDATE vocab_cards SET next_review_time = ?, interval_days = 36500, introduced_at = COALESCE(introduced_at, NOW()), last_reviewed_at = NOW() WHERE id = ? AND user_id = ? AND next_review_time IS NULL");
+        $st->execute([VL_KNOWN_AT, $res['id'], $uid]);
+        if ($res['undo'] === '' && $st->rowCount()) $res['undo'] = 'known';
         $res['status'] = 'known';
     }
     return $res;
+}
+
+// 快速篩選按「上一個」：把剛剛那一下還原。新建的卡刪掉（還沒練過才刪），原本就有被改成斬掉的改回還沒學
+function vrUndo(PDO $pdo, $uid, $lang, $cardId, $how) {
+    if ($how === 'new') {
+        $pdo->prepare("DELETE FROM vocab_cards WHERE id = ? AND user_id = ? AND target_lang = ? AND source = 'ref' AND repetitions = 0 AND (next_review_time IS NULL OR next_review_time = ?)")
+            ->execute([(int)$cardId, $uid, $lang, VL_KNOWN_AT]);
+    } elseif ($how === 'known') {
+        $pdo->prepare("UPDATE vocab_cards SET next_review_time = NULL, interval_days = 0, introduced_at = NULL, last_reviewed_at = NULL WHERE id = ? AND user_id = ? AND target_lang = ? AND next_review_time = ? AND repetitions = 0")
+            ->execute([(int)$cardId, $uid, $lang, VL_KNOWN_AT]);
+    }
+}
+
+function vrRef(PDO $pdo, $lang, $refId) {
+    $st = $pdo->prepare("SELECT id, word, reading, gloss FROM vocab_ref WHERE id = ? AND target_lang = ?");
+    $st->execute([(int)$refId, $lang]);
+    $r = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$r) throw new Exception('找不到這個字');
+    return $r;
+}
+
+// ===== 中文翻譯（標準表只有英文意思或詞性；請 AI 翻，存起來兩人共用） =====
+function vrZhGet(PDO $pdo, $lang, array $refs) {
+    if (!$refs) return [];
+    $conds = []; $args = [$lang];
+    foreach ($refs as $r) { $conds[] = '(word = ? AND reading = ?)'; $args[] = $r['word']; $args[] = $r['reading']; }
+    $st = $pdo->prepare("SELECT word, reading, zh FROM vocab_ref_zh WHERE target_lang = ? AND (" . implode(' OR ', $conds) . ")");
+    $st->execute($args);
+    $have = [];
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $z) $have[$z['word'] . "\0" . $z['reading']] = $z['zh'];
+    $out = [];
+    foreach ($refs as $r) if (isset($have[$r['word'] . "\0" . $r['reading']])) $out[(int)$r['id']] = $have[$r['word'] . "\0" . $r['reading']];
+    return $out;
+}
+function vrZhSave(PDO $pdo, $lang, array $r, $zh) {
+    if (!vrZhReady($pdo) || trim($zh) === '') return;
+    $pdo->prepare("INSERT INTO vocab_ref_zh (target_lang, word, reading, zh) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE zh = VALUES(zh)")
+        ->execute([$lang, $r['word'], $r['reading'], mb_substr(trim($zh), 0, 255)]);
+}
+// 這幾個字（最多 40 個）的中文，沒有的請 AI 翻；回 [ref id => 中文]
+function vrZhFetch(PDO $pdo, array $config, $lang, array $ids) {
+    if (!vrZhReady($pdo)) throw new Exception('要看中文翻譯，請先在 phpMyAdmin 執行 migrations/2026-12-10_add_vocab_ref_zh.sql。');
+    $ids = array_slice(array_values(array_unique(array_filter(array_map('intval', $ids)))), 0, 40);
+    if (!$ids) return [];
+    $st = $pdo->prepare("SELECT id, word, reading, gloss FROM vocab_ref WHERE target_lang = ? AND id IN (" . implode(',', array_fill(0, count($ids), '?')) . ")");
+    $st->execute(array_merge([$lang], $ids));
+    $refs = [];
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $refs[(int)$r['id']] = $r;
+    $have = vrZhGet($pdo, $lang, array_values($refs));
+    $need = array_diff_key($refs, $have);
+    if ($need) {
+        require_once __DIR__ . '/AiService.php';
+        $ai = new AiService($config);
+        $got = $ai->translateRefVocab(array_map(fn($r) => ['word' => $r['word'], 'reading' => $r['reading'] !== $r['word'] ? $r['reading'] : '', 'gloss' => $r['gloss']], $need));
+        foreach ($got as $id => $zh) { vrZhSave($pdo, $lang, $need[$id], $zh); $have[$id] = $zh; }
+    }
+    return $have;
 }
