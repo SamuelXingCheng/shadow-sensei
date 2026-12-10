@@ -743,6 +743,106 @@ PROMPT;
     }
 
     /**
+     * 刷單字：延伸單字。$words: [id => ['word','reading','meaning']]，回傳 [id => 延伸資料陣列]
+     * 英文：字首／字根／字尾拆解、同根字、詞性變化。
+     * 日文：同漢字同音讀的詞群、自他動詞配對、跟中文意思不同的提醒、反義／類義詞。
+     */
+    public function generateVocabExtensions(array $words) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $L = $this->libLang();
+        $lines = [];
+        foreach ($words as $id => $w) {
+            $extra = array_filter([$w['reading'] ?? '', $w['meaning'] ?? '']);
+            $lines[] = "{$id}: {$w['word']}" . ($extra ? '（' . implode('／', $extra) . '）' : '');
+        }
+        $text = implode("\n", $lines);
+        $count = count($words);
+        if ($L['en']) {
+            $prompt = <<<PROMPT
+你是英文單字老師，學生是母語中文、程度約 B1 的台灣研究生。學生在刷單字，請幫每個單字做「延伸」，讓他一次記住一群相關的字。
+
+規則：
+1. parts：把單字拆成字首、字根、字尾（只拆真的有意義、對記憶有幫助的；沒有可拆的就給空陣列）。type 是 prefix／root／suffix，meaning 用繁體中文 8 字以內。
+2. family：同字根的其他常用字 2–4 個（優先 B1–C1 常見字，不要罕用字），每個附繁體中文意思和一句 15 字以內的關聯說明（例如「dict 說 → 判決是說出來的結論」）。沒有就給空陣列。
+3. forms：這個字的詞性變化 0–4 個（名詞、動詞、形容詞、副詞），pos 用 n./v./adj./adv.，附中文意思。不要重複單字本身。
+4. related：常用搭配或反義／類義詞 0–3 個，rel 寫「搭配」「反義」「類義」其中一個。
+5. tip：一句 30 字以內的繁體中文記憶提示，沒有好提示就給空字串。
+6. 不要用表情符號，不要編造不存在的字源。
+
+【單字】(編號: 單字（讀音／意思）)
+{$text}
+
+只回傳 JSON：
+{"items": [{"id": 編號, "parts": [{"part": "pre-", "type": "prefix", "meaning": "之前"}], "family": [{"word": "...", "meaning": "...", "note": "..."}], "forms": [{"word": "...", "pos": "n.", "meaning": "..."}], "related": [{"word": "...", "meaning": "...", "rel": "搭配"}], "tip": "..."}]}
+一共 {$count} 個，items 必須剛好 {$count} 筆。
+PROMPT;
+        } else {
+            $prompt = <<<PROMPT
+你是日文老師，學生是母語中文的台灣大學生，看得懂漢字，難的是讀音和用法，準備 JLPT。學生在刷單字，請幫每個單字做「延伸」，讓他一次記住一群相關的字。
+
+規則：
+1. kanji：這個字裡每個漢字（最多 2 個），給這個字裡的讀音 on（平假名），再列 2–4 個「同一個漢字、同樣讀音」的常用詞（優先 N5–N3，不要罕用字，不要重複單字本身）。讀音要正確，連濁、促音也要照實際讀音。純假名的字給空陣列。
+2. pair：動詞有自他動詞配對時（開く／開ける、出る／出す、始まる／始める），給對方的字、讀音、意思，note 寫哪個是自動詞、哪個是他動詞，例如「開く：門自己開（自）／開ける：把門打開（他）」。沒有就給 null。
+3. false_friend：這個字跟中文同樣漢字的意思不同或容易誤用時（勉強、手紙、大丈夫、汽車、新聞⋯⋯），用繁體中文一句話說差在哪；沒有就給空字串。
+4. related：反義詞、類義詞或常用搭配 0–3 個，rel 寫「反義」「類義」「搭配」其中一個，附讀音和中文意思。
+5. tip：一句 30 字以內的繁體中文記憶提示（例如讀音和中文發音的對應：「安」中文唸 an，日文唸あん），沒有好提示就給空字串。
+6. 意思都用繁體中文、10 字以內。不要用表情符號。
+
+【單字】(編號: 單字（讀音／意思）)
+{$text}
+
+只回傳 JSON：
+{"items": [{"id": 編號, "kanji": [{"kanji": "会", "on": "かい", "words": [{"word": "会社", "reading": "かいしゃ", "meaning": "公司"}]}], "pair": {"word": "...", "reading": "...", "meaning": "...", "note": "..."}, "false_friend": "", "related": [{"word": "...", "reading": "...", "meaning": "...", "rel": "反義"}], "tip": ""}]}
+一共 {$count} 個，items 必須剛好 {$count} 筆。
+PROMPT;
+        }
+        $res = $this->callGeminiApi($prompt);
+        $str = fn($v, $n) => mb_substr(trim(strip_tags((string)$v)), 0, $n);
+        $list = function ($rows, array $keys, $max) use ($str) {
+            $out = [];
+            foreach (is_array($rows) ? $rows : [] as $r) {
+                if (!is_array($r) || $str($r['word'] ?? $r['part'] ?? '', 60) === '') continue;
+                $o = [];
+                foreach ($keys as $k => $n) $o[$k] = $str($r[$k] ?? '', $n);
+                $out[] = $o;
+                if (count($out) >= $max) break;
+            }
+            return $out;
+        };
+        $out = [];
+        foreach (($res['items'] ?? []) as $row) {
+            $id = (int)($row['id'] ?? 0);
+            if (!isset($words[$id])) continue;
+            if ($L['en']) {
+                $d = [
+                    'parts' => $list($row['parts'] ?? [], ['part' => 30, 'type' => 10, 'meaning' => 30], 4),
+                    'family' => $list($row['family'] ?? [], ['word' => 60, 'meaning' => 40, 'note' => 80], 4),
+                    'forms' => $list($row['forms'] ?? [], ['word' => 60, 'pos' => 10, 'meaning' => 40], 4),
+                    'related' => $list($row['related'] ?? [], ['word' => 60, 'meaning' => 40, 'rel' => 10], 3),
+                    'tip' => $str($row['tip'] ?? '', 120),
+                ];
+            } else {
+                $kanji = [];
+                foreach (is_array($row['kanji'] ?? null) ? $row['kanji'] : [] as $k) {
+                    if (!is_array($k) || $str($k['kanji'] ?? '', 4) === '') continue;
+                    $ws = array_values(array_filter($list($k['words'] ?? [], ['word' => 30, 'reading' => 40, 'meaning' => 40], 4), fn($w) => $w['word'] !== $words[$id]['word']));
+                    if ($ws) $kanji[] = ['kanji' => $str($k['kanji'], 4), 'on' => $str($k['on'] ?? '', 20), 'words' => $ws];
+                    if (count($kanji) >= 2) break;
+                }
+                $pair = is_array($row['pair'] ?? null) && $str($row['pair']['word'] ?? '', 30) !== ''
+                    ? ['word' => $str($row['pair']['word'], 30), 'reading' => $str($row['pair']['reading'] ?? '', 40), 'meaning' => $str($row['pair']['meaning'] ?? '', 40), 'note' => $str($row['pair']['note'] ?? '', 120)] : null;
+                $d = [
+                    'kanji' => $kanji, 'pair' => $pair, 'false_friend' => $str($row['false_friend'] ?? '', 160),
+                    'related' => $list($row['related'] ?? [], ['word' => 30, 'reading' => 40, 'meaning' => 40, 'rel' => 10], 3),
+                    'tip' => $str($row['tip'] ?? '', 120),
+                ];
+            }
+            $out[$id] = $d;
+        }
+        return $out;
+    }
+
+    /**
      * 弱點分析：幫課本句型標程度級數（日文 N5–N1，英文 A1–C2）
      * $patterns: [句型id => "句型（意思）"]，回傳 [句型id => 級數]
      */

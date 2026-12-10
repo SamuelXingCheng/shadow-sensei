@@ -18,9 +18,16 @@ function vlBuildCards(PDO $pdo, $lang, array $rows) {
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $v) $vocabById[(int)$v['id']] = $v;
     }
     $out = [];
+    $ext = vlExtGet($pdo, $lang, $rows);
+    $extWords = [];
+    foreach ($ext as $d) $extWords = array_merge($extWords, vlExtWords($d));
+    $extSt = vlExtStatus($pdo, (int)CURRENT_USER_ID, $lang, $extWords);
     foreach ($rows as $c) {
         $o = vlCardOut($pdo, $lang, $c, $vocabById);
         $o['say'] = lcIsLatin($o['word']) ? trim($o['word']) : (lcCleanWord($o['word']) ?: $o['word']);
+        // 延伸單字：null＝還沒產生；整句說法不做
+        $o['ext'] = $o['phrase'] ? false : ($ext[$o['id']] ?? null);
+        if ($o['ext']) $o['ext']['st'] = array_intersect_key($extSt, array_flip(vlExtWords($o['ext'])));
         $out[] = $o;
     }
     return $out;
@@ -40,6 +47,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($score < 1 || $score > 4) throw new Exception('評分不對');
             $r = vlRate($pdo, $uid, (int)($_POST['card_id'] ?? 0), $score, (int)($_POST['stage'] ?? 0), !empty($_POST['is_relearn']), !empty($_POST['is_extra']));
             echo json_encode(['success' => true, 'server_ms' => $ms()] + $r, JSON_UNESCAPED_UNICODE);
+        } elseif ($action === 'ext') {
+            // 延伸單字（最多 6 張）：已經存過的直接拿，沒有的請 AI 產生後存起來
+            if (!vlExtReady($pdo)) throw new Exception('請先在 phpMyAdmin 執行 migrations/2026-12-10_add_vocab_extensions.sql。');
+            $ids = array_slice(array_values(array_filter(array_map('intval', explode(',', (string)($_POST['ids'] ?? ''))))), 0, 6);
+            if (!$ids) throw new Exception('沒有要延伸的單字');
+            $st = $pdo->prepare("SELECT id, word, reading, meaning FROM vocab_cards WHERE user_id = ? AND target_lang = ? AND id IN (" . implode(',', array_fill(0, count($ids), '?')) . ")");
+            $st->execute(array_merge([$uid, $lang], $ids));
+            $rows = []; foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) if (!vlIsPhrase($r['word'])) $rows[(int)$r['id']] = $r;
+            $have = vlExtGet($pdo, $lang, array_values($rows));
+            $need = array_diff_key($rows, $have);
+            if ($need) {
+                require_once 'AiService.php';
+                $ai = new AiService($config);
+                $res = $ai->generateVocabExtensions(array_map(fn($r) => ['word' => $r['word'], 'reading' => (string)$r['reading'], 'meaning' => (string)$r['meaning']], $need));
+                foreach ($res as $id => $d) { vlExtSave($pdo, $lang, $rows[$id], $d); $have[$id] = $d; }
+            }
+            $all = []; foreach ($have as $d) $all = array_merge($all, vlExtWords($d));
+            $stMap = vlExtStatus($pdo, $uid, $lang, $all);
+            foreach ($have as $id => $d) $have[$id]['st'] = array_intersect_key($stMap, array_flip(vlExtWords($d)));
+            echo json_encode(['success' => true, 'items' => (object)$have, 'server_ms' => $ms()], JSON_UNESCAPED_UNICODE);
+        } elseif ($action === 'ext_add') {
+            $id = vlAddCard($pdo, $uid, $lang, (string)($_POST['word'] ?? ''), (string)($_POST['reading'] ?? ''), (string)($_POST['meaning'] ?? ''), 'extend');
+            echo json_encode(['success' => true, 'card_id' => $id, 'server_ms' => $ms()], JSON_UNESCAPED_UNICODE);
         } elseif ($action === 'unknow') {
             $ok = vlUnknow($pdo, $uid, (int)($_POST['card_id'] ?? 0));
             echo json_encode(['success' => true, 'restored' => $ok, 'server_ms' => $ms()], JSON_UNESCAPED_UNICODE);
@@ -186,6 +216,18 @@ $isJa = $lang === 'ja';
         .progress b { color: var(--text-main); }
         .pbar { flex-basis: 100%; height: 4px; background: var(--light-bg-1); border-radius: 2px; overflow: hidden; display: flex; }
         .pbar i { display: block; height: 100%; background: #36b37e; } .pbar i.lt { background: #ffab00; opacity: .6; }
+        .ext { width: 100%; margin-top: 10px; padding-top: 10px; border-top: 1px dotted var(--border-color); text-align: left; font-size: 0.85rem; display: flex; flex-direction: column; gap: 6px; cursor: default; }
+        .xrow { display: flex; gap: 8px; align-items: baseline; line-height: 1.6; }
+        .xh { flex: 0 0 auto; min-width: 64px; color: var(--primary-color); font-weight: 600; font-size: 0.8rem; }
+        .xh.warn { color: #ff8f73; }
+        .xws { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+        .xw { display: inline-flex; gap: 5px; align-items: baseline; flex-wrap: wrap; }
+        .xr { color: var(--primary-color); font-size: 0.8rem; }
+        .xm { color: var(--text-muted); }
+        .xn { color: var(--text-muted); font-size: 0.78rem; }
+        .xs { font-size: 0.72rem; border: 1px solid var(--border-color); border-radius: 999px; padding: 0 6px; color: var(--text-muted); }
+        .xs.xs-learned { border-color: #36b37e; color: #36b37e; }
+        .xadd { font-size: 0.72rem; border: 1px solid var(--primary-color); color: var(--primary-color); background: none; border-radius: 999px; padding: 0 8px; cursor: pointer; font-family: inherit; }
         .undo { margin-top: 10px; font-size: 0.85rem; color: var(--text-muted); display: flex; gap: 10px; align-items: center; }
         .known-box { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 8px; padding: 10px 14px; margin-bottom: 12px; font-size: 0.85rem; max-height: 320px; overflow: auto; }
         .known-box .kr { display: flex; gap: 10px; align-items: center; padding: 4px 0; border-top: 1px solid var(--border-color); }
@@ -260,6 +302,7 @@ $isJa = $lang === 'ja';
             <tr><th>太簡單</th><td><?= $h(VL_RATINGS[4][1]) ?>。</td><td>斬掉，以後不會再出現，算在上方的「已斬」。按錯可以馬上按「復原」，或在上方「已斬」清單裡還原。困難之後同一輪再出時按太簡單，當流利算。</td></tr>
         </table>
         <p>每天凌晨 4 點換日：排到「明天」的字，明天早上就會出現。間隔 <?= VL_MASTERED_DAYS ?> 天以上算已掌握。「不熟」是按過困難後忘記，或在複習卡在哪、聽解、一段話標過的字；錄音／文件的專業單字是新字，不算不熟。</p>
+        <p>翻到中文時下面會有延伸單字：英文是字首、字根、字尾和同根字，日文是同漢字同音讀的詞、自他動詞、跟中文意思不同的提醒。沒學過的字可以按「加入」放進單字卡。</p>
         <p>點卡片：單字 → 例句 → 中文。鍵盤：空白鍵翻面，1–4 評分，P 播放單字，S 播放例句。例句先從句庫找，找不到會請 AI 造一句。</p>
     </details>
 <?php endif; ?>
@@ -425,6 +468,7 @@ $isJa = $lang === 'ja';
             if (c.meaning) face += `<div class="meaning">${esc(c.meaning)}</div>`;
             if (c.ex_tw) face += `<div class="ex-tw">${esc(c.ex_tw)}</div>`;
             if (c.ex_plain) face += `<div class="ex-note">${c.ex_source === 'ai' ? '例句由 AI 造' : c.ex_source === 'context' ? '例句是你當時遇到這個字的句子' : '例句來自句庫'}</div>`;
+            face += extHtml(c);
         }
         const hint = c.phrase ? (stage === 0 ? '點一下看中文' : '') : stage === 0 ? '點一下看例句' : stage === 1 ? '再點一下看中文' : '';
         box.innerHTML = `<div class="card" id="card">
@@ -437,6 +481,47 @@ $isJa = $lang === 'ja';
                 ${!c.phrase && stage >= 1 && c.ex_plain ? `<button class="btn" data-act="regen" ${genPending.has(c.id) ? 'disabled' : ''}>換一句例句</button>` : ''}
             </div>
         </div>`;
+    }
+
+    // ===== 延伸單字 =====
+    // 英文：字首字根字尾、同根字、詞性變化；日文：同漢字同音讀的詞、自他動詞、跟中文意思不同、反義／類義
+    const EXT_ON = <?= vlExtReady($pdo) ? 'true' : 'false' ?>;
+    const extPending = new Set(), extFailed = new Set();
+    const ST_LABEL = { learned: '學過', card: '單字卡裡', known: '已斬' };
+    function extWord(c, w) {
+        const st = (c.ext.st || {})[w.word];
+        const r = w.reading && w.reading !== w.word ? `<span class="xr">${esc(w.reading)}</span>` : '';
+        const tail = st ? `<span class="xs xs-${st}">${ST_LABEL[st]}</span>`
+            : `<button class="xadd" data-act="xadd" data-w="${esc(w.word)}" data-r="${esc(w.reading || '')}" data-m="${esc(w.meaning || '')}">加入</button>`;
+        return `<span class="xw"><b>${esc(w.word)}</b>${r}<span class="xm">${esc(w.meaning || '')}</span>${w.note ? `<span class="xn">${esc(w.note)}</span>` : ''}${tail}</span>`;
+    }
+    function extHtml(c) {
+        if (!EXT_ON || c.ext === false) return '';
+        if (!c.ext) return extPending.has(c.id) ? '<div class="ext muted">正在整理延伸單字…</div>'
+            : `<div class="ext"><div class="tools"><button class="btn sm" data-act="xgen">看延伸單字</button></div></div>`;
+        const d = c.ext, sec = [];
+        if (d.false_friend) sec.push(`<div class="xrow"><span class="xh warn">跟中文不同</span><span>${esc(d.false_friend)}</span></div>`);
+        if (d.parts && d.parts.length) sec.push(`<div class="xrow"><span class="xh">拆解</span><span>${d.parts.map(p => `<b>${esc(p.part)}</b> ${esc(p.meaning)}`).join('　＋　')}</span></div>`);
+        (d.kanji || []).forEach(k => sec.push(`<div class="xrow"><span class="xh">${esc(k.kanji)}（${esc(k.on)}）</span><span class="xws">${k.words.map(w => extWord(c, w)).join('')}</span></div>`));
+        if (d.pair) sec.push(`<div class="xrow"><span class="xh">自他動詞</span><span class="xws">${extWord(c, d.pair)}</span></div>`);
+        if (d.family && d.family.length) sec.push(`<div class="xrow"><span class="xh">同字根</span><span class="xws">${d.family.map(w => extWord(c, w)).join('')}</span></div>`);
+        if (d.forms && d.forms.length) sec.push(`<div class="xrow"><span class="xh">詞性變化</span><span class="xws">${d.forms.map(w => extWord(c, { ...w, meaning: (w.pos ? w.pos + ' ' : '') + w.meaning })).join('')}</span></div>`);
+        if (d.related && d.related.length) sec.push(`<div class="xrow"><span class="xh">相關</span><span class="xws">${d.related.map(w => extWord(c, { ...w, meaning: (w.rel ? w.rel + '：' : '') + w.meaning })).join('')}</span></div>`);
+        if (d.tip) sec.push(`<div class="xrow"><span class="xh">記法</span><span>${esc(d.tip)}</span></div>`);
+        return sec.length ? `<div class="ext">${sec.join('')}</div>` : '';
+    }
+    // 先幫接下來的卡準備延伸單字（一次 6 張、同時一批），翻到中文時就有
+    let extBusy = false;
+    function prefetchExt(force) {
+        if (!EXT_ON || extBusy) return;
+        const ids = [...new Set(queue.slice(idx, idx + 12).map(q => q.c).filter(c => c.ext === null && !extPending.has(c.id) && (force || !extFailed.has(c.id))).map(c => c.id))].slice(0, 6);
+        if (!ids.length) return;
+        extBusy = true; ids.forEach(id => extPending.add(id));
+        post({ action: 'ext', ids: ids.join(',') }).then(j => {
+            ids.forEach(id => { extPending.delete(id); if (!j.items[id]) extFailed.add(id); });
+            Object.entries(j.items).forEach(([id, d]) => cards.filter(c => c.id === +id).forEach(c => { c.ext = d; }));
+        }).catch(() => ids.forEach(id => { extPending.delete(id); extFailed.add(id); }))
+          .finally(() => { extBusy = false; if (cur() && ids.includes(cur().id)) render(); prefetchExt(); });
     }
 
     // 播放：日文單字有讀音時用假名標注念，避免 TTS 念錯
@@ -532,7 +617,7 @@ $isJa = $lang === 'ja';
         idx++; stage = 0;
         if (keepGoing && queue.length - idx <= 3) loadMore();
         render();
-        prefetchExamples(); warmAudio();
+        prefetchExamples(); prefetchExt(); warmAudio();
     }
 
     // 太簡單＝斬掉：按錯可以馬上復原（改回到期，放回下一張）
@@ -584,7 +669,7 @@ $isJa = $lang === 'ja';
         } catch (e) { alert('載入更多單字失敗：' + e.message); keepGoing = false; }
         loadingMore = false;
         render();
-        prefetchExamples(); warmAudio();
+        prefetchExamples(); prefetchExt(); warmAudio();
     }
 
     $('stage').addEventListener('click', e => {
@@ -599,6 +684,14 @@ $isJa = $lang === 'ja';
             else if (act === 'gen') { genFailed.delete(cur().id); prefetchExamples(); render(); }
             else if (act === 'regen') prefetchExamples(cur());
             else if (act === 'more') { keepGoing = true; loadMore(); }
+            else if (act === 'xgen') { extFailed.delete(cur().id); prefetchExt(true); render(); }
+            else if (act === 'xadd') {
+                b.disabled = true; b.textContent = '加入中';
+                const c = cur();
+                post({ action: 'ext_add', word: b.dataset.w, reading: b.dataset.r, meaning: b.dataset.m })
+                    .then(() => { if (c && c.ext) { c.ext.st = c.ext.st || {}; c.ext.st[b.dataset.w] = 'card'; } render(); })
+                    .catch(err => { b.disabled = false; b.textContent = '加入'; alert('加入失敗：' + err.message); });
+            }
             return;
         }
         if (e.target.closest('#card') && !e.target.closest('.tools')) flip();
@@ -620,7 +713,7 @@ $isJa = $lang === 'ja';
         }, 0));
     }
     render();
-    prefetchExamples(); warmAudio();
+    prefetchExamples(); prefetchExt(); warmAudio();
     // 不熟單字有新的標記：等頁面和第一批例句送出後，在背景整理（不影響現在刷的卡）
     if (SYNC_LATER) setTimeout(() => post({ action: 'sync' }).catch(e => console.log('整理不熟單字失敗', e)), 1500);
 })();
