@@ -22,6 +22,7 @@ $navLinks = [
     'analysis.php'      => '弱點分析',
     'drill.php'         => '主題特訓',
     'reading.php'       => '書籍閱讀',
+    'materials.php'     => '錄音／文件',
     'vocab_manager.php' => '單字管理',
     'audio_manager.php' => '句子管理',
     'textbook.php'      => '課本資料庫',
