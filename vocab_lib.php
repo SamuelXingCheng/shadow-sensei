@@ -26,7 +26,48 @@ function vlLessonVocab(PDO $pdo, $lang) {
 }
 
 // 把各來源的單字整理成卡片（新增沒有的；不熟的次數重新計算）。每次打開單字頁跑一次
+// 便宜的「資料有沒有變」檢查：只算課本單字、複習標記、聽解不懂單字的筆數和最大編號（幾個 COUNT，毫秒等級）。
+// 跟上次同步時一樣就完全不用整理（整理要把每個標記跟課本單字比對，主機上要好幾秒）
+function vlSourceSig(PDO $pdo, $uid, $lang) {
+    $parts = [];
+    try {
+        $st = $pdo->prepare("SELECT COUNT(*), MAX(v.id) FROM lesson_vocab v JOIN lessons l ON l.id = v.lesson_id WHERE l.target_lang = ?");
+        $st->execute([$lang]); $parts[] = implode('/', $st->fetch(PDO::FETCH_NUM));
+    } catch (PDOException $e) { $parts[] = '-'; }
+    try {
+        $st = $pdo->prepare("SELECT COUNT(*), MAX(id) FROM review_logs WHERE user_id = ? AND created_at >= NOW() - INTERVAL 120 DAY AND weak_words IS NOT NULL AND weak_words <> ''");
+        $st->execute([$uid]); $parts[] = implode('/', $st->fetch(PDO::FETCH_NUM));
+    } catch (PDOException $e) { $parts[] = '-'; }
+    try {
+        $st = $pdo->prepare("SELECT COUNT(*), MAX(id) FROM listening_words WHERE user_id = ? AND target_lang = ?");
+        $st->execute([$uid, $lang]); $parts[] = implode('/', $st->fetch(PDO::FETCH_NUM));
+    } catch (PDOException $e) { $parts[] = '-'; }
+    return md5(VL_SYNC_VERSION . '|' . implode('|', $parts));
+}
+const VL_SYNC_VERSION = 1; // 同步規則改了就加 1，讓大家重新整理一次
+
+function vlSettingGet(PDO $pdo, $k) {
+    try { $st = $pdo->prepare("SELECT v FROM app_settings WHERE k = ?"); $st->execute([$k]); $v = $st->fetchColumn(); return $v === false ? null : $v; }
+    catch (PDOException $e) { return null; }
+}
+function vlSettingSet(PDO $pdo, $k, $v) {
+    try { $pdo->prepare("INSERT INTO app_settings (k, v) VALUES (?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v)")->execute([$k, (string)$v]); return true; }
+    catch (PDOException $e) { return false; }
+}
+
+// 需不需要整理：資料變了，或還沒有 app_settings 表（記不住上次的結果，只好每次整理）
+function vlSyncNeeded(PDO $pdo, $uid, $lang) {
+    $last = vlSettingGet($pdo, "vocab_src_{$uid}_{$lang}");
+    return $last === null || $last !== vlSourceSig($pdo, $uid, $lang);
+}
+
 function vlSync(PDO $pdo, $uid, $lang) {
+    $srcSig = vlSourceSig($pdo, $uid, $lang);
+    vlSyncWork($pdo, $uid, $lang);
+    vlSettingSet($pdo, "vocab_src_{$uid}_{$lang}", $srcSig);
+}
+
+function vlSyncWork(PDO $pdo, $uid, $lang) {
     $vocabRows = vlTableExists($pdo, 'lesson_vocab') ? vlLessonVocab($pdo, $lang) : [];
     $byId = [];
     foreach ($vocabRows as $v) $byId[(int)$v['id']] = $v;

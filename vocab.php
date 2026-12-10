@@ -40,6 +40,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($score < 1 || $score > 4) throw new Exception('評分不對');
             $r = vlRate($pdo, $uid, (int)($_POST['card_id'] ?? 0), $score, (int)($_POST['stage'] ?? 0), !empty($_POST['is_relearn']), !empty($_POST['is_extra']));
             echo json_encode(['success' => true, 'server_ms' => $ms()] + $r, JSON_UNESCAPED_UNICODE);
+        } elseif ($action === 'sync') {
+            if (vlSyncNeeded($pdo, $uid, $lang)) vlSync($pdo, $uid, $lang);
+            echo json_encode(['success' => true, 'server_ms' => $ms()], JSON_UNESCAPED_UNICODE);
         } elseif ($action === 'more') {
             $scope = (string)($_POST['scope'] ?? 'all');
             if (!in_array($scope, ['all', 'weak'], true) && !preg_match('/^L\d+$/', $scope)) $scope = 'all';
@@ -100,7 +103,15 @@ if (!in_array($newLimit, [0, 10, 20, 30, 50], true)) $newLimit = 20;
 
 $cards = []; $queue = null; $lessons = [];
 if ($ready) {
-    $t = microtime(true); vlSync($pdo, $uid, $lang); $TIMES['整理不熟單字'] = round((microtime(true) - $t) * 1000);
+    // 整理不熟單字：資料沒變就跳過；有變但已經有卡片時，先讓頁面出來，整理改在背景做（下次打開就是新的）
+    $t = microtime(true);
+    $syncLater = false;
+    if (vlSyncNeeded($pdo, $uid, $lang)) {
+        $st = $pdo->prepare("SELECT COUNT(*) FROM vocab_cards WHERE user_id = ? AND target_lang = ?");
+        $st->execute([$uid, $lang]);
+        if ((int)$st->fetchColumn() > 0) $syncLater = true; else vlSync($pdo, $uid, $lang);
+    }
+    $TIMES[$syncLater ? '檢查不熟單字（背景整理）' : '整理不熟單字'] = round((microtime(true) - $t) * 1000);
     $t = microtime(true); $queue = vlQueue($pdo, $uid, $lang, $scope, $newLimit); $TIMES['挑卡片'] = round((microtime(true) - $t) * 1000);
     $t = microtime(true); $cards = vlBuildCards($pdo, $lang, $queue['cards']); $TIMES['找例句'] = round((microtime(true) - $t) * 1000);
     // 範圍選單：有課本單字的課
@@ -243,6 +254,7 @@ $isJa = $lang === 'ja';
     // 網址加 ?debug=1：右下角顯示每個請求花多久，用來查哪裡慢
     const DEBUG = new URLSearchParams(location.search).has('debug');
     const SERVER_T = <?= json_encode($TIMES + ['伺服器合計' => $ms()], JSON_UNESCAPED_UNICODE) ?>;
+    const SYNC_LATER = <?= !empty($syncLater) ? 'true' : 'false' ?>;
     const timings = [];
     function logTiming(label, ms) {
         if (!DEBUG) return;
@@ -497,6 +509,8 @@ $isJa = $lang === 'ja';
     }
     render();
     prefetchExamples(); warmAudio();
+    // 不熟單字有新的標記：等頁面和第一批例句送出後，在背景整理（不影響現在刷的卡）
+    if (SYNC_LATER) setTimeout(() => post({ action: 'sync' }).catch(e => console.log('整理不熟單字失敗', e)), 1500);
 })();
 </script>
 <?php endif; ?>
