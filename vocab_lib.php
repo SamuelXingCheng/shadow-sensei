@@ -284,6 +284,26 @@ function vlFindExample(PDO $pdo, $lang, array $card, array $vocabRow = null) {
     return null;
 }
 
+// 刷單字的範圍：all、weak、L{課}、D:{錄音／文件的領域}（例如 D:安全分析用語）
+function vlScopeOk(PDO $pdo, $uid, $lang, $scope) {
+    if (in_array($scope, ['all', 'weak'], true) || preg_match('/^L\d+$/', $scope)) return true;
+    return strpos($scope, 'D:') === 0 && in_array(substr($scope, 2), array_keys(vlDomains($pdo, $uid, $lang)), true);
+}
+// 錄音／文件的領域 => 單字數
+function vlDomains(PDO $pdo, $uid, $lang) {
+    try {
+        $st = $pdo->prepare("SELECT m.domain, COUNT(DISTINCT w.word) FROM material_words w JOIN materials m ON m.id = w.material_id
+            WHERE w.user_id = ? AND w.target_lang = ? AND m.domain IS NOT NULL AND m.domain <> '' GROUP BY m.domain ORDER BY MAX(m.id) DESC");
+        $st->execute([$uid, $lang]);
+        return $st->fetchAll(PDO::FETCH_KEY_PAIR);
+    } catch (PDOException $e) { return []; }
+}
+// 這個領域的錄音／文件擷取的字（卡片用課本寫法的也算：對到課本單字時卡片的字是課本的寫法）
+function vlDomainWhere() {
+    return " AND EXISTS (SELECT 1 FROM material_words w JOIN materials m ON m.id = w.material_id
+        WHERE w.user_id = c.user_id AND w.target_lang = c.target_lang AND m.domain = ? AND (w.word = c.word OR (c.reading IS NOT NULL AND w.reading = c.reading AND c.lesson_vocab_id IS NOT NULL)))";
+}
+
 // 這一輪要刷的卡：到期的（越不熟越前面）＋今天還能加的新單字（不熟的來源優先）
 // $scope：'all' 全部、'weak' 只刷不熟的、'L{lesson_id}' 某一課的課本單字
 function vlQueue(PDO $pdo, $uid, $lang, $scope = 'all', $newLimit = 20) {
@@ -292,6 +312,7 @@ function vlQueue(PDO $pdo, $uid, $lang, $scope = 'all', $newLimit = 20) {
     $join = "LEFT JOIN lesson_vocab v ON v.id = c.lesson_vocab_id";
     if ($scope === 'weak') $where .= " AND (c.weak_count > 0 OR c.lapses > 0 OR c.source <> 'lesson')";
     elseif (preg_match('/^L(\d+)$/', $scope, $m)) { $where .= " AND v.lesson_id = ?"; $params[] = (int)$m[1]; }
+    elseif (strpos($scope, 'D:') === 0) { $where .= vlDomainWhere(); $params[] = substr($scope, 2); }
     $cols = "c.*, v.lesson_id, v.part_of_speech, v.dict_form, v.level";
     try { $pdo->query("SELECT level FROM lesson_vocab LIMIT 1"); } catch (PDOException $e) { $cols = "c.*, v.lesson_id, v.part_of_speech, v.dict_form, NULL AS level"; }
 
@@ -304,7 +325,7 @@ function vlQueue(PDO $pdo, $uid, $lang, $scope = 'all', $newLimit = 20) {
     $st->execute([$uid, $lang]);
     $introduced = (int)$st->fetchColumn();
     // 選了某一課就不限新單字數量（跟句子複習一樣）
-    $room = preg_match('/^L\d+$/', $scope) ? 200 : max(0, $newLimit - $introduced);
+    $room = (preg_match('/^L\d+$/', $scope) || strpos($scope, 'D:') === 0) ? 200 : max(0, $newLimit - $introduced);
     $new = [];
     if ($room > 0) {
         $st = $pdo->prepare("SELECT $cols FROM vocab_cards c $join WHERE $where AND c.next_review_time IS NULL
@@ -328,6 +349,7 @@ function vlExtra(PDO $pdo, $uid, $lang, $scope, array $exclude, $limit = 20) {
     $params = [$uid, $lang];
     if ($scope === 'weak') $where .= " AND (c.weak_count > 0 OR c.lapses > 0 OR c.source <> 'lesson')";
     elseif (preg_match('/^L(\d+)$/', $scope, $m)) { $where .= " AND v.lesson_id = ?"; $params[] = (int)$m[1]; }
+    elseif (strpos($scope, 'D:') === 0) { $where .= vlDomainWhere(); $params[] = substr($scope, 2); }
     $exclude = array_values(array_filter(array_map('intval', $exclude)));
     if ($exclude) $where .= " AND c.id NOT IN (" . implode(',', $exclude) . ")";
     $cols = "c.*, v.lesson_id, v.part_of_speech, v.dict_form, v.level";

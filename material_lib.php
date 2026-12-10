@@ -149,16 +149,64 @@ function mtSaveExtraction(PDO $pdo, array $m, array $res) {
     }
 }
 
-// 把一句加進句庫（課程「錄音／文件（名字）」），之後口說、輸出模式會練到；回傳 sentences.id
-function mtAddSentence(PDO $pdo, $lang, $plain, $html, $tw, $explain) {
-    $title = '錄音／文件句型（' . (AUTH_USERS[CURRENT_USER_ID] ?? '') . '）';
-    $sl = $pdo->prepare("SELECT id FROM lessons WHERE title = ? AND target_lang = ? LIMIT 1");
-    $sl->execute([$title, $lang]);
-    $lessonId = (int)$sl->fetchColumn();
-    if (!$lessonId) {
-        $pdo->prepare("INSERT INTO lessons (target_lang, textbook_id, title, description, status) VALUES (?, NULL, ?, '從開會錄音或文件擷取、自己選擇要練的句型例句', 1)")->execute([$lang, $title]);
-        $lessonId = (int)$pdo->lastInsertId();
+// materials 有沒有 domain 欄位（2026-12-10_add_material_domain.sql）
+function mtHasDomain(PDO $pdo) {
+    static $ok = null;
+    return $ok ??= anColumnExists($pdo, 'materials', 'domain');
+}
+function mtCleanDomain($v) {
+    $v = trim(preg_replace('/[\pZ\pC]+/u', ' ', (string)$v));
+    return mb_substr($v, 0, 50);
+}
+// 這個人用過的領域（照最近使用排）
+function mtDomains(PDO $pdo, $uid, $lang) {
+    if (!mtHasDomain($pdo)) return [];
+    $st = $pdo->prepare("SELECT domain, COUNT(*) FROM materials WHERE user_id = ? AND target_lang = ? AND domain IS NOT NULL AND domain <> '' GROUP BY domain ORDER BY MAX(id) DESC");
+    $st->execute([$uid, $lang]);
+    return $st->fetchAll(PDO::FETCH_KEY_PAIR);
+}
+
+// 同一個領域的句子在句庫放同一課（課名「領域：教會用語」），用課程說明裡的「material_domain=使用者:領域」找回來（兩個人分開）
+function mtLessonFor(PDO $pdo, $lang, $uid, $domain) {
+    $domain = mtCleanDomain($domain) ?: '未分類';
+    $mark = "material_domain={$uid}:{$domain}";
+    $sl = $pdo->prepare("SELECT id, description FROM lessons WHERE target_lang = ? AND description LIKE ?");
+    $sl->execute([$lang, '%' . addcslashes($mark, '%_\\') . '%']);
+    foreach ($sl->fetchAll(PDO::FETCH_ASSOC) as $l) {
+        if (in_array($mark, preg_split('/\R/u', (string)$l['description']), true)) return (int)$l['id'];
     }
+    $pdo->prepare("INSERT INTO lessons (target_lang, textbook_id, title, description, status) VALUES (?, NULL, ?, ?, 1)")
+        ->execute([$lang, mb_substr('領域：' . $domain, 0, 100), "從錄音／文件擷取、自己選擇要練的句型例句（" . (AUTH_USERS[$uid] ?? '') . "）\n{$mark}"]);
+    return (int)$pdo->lastInsertId();
+}
+
+// 一份錄音／文件已經加進句庫的句子，搬到它現在領域的那一課（改領域時用）
+function mtMoveMaterialSentences(PDO $pdo, $lang, array $m) {
+    $lessonId = mtLessonFor($pdo, $lang, (int)$m['user_id'], $m['domain'] ?? '');
+    $st = $pdo->prepare("SELECT DISTINCT sentence_id FROM material_pattern_hits WHERE material_id = ? AND sentence_id IS NOT NULL");
+    $st->execute([$m['id']]);
+    $up = $pdo->prepare("UPDATE sentences SET lesson_id = ? WHERE id = ?");
+    $old = [];
+    foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $sid) {
+        $o = $pdo->prepare("SELECT lesson_id FROM sentences WHERE id = ?"); $o->execute([$sid]); $old[(int)$o->fetchColumn()] = true;
+        $up->execute([$lessonId, $sid]);
+    }
+    unset($old[$lessonId]);
+    mtDropEmptyLessons($pdo, array_keys($old));
+}
+
+// 錄音／文件建的課沒有句子了就刪掉
+function mtDropEmptyLessons(PDO $pdo, array $ids) {
+    foreach ($ids as $id) {
+        $st = $pdo->prepare("SELECT (SELECT COUNT(*) FROM sentences WHERE lesson_id = l.id) n, l.description FROM lessons l WHERE l.id = ?");
+        $st->execute([(int)$id]);
+        $r = $st->fetch(PDO::FETCH_ASSOC);
+        if ($r && (int)$r['n'] === 0 && strpos((string)$r['description'], 'material_') !== false) $pdo->prepare("DELETE FROM lessons WHERE id = ?")->execute([(int)$id]);
+    }
+}
+
+// 把一句加進那個領域的課，之後口說、輸出模式會練到；回傳 sentences.id
+function mtAddSentence(PDO $pdo, $lang, $lessonId, $plain, $html, $tw, $explain) {
     $dup = $pdo->prepare("SELECT id FROM sentences WHERE lesson_id = ? AND jp_plain = ? LIMIT 1");
     $dup->execute([$lessonId, $plain]);
     $sid = (int)$dup->fetchColumn();
@@ -168,8 +216,27 @@ function mtAddSentence(PDO $pdo, $lang, $plain, $html, $tw, $explain) {
     return (int)$pdo->lastInsertId();
 }
 
+// 以前全部放在同一課「錄音／文件句型（名字）」：搬到各自那份所屬領域的課，搬完刪掉空的舊課。
+// 搬課只改 sentences.lesson_id，複習進度（user_progress 用句子編號）不受影響
+function mtMoveOldLesson(PDO $pdo, $lang, $uid) {
+    $sl = $pdo->prepare("SELECT id FROM lessons WHERE title = ? AND target_lang = ? LIMIT 1");
+    $sl->execute(['錄音／文件句型（' . (AUTH_USERS[$uid] ?? '') . '）', $lang]);
+    $oldId = (int)$sl->fetchColumn();
+    if (!$oldId) return;
+    $dcol = mtHasDomain($pdo) ? 'm.domain' : 'NULL';
+    $st = $pdo->prepare("SELECT s.id, MIN({$dcol}) AS domain FROM sentences s JOIN material_pattern_hits h ON h.sentence_id = s.id JOIN materials m ON m.id = h.material_id
+        WHERE s.lesson_id = ? AND m.user_id = ? GROUP BY s.id");
+    $st->execute([$oldId, $uid]);
+    $up = $pdo->prepare("UPDATE sentences SET lesson_id = ? WHERE id = ?");
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $up->execute([mtLessonFor($pdo, $lang, $uid, (string)$r['domain']), $r['id']]);
+    $left = $pdo->prepare("SELECT COUNT(*) FROM sentences WHERE lesson_id = ?");
+    $left->execute([$oldId]);
+    if ((int)$left->fetchColumn() === 0) $pdo->prepare("DELETE FROM lessons WHERE id = ?")->execute([$oldId]);
+}
+
 // 一筆例句加進句庫：有練習用短句就加短句（會議原句通常太長不好練），原句放在解說裡
-function mtSaveHit(PDO $pdo, $lang, array $hit, array $pat, $materialTitle) {
+function mtSaveHit(PDO $pdo, $lang, array $hit, array $pat, array $material) {
+    $materialTitle = $material['title'];
     if (!empty($hit['sentence_id'])) return (int)$hit['sentence_id'];
     $useShort = trim((string)$hit['short_jp']) !== '';
     $plain = $useShort ? $hit['short_jp'] : $hit['jp'];
@@ -181,7 +248,8 @@ function mtSaveHit(PDO $pdo, $lang, array $hit, array $pat, $materialTitle) {
         '出處：' . $materialTitle,
         $useShort ? '原句：' . $hit['jp'] . (!empty($hit['tw']) ? '（' . $hit['tw'] . '）' : '') : '',
     ]));
-    $sid = mtAddSentence($pdo, $lang, $plain, $html, $tw, $explain);
+    $lessonId = mtLessonFor($pdo, $lang, (int)$material['user_id'], $material['domain'] ?? '');
+    $sid = mtAddSentence($pdo, $lang, $lessonId, $plain, $html, $tw, $explain);
     $pdo->prepare("UPDATE material_pattern_hits SET sentence_id = ? WHERE id = ?")->execute([$sid, $hit['id']]);
     return $sid;
 }

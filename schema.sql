@@ -907,6 +907,7 @@ CREATE TABLE IF NOT EXISTS `materials` (
   `user_id` int NOT NULL COMMENT '使用者 ID (1=信呈, 2=倚恩)',
   `target_lang` varchar(10) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'ja',
   `title` varchar(150) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '名稱，例如：研究室會議 12/10',
+  `domain` varchar(50) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '領域，例如：教會用語、安全分析用語（2026-12-10_add_material_domain.sql）',
   `kind` varchar(10) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'audio' COMMENT 'audio=錄音, document=PDF／Word／圖片, text=貼上的文字',
   `field` varchar(150) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '場合或領域，給 AI 參考（例如：資訊工程研究室的進度報告）',
   `audio_file` varchar(200) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '原始檔存在 material_files/ 底下的檔名',
@@ -922,7 +923,8 @@ CREATE TABLE IF NOT EXISTS `materials` (
   `error` text COLLATE utf8mb4_unicode_ci,
   `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
-  KEY `user_lang` (`user_id`, `target_lang`)
+  KEY `user_lang` (`user_id`, `target_lang`),
+  KEY `user_domain` (`user_id`, `target_lang`, `domain`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS `material_words` (
