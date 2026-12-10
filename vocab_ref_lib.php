@@ -150,11 +150,18 @@ function vrFill(PDO $pdo, array $config, $uid, $lang, $level, $n) {
     return ['added' => $added, 'skipped' => $skipped];
 }
 
-// 單一個字加進單字卡（熱力圖清單裡按「加入」）
-function vrAddOne(PDO $pdo, $uid, $lang, $refId) {
+// 單一個字加進單字卡（熱力圖清單裡按「加入」、快速篩選按「不會」）
+// $known = true：「早就會」，加進去直接斬掉（算已掌握，不會出現在刷單字）；單字卡裡已經有但還沒學的，也改成斬掉
+function vrAddOne(PDO $pdo, $uid, $lang, $refId, $known = false) {
     $st = $pdo->prepare("SELECT word, reading FROM vocab_ref WHERE id = ? AND target_lang = ?");
     $st->execute([(int)$refId, $lang]);
     $r = $st->fetch(PDO::FETCH_ASSOC);
     if (!$r) throw new Exception('找不到這個字');
-    return vlAddCard($pdo, $uid, $lang, $r['word'], $r['reading'] !== $r['word'] ? $r['reading'] : '', '', 'ref');
+    $res = vlAddCard($pdo, $uid, $lang, $r['word'], $r['reading'] !== $r['word'] ? $r['reading'] : '', '', 'ref');
+    if ($known && $res['status'] === 'card') {
+        $pdo->prepare("UPDATE vocab_cards SET next_review_time = ?, interval_days = 36500, introduced_at = COALESCE(introduced_at, NOW()), last_reviewed_at = NOW() WHERE id = ? AND user_id = ? AND next_review_time IS NULL")
+            ->execute([VL_KNOWN_AT, $res['id'], $uid]);
+        $res['status'] = 'known';
+    }
+    return $res;
 }
