@@ -12,7 +12,7 @@ window.VocabExt = (() => {
         const tail = st ? `<span class="xs xs-${st}">${ST_LABEL[st]}</span>`
             : `<button class="xadd" data-act="xadd" data-w="${esc(w.word)}" data-r="${esc(w.reading || '')}" data-m="${esc(w.meaning || '')}">加入</button>`;
         // 程度（N5–N1／A1–C2）和實用程度（常用／偶爾／少見），看值不值得加進來背
-        const lv = w.level ? `<span class="xl">${esc(w.level)}</span>` : '';
+        const lv = w.level ? `<span class="xl${w.key ? ' xl-key' : ''}" title="${w.key ? '這一級的重要字' : '這一級裡比較次要'}">${esc(w.level)}${w.key ? ' 重要' : ''}</span>` : '';
         const use = USE[w.use] ? `<span class="xu xu${w.use}">${USE[w.use]}</span>` : '';
         return `<span class="xw${w.use === 3 ? ' xw-rare' : ''}"><b>${esc(w.word)}</b>${r}<span class="xm">${esc(w.meaning || '')}</span>${lv}${use}${w.note ? `<span class="xn">${esc(w.note)}</span>` : ''}${tail}</span>`;
     }
