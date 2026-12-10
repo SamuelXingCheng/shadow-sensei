@@ -5,12 +5,16 @@
 window.VocabExt = (() => {
     const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     const ST_LABEL = { learned: '學過', card: '單字卡裡', known: '已斬' };
+    const USE = { 1: '常用', 2: '偶爾', 3: '少見' };
     function word(d, w) {
         const st = (d.st || {})[w.word];
         const r = w.reading && w.reading !== w.word ? `<span class="xr">${esc(w.reading)}</span>` : '';
         const tail = st ? `<span class="xs xs-${st}">${ST_LABEL[st]}</span>`
             : `<button class="xadd" data-act="xadd" data-w="${esc(w.word)}" data-r="${esc(w.reading || '')}" data-m="${esc(w.meaning || '')}">加入</button>`;
-        return `<span class="xw"><b>${esc(w.word)}</b>${r}<span class="xm">${esc(w.meaning || '')}</span>${w.note ? `<span class="xn">${esc(w.note)}</span>` : ''}${tail}</span>`;
+        // 程度（N5–N1／A1–C2）和實用程度（常用／偶爾／少見），看值不值得加進來背
+        const lv = w.level ? `<span class="xl">${esc(w.level)}</span>` : '';
+        const use = USE[w.use] ? `<span class="xu xu${w.use}">${USE[w.use]}</span>` : '';
+        return `<span class="xw${w.use === 3 ? ' xw-rare' : ''}"><b>${esc(w.word)}</b>${r}<span class="xm">${esc(w.meaning || '')}</span>${lv}${use}${w.note ? `<span class="xn">${esc(w.note)}</span>` : ''}${tail}</span>`;
     }
     // d：延伸資料；回傳 HTML（沒有內容回傳空字串）
     function html(d) {

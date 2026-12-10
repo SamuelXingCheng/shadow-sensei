@@ -12,3 +12,9 @@
 .xs.xs-learned { border-color: #36b37e; color: #36b37e; }
 .xadd { font-size: 0.72rem; border: 1px solid var(--primary-color); color: var(--primary-color); background: none; border-radius: 999px; padding: 0 8px; cursor: pointer; font-family: inherit; }
 .xadd:disabled { opacity: 0.6; cursor: default; }
+.xl { font-size: 0.7rem; color: var(--text-muted); border: 1px solid var(--border-color); border-radius: 3px; padding: 0 4px; }
+.xu { font-size: 0.7rem; border-radius: 3px; padding: 0 4px; }
+.xu1 { color: #36b37e; border: 1px solid #36b37e; }
+.xu2 { color: #ffab00; border: 1px solid #ffab00; }
+.xu3 { color: var(--text-muted); border: 1px solid var(--border-color); }
+.xw-rare { opacity: 0.6; }
