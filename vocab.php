@@ -40,6 +40,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($score < 1 || $score > 4) throw new Exception('評分不對');
             $r = vlRate($pdo, $uid, (int)($_POST['card_id'] ?? 0), $score, (int)($_POST['stage'] ?? 0), !empty($_POST['is_relearn']), !empty($_POST['is_extra']));
             echo json_encode(['success' => true, 'server_ms' => $ms()] + $r, JSON_UNESCAPED_UNICODE);
+        } elseif ($action === 'unknow') {
+            $ok = vlUnknow($pdo, $uid, (int)($_POST['card_id'] ?? 0));
+            echo json_encode(['success' => true, 'restored' => $ok, 'server_ms' => $ms()], JSON_UNESCAPED_UNICODE);
+        } elseif ($action === 'known_list') {
+            echo json_encode(['success' => true, 'items' => vlKnownList($pdo, $uid, $lang), 'server_ms' => $ms()], JSON_UNESCAPED_UNICODE);
         } elseif ($action === 'sync') {
             if (vlSyncNeeded($pdo, $uid, $lang)) vlSync($pdo, $uid, $lang);
             echo json_encode(['success' => true, 'server_ms' => $ms()], JSON_UNESCAPED_UNICODE);
@@ -181,6 +186,13 @@ $isJa = $lang === 'ja';
         .progress b { color: var(--text-main); }
         .pbar { flex-basis: 100%; height: 4px; background: var(--light-bg-1); border-radius: 2px; overflow: hidden; display: flex; }
         .pbar i { display: block; height: 100%; background: #36b37e; } .pbar i.lt { background: #ffab00; opacity: .6; }
+        .undo { margin-top: 10px; font-size: 0.85rem; color: var(--text-muted); display: flex; gap: 10px; align-items: center; }
+        .known-box { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 8px; padding: 10px 14px; margin-bottom: 12px; font-size: 0.85rem; max-height: 320px; overflow: auto; }
+        .known-box .kr { display: flex; gap: 10px; align-items: center; padding: 4px 0; border-top: 1px solid var(--border-color); }
+        .known-box .kr:first-of-type { border-top: 0; }
+        .known-box .kr span { flex: 1; }
+        .btn.sm { padding: 3px 10px; font-size: 0.8rem; }
+        #knownLink { color: inherit; }
         .rules summary { cursor: pointer; list-style: none; text-decoration: underline dotted; } .rules summary::-webkit-details-marker { display: none; }
         .rules table { border-collapse: collapse; margin: 8px 0; font-size: 0.82rem; }
         .rules th, .rules td { border-top: 1px solid var(--border-color); padding: 6px 8px; text-align: left; vertical-align: top; }
@@ -226,9 +238,11 @@ $isJa = $lang === 'ja';
         <span>已掌握 <b><?= (int)$stats['mastered'] ?></b></span>
         <span>不熟 <b><?= (int)$stats['weak'] ?></b></span>
         <span>還沒學 <b><?= (int)$stats['fresh'] ?></b></span>
-        <div class="pbar"><i style="width:<?= $stats['total'] ? round($stats['mastered'] / $stats['total'] * 100, 1) : 0 ?>%"></i><i class="lt" style="width:<?= $stats['total'] ? round(($stats['started'] - $stats['mastered']) / $stats['total'] * 100, 1) : 0 ?>%"></i></div>
+        <span>已斬 <a href="#" id="knownLink"><b><?= (int)$stats['known'] ?></b></a></span>
+        <div class="pbar"><i style="width:<?= $stats['total'] ? round(($stats['mastered'] + $stats['known']) / $stats['total'] * 100, 1) : 0 ?>%"></i><i class="lt" style="width:<?= $stats['total'] ? round(($stats['started'] - $stats['mastered'] - $stats['known']) / $stats['total'] * 100, 1) : 0 ?>%"></i></div>
     </div>
 
+    <div class="known-box" id="knownBox" style="display:none"></div>
     <div class="err" id="saveErr" style="display:none"></div>
     <div id="stage"></div>
     <div class="rate" id="rateRow">
@@ -237,12 +251,13 @@ $isJa = $lang === 'ja';
         <button class="r3" data-s="3">流利</button>
         <button class="r4" data-s="4">太簡單</button>
     </div>
+    <div class="undo" id="undoBar" style="display:none"></div>
     <details class="muted rules" style="margin-top:14px"><summary>四個評分是什麼意思、下次什麼時候出現</summary>
         <table>
             <tr><th>困難</th><td><?= $h(VL_RATINGS[1][1]) ?>。</td><td>這一輪隔幾張再出，直到按出流利（最多 3 次），過了明天再複習。學會過又忘記的字記一次「忘記」，以後排前面。</td></tr>
             <tr><th>勉強</th><td><?= $h(VL_RATINGS[2][1]) ?>。</td><td>這一輪後面再出一次。新字明天，舊字間隔拉長一點（×1.2）。</td></tr>
             <tr><th>流利</th><td><?= $h(VL_RATINGS[3][1]) ?>。</td><td>1 天、3 天，之後每次約 ×2.5（越順越長）。</td></tr>
-            <tr><th>太簡單</th><td><?= $h(VL_RATINGS[4][1]) ?>。</td><td>新字 <?= VL_TOO_EASY_NEW_DAYS ?> 天後再確認一次，舊字間隔拉更長。</td></tr>
+            <tr><th>太簡單</th><td><?= $h(VL_RATINGS[4][1]) ?>。</td><td>斬掉，以後不會再出現，算在上方的「已斬」。按錯可以馬上按「復原」，或在上方「已斬」清單裡還原。困難之後同一輪再出時按太簡單，當流利算。</td></tr>
         </table>
         <p>每天凌晨 4 點換日：排到「明天」的字，明天早上就會出現。間隔 <?= VL_MASTERED_DAYS ?> 天以上算已掌握。「不熟」是按過困難後忘記，或在複習卡在哪、聽解、一段話標過的字；錄音／文件的專業單字是新字，不算不熟。</p>
         <p>點卡片：單字 → 例句 → 中文。鍵盤：空白鍵翻面，1–4 評分，P 播放單字，S 播放例句。例句先從句庫找，找不到會請 AI 造一句。</p>
@@ -513,11 +528,47 @@ $isJa = $lang === 'ja';
             const at = Math.min(queue.length, idx + 1 + (score === 1 ? 4 : 8));
             queue.splice(at, 0, { c: q.c, relearn: q.relearn + 1, extra: q.extra, kind: q.kind, hard });
         }
+        if (score === 4 && (!q.relearn || q.extra)) showUndo(q); else hideUndo();
         idx++; stage = 0;
         if (keepGoing && queue.length - idx <= 3) loadMore();
         render();
         prefetchExamples(); warmAudio();
     }
+
+    // 太簡單＝斬掉：按錯可以馬上復原（改回到期，放回下一張）
+    function hideUndo() { $('undoBar').style.display = 'none'; }
+    function showUndo(q) {
+        const bar = $('undoBar');
+        bar.innerHTML = `<span>已斬掉「${esc(q.c.main || q.c.word)}」，以後不再出現。</span><button class="btn sm" id="undoBtn">復原</button>`;
+        bar.style.display = 'flex';
+        $('undoBtn').onclick = async () => {
+            bar.innerHTML = '<span>復原中…</span>';
+            try {
+                await saveChain; await post({ action: 'unknow', card_id: q.c.id });
+                if (!q.relearn) { tally[4]--; if (q.extra) doneExtra--; else if (q.kind === 'new') doneNew--; else doneRev--; }
+                queue.splice(idx, 0, { c: q.c, relearn: 0, extra: q.extra, kind: q.kind }); stage = 0;
+                hideUndo(); render();
+            } catch (e) { bar.innerHTML = `<span class="err">復原失敗：${esc(e.message)}</span>`; }
+        };
+    }
+    $('knownLink').addEventListener('click', async e => {
+        e.preventDefault();
+        const box = $('knownBox');
+        if (box.style.display !== 'none') { box.style.display = 'none'; return; }
+        box.style.display = 'block'; box.innerHTML = '<span class="muted">讀取中…</span>';
+        try {
+            const j = await post({ action: 'known_list' });
+            box.innerHTML = j.items.length ? '<div class="muted" style="margin-bottom:6px">斬掉的單字（還原後會馬上當到期的字出）</div>' + j.items.map(r =>
+                `<div class="kr"><span><b>${esc(r.word)}</b> ${esc(r.reading || '')} <span class="muted">${esc(r.meaning || '')}</span></span><button class="btn sm" data-restore="${r.id}">還原</button></div>`).join('')
+                : '<span class="muted">還沒有斬掉的單字。</span>';
+        } catch (err) { box.innerHTML = `<span class="err">讀取失敗：${esc(err.message)}</span>`; }
+    });
+    $('knownBox').addEventListener('click', async e => {
+        const b = e.target.closest('[data-restore]'); if (!b) return;
+        b.disabled = true;
+        try { await post({ action: 'unknow', card_id: b.dataset.restore }); b.textContent = '已還原'; }
+        catch (err) { b.disabled = false; alert('還原失敗：' + err.message); }
+    });
 
     // 一直刷：今天的份刷完後，接著出還沒到期、但最不熟的單字
     const seen = new Set();
