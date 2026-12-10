@@ -42,3 +42,5 @@ Thumbs.db
 *.sw?
 # 課本資料庫的原始照片
 textbook_pages/
+# 錄音／文件的原始檔（開會錄音等，不能放進 repo）
+material_files/

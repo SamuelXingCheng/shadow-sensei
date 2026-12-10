@@ -1873,6 +1873,240 @@ PROMPT;
         return $out;
     }
 
+    // =====================================================================
+    // 錄音／文件（materials.php）
+    // =====================================================================
+
+    // 大檔（開會錄音、PDF）先傳到 Gemini Files API，再在請求裡用網址引用。回傳 ['name' => 'files/...', 'uri' => ..., 'state' => ...]
+    // 用串流上傳，不把整個檔案讀進記憶體
+    public function geminiUploadFile($path, $mime, $displayName) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $size = filesize($path);
+        if (!$size) throw new Exception('檔案是空的。');
+        $headers = [];
+        $ch = curl_init("https://generativelanguage.googleapis.com/upload/v1beta/files?key=" . $this->apiKey);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true, CURLOPT_POST => true, CURLOPT_TIMEOUT => 60,
+            CURLOPT_SSL_VERIFYPEER => false, CURLOPT_SSL_VERIFYHOST => 0,
+            CURLOPT_HTTPHEADER => ['X-Goog-Upload-Protocol: resumable', 'X-Goog-Upload-Command: start',
+                "X-Goog-Upload-Header-Content-Length: {$size}", "X-Goog-Upload-Header-Content-Type: {$mime}", 'Content-Type: application/json'],
+            CURLOPT_POSTFIELDS => json_encode(['file' => ['display_name' => mb_substr($displayName, 0, 100)]], JSON_UNESCAPED_UNICODE),
+            CURLOPT_HEADERFUNCTION => function ($c, $line) use (&$headers) {
+                if (strpos($line, ':') !== false) { [$k, $v] = explode(':', $line, 2); $headers[strtolower(trim($k))] = trim($v); }
+                return strlen($line);
+            },
+        ]);
+        $res = curl_exec($ch);
+        $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        $uploadUrl = $headers['x-goog-upload-url'] ?? '';
+        if ($code !== 200 || $uploadUrl === '') throw new Exception("上傳到 AI 失敗（開始上傳 HTTP {$code}）：" . mb_substr((string)$res, 0, 300));
+
+        $fp = fopen($path, 'rb');
+        $ch = curl_init($uploadUrl);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true, CURLOPT_UPLOAD => true, CURLOPT_CUSTOMREQUEST => 'POST',
+            CURLOPT_INFILE => $fp, CURLOPT_INFILESIZE => $size, CURLOPT_TIMEOUT => 600,
+            CURLOPT_SSL_VERIFYPEER => false, CURLOPT_SSL_VERIFYHOST => 0,
+            CURLOPT_HTTPHEADER => ["Content-Length: {$size}", 'X-Goog-Upload-Offset: 0', 'X-Goog-Upload-Command: upload, finalize', 'Expect:'],
+        ]);
+        $res = curl_exec($ch);
+        $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $err = curl_error($ch);
+        curl_close($ch);
+        fclose($fp);
+        $data = json_decode((string)$res, true);
+        if ($code !== 200 || empty($data['file']['uri'])) throw new Exception("上傳到 AI 失敗（HTTP {$code}）" . ($err ? "：{$err}" : '：' . mb_substr((string)$res, 0, 300)));
+        return ['name' => $data['file']['name'], 'uri' => $data['file']['uri'], 'state' => $data['file']['state'] ?? 'ACTIVE'];
+    }
+
+    // 檔案處理好了沒（音檔上傳後 Gemini 要處理一下才可以用）：ACTIVE / PROCESSING / FAILED；找不到（超過 48 小時被刪）回傳 MISSING
+    public function geminiFileState($name) {
+        $ch = curl_init("https://generativelanguage.googleapis.com/v1beta/{$name}?key=" . $this->apiKey);
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 30, CURLOPT_SSL_VERIFYPEER => false, CURLOPT_SSL_VERIFYHOST => 0]);
+        $res = curl_exec($ch);
+        $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        if ($code === 404 || $code === 403) return 'MISSING';
+        $data = json_decode((string)$res, true);
+        return $data['state'] ?? ($code === 200 ? 'ACTIVE' : 'PROCESSING');
+    }
+
+    public function geminiDeleteFile($name) {
+        if (!$name) return;
+        $ch = curl_init("https://generativelanguage.googleapis.com/v1beta/{$name}?key=" . $this->apiKey);
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_CUSTOMREQUEST => 'DELETE', CURLOPT_TIMEOUT => 20, CURLOPT_SSL_VERIFYPEER => false, CURLOPT_SSL_VERIFYHOST => 0]);
+        curl_exec($ch);
+        curl_close($ch);
+    }
+
+    // 日文 HTML 只留 ruby/rt，拿掉 rt 後要跟純文字一樣；英文直接跳脫
+    private function materialHtml($html, $plain) {
+        $plain = trim((string)$plain);
+        if ((defined('CURRENT_LANG') ? CURRENT_LANG : 'ja') === 'en') return htmlspecialchars($plain, ENT_QUOTES, 'UTF-8');
+        $raw = preg_replace('/<rp>.*?<\/rp>/us', '', (string)$html);
+        $clean = preg_replace('/>\s+</u', '><', trim(strip_tags($raw, '<ruby><rt>')));
+        $clean = preg_replace('/<(ruby|rt)\b[^>]*>/i', '<$1>', $clean);
+        $bare = trim(strip_tags(preg_replace('/<rt>.*?<\/rt>/us', '', $clean)));
+        if ($clean === '' || ($plain !== '' && $bare !== $plain)) return htmlspecialchars($plain, ENT_QUOTES, 'UTF-8');
+        return self::fixKuruReading($clean);
+    }
+
+    /**
+     * 錄音／文件：把錄音的一段（$from–$to 秒）聽寫成逐字稿；$to 為 null 時是文件，整份抄出文字。
+     * $file = ['uri' => ..., 'mime' => ...]。回傳 ['segments' => [['t' => 秒數或 null, 'sp' => 說話者, 'text' => ...], ...], 'ended' => 錄音在這段內結束]
+     */
+    public function transcribeMaterial(array $file, $from, $to, $field = '') {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $L = $this->libLang();
+        $ctx = $field !== '' ? "這是「{$field}」的內容，專業用語請照這個領域的正確寫法。" : '';
+        $mmss = fn($s) => sprintf('%02d:%02d', intdiv((int)$s, 60), (int)$s % 60);
+        if ($to !== null) {
+            $range = $mmss($from) . ' 到 ' . $mmss($to);
+            $prompt = <<<PROMPT
+你是專業的{$L['name']}聽寫員。{$ctx}
+請把這個錄音從 {$range} 這一段（只要這一段）逐字聽寫下來，照說話的原文寫，不要翻譯、不要摘要、不要修飾文法。
+- 一句一段（說話者換人或停頓就分段），每段標開始的時間 t（從錄音開頭算的秒數，整數）。
+- 說話者不同時，在 speaker 填 A、B、C 區分；分不出來就填空字串。
+- 嗯、あの、えー這類填充詞可以省略。聽不清楚的地方寫（聽不清楚）。
+- 這一段沒有人說話就回傳空陣列。
+- ended：錄音在 {$range} 之內就結束了（後面沒有內容）填 true，否則 false。
+- 不要用表情符號。
+
+只回傳 JSON：
+{"segments": [{"t": 秒數, "speaker": "A", "text": "..."}], "ended": false}
+PROMPT;
+        } else {
+            $prompt = <<<PROMPT
+請把這份文件裡的文字照原文抄出來。{$ctx}
+- 依段落或句子分段，每段一筆，t 填 null，speaker 填空字串。
+- 頁首頁尾、頁碼、參考文獻清單不用抄；表格可以一列一段。
+- 太長時抄前面大約 20000 字就好。
+- 不要翻譯、不要摘要，不要用表情符號。
+
+只回傳 JSON：
+{"segments": [{"t": null, "speaker": "", "text": "..."}]}
+PROMPT;
+        }
+        $res = $this->callGeminiApi($prompt, [["fileData" => ["mimeType" => $file['mime'], "fileUri" => $file['uri']]]]);
+        $out = [];
+        foreach ((array)($res['segments'] ?? (isset($res[0]) ? $res : [])) as $s) {
+            $text = trim((string)($s['text'] ?? ''));
+            if ($text === '') continue;
+            $t = isset($s['t']) && is_numeric($s['t']) ? max(0, (int)$s['t']) : null;
+            if ($to !== null && $t !== null && ($t < $from - 5 || $t > $to + 30)) $t = null; // AI 給的時間不合理就不用
+            $out[] = ['t' => $t, 'sp' => mb_substr(trim((string)($s['speaker'] ?? '')), 0, 3), 'text' => mb_substr($text, 0, 1000)];
+        }
+        return ['segments' => $out, 'ended' => !empty($res['ended'])];
+    }
+
+    /**
+     * 錄音／文件：從逐字稿擷取專業單字和句型。
+     * $grammar: [課本句型 id => "句型（意思）"]（學生學過的）。回傳 ['summary', 'vocab' => [...], 'patterns' => [...]]
+     */
+    public function extractMaterial($transcript, $field, array $grammar) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $L = $this->libLang();
+        $gLines = [];
+        foreach ($grammar as $id => $g) $gLines[] = "{$id}: {$g}";
+        $gText = $gLines ? implode("\n", $gLines) : '（還沒有）';
+        $ctx = $field !== '' ? "場合／領域：{$field}" : '場合／領域：請從內容判斷';
+        $lvRange = $L['en'] ? 'A1–C2' : 'N5–N1';
+        if ($L['en']) {
+            $fmt = '- html 欄位：跟純文字一樣，不要用任何 HTML 標籤。reading 留空字串。';
+        } else {
+            $fmt = '- html 欄位：同一句，所有漢字都用 <ruby> 與 <rt> 標平假名（例如 <ruby>会議<rt>かいぎ</rt></ruby>），照實際讀音標；除了 ruby、rt 不要用其他標籤，拿掉 rt 後要跟純文字完全一樣。reading 填平假名讀音。';
+        }
+        $prompt = <<<PROMPT
+你是{$L['name']}老師。學生是{$L['learner']}，他把自己參加的會議或特定場合的錄音（已轉成逐字稿）或文件給你，想學會這個場合用得到的{$L['name']}。
+{$ctx}
+
+請做三件事：
+1. summary：用繁體中文寫 2–4 句摘要，說明內容在講什麼。
+2. vocab：挑最多 30 個這個領域的專業用語，或這個場合常用、學生可能不會的詞（不要挑最基礎的日常單字，也不要挑人名）。
+   - word：辭書形或原形；reading；meaning（繁體中文，15 字以內）；level（{$lvRange}，專業用語可以填 null）。
+   - context：逐字稿裡出現這個詞的原句（照抄，太長可以截短到 80 字以內，但一定要包含這個詞）；context_html；context_tw（繁體中文翻譯）。
+3. patterns：挑最多 12 個這份內容裡實際用到、在這個場合好用的句型或表達方式（例如 〜について報告します、〜ざるを得ない、〜と考えております）。不要列 です／ます、て形這種最基礎的變化，除非它在下面的課本句型表裡。
+   - 先看【學生學過的課本句型】：如果這個句型就是表裡的某一個（意思和用法相同，寫法可以略有不同），lesson_grammar_id 填那個編號；表裡沒有就填 null（代表學生還沒學過）。學過的句型也要列，讓學生看到學過的東西在實際場合怎麼用。
+   - pattern：簡短公式；meaning：繁體中文；explain：什麼場合、怎麼用（繁體中文 40 字以內）；level：級數。
+   - examples：1–2 句逐字稿裡用到這個句型的原句，每句有 jp（原句照抄，可截短到 80 字以內）、html、tw，
+     另外照這句改一句練習用的短句 short_jp（10–25 字，保留這個句型和場合，其他用字簡單、句子完整）、short_html、short_tw。
+規則：
+{$fmt}
+- 原句要真的在逐字稿裡出現，不要自己編。
+- 不要用表情符號。
+
+【學生學過的課本句型】（編號: 句型（意思））
+{$gText}
+
+【逐字稿／文件】
+{$transcript}
+
+只回傳 JSON：
+{"summary": "...", "vocab": [{"word": "", "reading": "", "meaning": "", "level": null, "context": "", "context_html": "", "context_tw": ""}],
+ "patterns": [{"pattern": "", "meaning": "", "explain": "", "level": "", "lesson_grammar_id": null, "examples": [{"jp": "", "html": "", "tw": "", "short_jp": "", "short_html": "", "short_tw": ""}]}]}
+PROMPT;
+        $res = $this->callGeminiApi($prompt);
+        if (!is_array($res)) throw new Exception('AI 擷取失敗，請再試一次。');
+        $clip = fn($v, $n) => mb_substr(trim(strip_tags((string)($v ?? ''))), 0, $n);
+        $out = ['summary' => $clip($res['summary'] ?? '', 1000), 'vocab' => [], 'patterns' => []];
+        foreach (array_slice((array)($res['vocab'] ?? []), 0, 40) as $v) {
+            $w = $clip($v['word'] ?? '', 100);
+            if ($w === '') continue;
+            $ctxPlain = $clip($v['context'] ?? '', 500);
+            $out['vocab'][] = ['word' => $w, 'reading' => $L['en'] ? '' : $clip($v['reading'] ?? '', 100), 'meaning' => $clip($v['meaning'] ?? '', 255),
+                'level' => $clip($v['level'] ?? '', 5), 'context' => $ctxPlain, 'context_html' => $ctxPlain === '' ? '' : $this->materialHtml($v['context_html'] ?? '', $ctxPlain),
+                'context_tw' => $clip($v['context_tw'] ?? '', 500)];
+        }
+        foreach (array_slice((array)($res['patterns'] ?? []), 0, 15) as $p) {
+            $pat = $clip($p['pattern'] ?? '', 150);
+            if ($pat === '') continue;
+            $gid = isset($p['lesson_grammar_id']) && is_numeric($p['lesson_grammar_id']) && isset($grammar[(int)$p['lesson_grammar_id']]) ? (int)$p['lesson_grammar_id'] : null;
+            $ex = [];
+            foreach (array_slice((array)($p['examples'] ?? []), 0, 2) as $e) {
+                $jp = $clip($e['jp'] ?? '', 500);
+                if ($jp === '') continue;
+                $sj = $clip($e['short_jp'] ?? '', 300);
+                $ex[] = ['jp' => $jp, 'html' => $this->materialHtml($e['html'] ?? '', $jp), 'tw' => $clip($e['tw'] ?? '', 500),
+                    'short_jp' => $sj, 'short_html' => $sj === '' ? '' : $this->materialHtml($e['short_html'] ?? '', $sj), 'short_tw' => $clip($e['short_tw'] ?? '', 300)];
+            }
+            if (!$ex) continue;
+            $out['patterns'][] = ['pattern' => $pat, 'meaning' => $clip($p['meaning'] ?? '', 255), 'explain' => $clip($p['explain'] ?? '', 500),
+                'level' => $clip($p['level'] ?? '', 5), 'lesson_grammar_id' => $gid, 'examples' => $ex];
+        }
+        return $out;
+    }
+
+    /**
+     * 錄音／文件：課本加了新句型後，重新看待學句型有沒有變成學過的。
+     * $patterns: [待學句型 id => "句型（意思）"]，$grammar: [課本句型 id => "句型（意思）"]；回傳 [待學句型 id => 課本句型 id]（只回對得到的）
+     */
+    public function matchMaterialPatterns(array $patterns, array $grammar) {
+        if (!$patterns || !$grammar) return [];
+        $pl = []; foreach ($patterns as $id => $p) $pl[] = "{$id}: {$p}";
+        $gl = []; foreach ($grammar as $id => $g) $gl[] = "{$id}: {$g}";
+        $pText = implode("\n", $pl); $gText = implode("\n", $gl);
+        $prompt = <<<PROMPT
+下面 A 是學生在會議錄音裡遇到的句型，B 是他課本學過的句型。請判斷 A 的每一個句型是不是就是 B 裡的某一個（意思和用法相同，寫法可以略有不同，例如「〜ている」和「〜ています」算同一個）。不確定就當作不是。
+
+【A】
+{$pText}
+
+【B】
+{$gText}
+
+只回傳 JSON（只列對得到的）：
+{"matches": [{"id": A的編號, "lesson_grammar_id": B的編號}]}
+PROMPT;
+        $res = $this->callGeminiApi($prompt);
+        $out = [];
+        foreach ((array)($res['matches'] ?? []) as $m) {
+            $a = (int)($m['id'] ?? 0); $b = (int)($m['lesson_grammar_id'] ?? 0);
+            if (isset($patterns[$a], $grammar[$b])) $out[$a] = $b;
+        }
+        return $out;
+    }
+
     private function callGeminiApi($prompt, $extraParts = []) {
         // 依呼叫的方法選模型：簡單工作用 fast，其他用 smart
         $caller = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 2)[1]['function'] ?? '';

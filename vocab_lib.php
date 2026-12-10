@@ -2,10 +2,10 @@
 // vocab_lib.php
 // 刷單字模式：單字卡的來源整理、出題順序、例句、評分排程。
 // 單字來源：課本單字（lesson_vocab）、複習時「卡在哪」標的不熟單字（review_logs.weak_words）、
-//          聽解點的不懂單字和一段話想講但不會的字（listening_words）。
+//          聽解點的不懂單字和一段話想講但不會的字（listening_words）、錄音／文件擷取的專業單字（material_words）。
 require_once __DIR__ . '/library_check_lib.php';
 
-const VL_SOURCES = ['marked' => '複習時標不熟', 'listening' => '聽解不懂', 'speech' => '一段話想講', 'lesson' => '課本單字'];
+const VL_SOURCES = ['marked' => '複習時標不熟', 'listening' => '聽解不懂', 'speech' => '一段話想講', 'material' => '錄音／文件', 'lesson' => '課本單字'];
 
 function vlReady(PDO $pdo) {
     static $ok = null;
@@ -42,9 +42,13 @@ function vlSourceSig(PDO $pdo, $uid, $lang) {
         $st = $pdo->prepare("SELECT COUNT(*), MAX(id) FROM listening_words WHERE user_id = ? AND target_lang = ?");
         $st->execute([$uid, $lang]); $parts[] = implode('/', $st->fetch(PDO::FETCH_NUM));
     } catch (PDOException $e) { $parts[] = '-'; }
+    try {
+        $st = $pdo->prepare("SELECT COUNT(*), MAX(id) FROM material_words WHERE user_id = ? AND target_lang = ?");
+        $st->execute([$uid, $lang]); $parts[] = implode('/', $st->fetch(PDO::FETCH_NUM));
+    } catch (PDOException $e) { $parts[] = '-'; }
     return md5(VL_SYNC_VERSION . '|' . implode('|', $parts));
 }
-const VL_SYNC_VERSION = 1; // 同步規則改了就加 1，讓大家重新整理一次
+const VL_SYNC_VERSION = 2; // 同步規則改了就加 1，讓大家重新整理一次
 
 function vlSettingGet(PDO $pdo, $k) {
     try { $st = $pdo->prepare("SELECT v FROM app_settings WHERE k = ?"); $st->execute([$k]); $v = $st->fetchColumn(); return $v === false ? null : $v; }
@@ -89,6 +93,18 @@ function vlSyncWork(PDO $pdo, $uid, $lang) {
                 if ($ctx !== '' && mb_strlen($ctx) <= 160 && mb_strpos($ctx, $w) !== false) $item['ex'] = [$ctx, htmlspecialchars($ctx, ENT_QUOTES, 'UTF-8'), trim((string)$r['context_tw'])];
             }
             $weak[$w] = $item;
+        }
+    }
+    // 2b. 錄音／文件擷取的專業單字：例句用錄音裡的原句（同一個字出現在好幾份，用最新的那句）
+    if (vlTableExists($pdo, 'material_words')) {
+        $st = $pdo->prepare("SELECT word, reading, meaning, context, context_html, context_tw FROM material_words WHERE user_id = ? AND target_lang = ? ORDER BY id");
+        $st->execute([$uid, $lang]);
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $w = trim($r['word']);
+            if ($w === '' || (isset($weak[$w]) && $weak[$w]['source'] !== 'material')) continue;
+            $ctx = trim((string)$r['context']);
+            $ex = $ctx !== '' ? [$ctx, (string)$r['context_html'] ?: htmlspecialchars($ctx, ENT_QUOTES, 'UTF-8'), trim((string)$r['context_tw'])] : null;
+            $weak[$w] = ['n' => 1, 'source' => 'material', 'ex' => $ex, 'meaning' => mb_substr(trim((string)$r['meaning']), 0, 255) ?: null, 'reading' => trim((string)$r['reading'])];
         }
     }
     // 3. 複習時「卡在哪」勾的不熟單字（最近 120 天）：每次標記和標的那一句一起記，下面要用句子確認是哪個字
@@ -143,8 +159,8 @@ function vlSyncWork(PDO $pdo, $uid, $lang) {
         return array_key_exists($w, $resolveCache) ? $resolveCache[$w] : ($resolveCache[$w] = $vocabRows ? lcResolveVocabId($w, $vocabRows) : null);
     };
     $resolved = [];
-    $add = function ($key, $word, $vid, $source, $n, $ex, $meaning) use (&$resolved) {
-        if (!isset($resolved[$key])) { $resolved[$key] = ['word' => $word, 'vid' => $vid, 'source' => $source, 'n' => 0, 'ex' => null, 'meaning' => $meaning]; }
+    $add = function ($key, $word, $vid, $source, $n, $ex, $meaning, $reading = null) use (&$resolved) {
+        if (!isset($resolved[$key])) { $resolved[$key] = ['word' => $word, 'vid' => $vid, 'source' => $source, 'n' => 0, 'ex' => null, 'meaning' => $meaning, 'reading' => $reading]; }
         $resolved[$key]['n'] += $n;
         if ($ex && !$resolved[$key]['ex']) $resolved[$key]['ex'] = $ex;
         if ($source !== 'marked' && $resolved[$key]['source'] === 'marked') $resolved[$key]['source'] = $source;
@@ -154,7 +170,7 @@ function vlSyncWork(PDO $pdo, $uid, $lang) {
         if ($vid && $item['ex'] && !$inSentence($vid, $item['ex'][0], $item['ex'][1])) $vid = null;
         if (!$vid && $tooShort($w)) continue;
         // 課本單字用課本的意思，例句另外找（當時那句的意思可能不同，例如「かけます」課本是打電話、句子是鎖門）
-        $add($vid ? 'v' . $vid : 'w' . $w, $vid ? $byId[$vid]['word'] : $w, $vid, $item['source'], $item['n'], $vid ? null : $item['ex'], $item['meaning']);
+        $add($vid ? 'v' . $vid : 'w' . $w, $vid ? $byId[$vid]['word'] : $w, $vid, $item['source'], $item['n'], $vid ? null : $item['ex'], $item['meaning'], ($item['reading'] ?? '') !== '' ? $item['reading'] : null);
     }
     foreach ($marks as [$w, $r]) {
         $vid = $resolve($w);
@@ -199,18 +215,19 @@ function vlSyncWork(PDO $pdo, $uid, $lang) {
     $ins = $pdo->prepare("INSERT INTO vocab_cards (user_id, target_lang, word, reading, meaning, source, lesson_vocab_id, weak_count, ex_plain, ex_html, ex_tw, ex_source)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
         ON DUPLICATE KEY UPDATE weak_count = VALUES(weak_count), source = IF(source = 'lesson', VALUES(source), source),
-            meaning = COALESCE(meaning, VALUES(meaning)),
+            meaning = COALESCE(meaning, VALUES(meaning)), reading = COALESCE(reading, VALUES(reading)),
             ex_html = IF(ex_plain IS NULL, VALUES(ex_html), ex_html), ex_tw = IF(ex_plain IS NULL, VALUES(ex_tw), ex_tw),
             ex_source = IF(ex_plain IS NULL, VALUES(ex_source), ex_source),
             ex_plain = IF(ex_plain IS NULL, VALUES(ex_plain), ex_plain)"); // ex_plain 放最後：MySQL 依序更新，先改它後面的判斷就會看到新值
     foreach ($resolved as $r) {
         $v = $r['vid'] ? $byId[$r['vid']] : null;
         $ex = $r['ex'];
-        $ins->execute([$uid, $lang, mb_substr($r['word'], 0, 100), $v['reading'] ?? null, $v['meaning'] ?? $r['meaning'], $r['source'], $r['vid'],
+        $ins->execute([$uid, $lang, mb_substr($r['word'], 0, 100), $v['reading'] ?? ($r['reading'] ?? null), $v['meaning'] ?? $r['meaning'], $r['source'], $r['vid'],
             max(1, $r['n']), $ex ? mb_substr($ex[0], 0, 500) : null, $ex[1] ?? null, $ex ? mb_substr($ex[2], 0, 500) : null, $ex ? 'context' : null]);
     }
     // 以前斷詞片段建的卡（現在已經對不到任何標記、也還沒練過）刪掉
-    $pdo->prepare("DELETE FROM vocab_cards WHERE user_id = ? AND target_lang = ? AND lesson_vocab_id IS NULL AND source = 'marked' AND weak_count = 0 AND next_review_time IS NULL")
+    // 錄音／文件的字被移除（或整份刪掉）、還沒練過的，也一起刪
+    $pdo->prepare("DELETE FROM vocab_cards WHERE user_id = ? AND target_lang = ? AND lesson_vocab_id IS NULL AND source IN ('marked', 'material') AND weak_count = 0 AND next_review_time IS NULL")
         ->execute([$uid, $lang]);
     $pdo->commit();
     $saveSig();
@@ -291,7 +308,7 @@ function vlQueue(PDO $pdo, $uid, $lang, $scope = 'all', $newLimit = 20) {
     $new = [];
     if ($room > 0) {
         $st = $pdo->prepare("SELECT $cols FROM vocab_cards c $join WHERE $where AND c.next_review_time IS NULL
-            ORDER BY c.weak_count DESC, FIELD(c.source, 'marked', 'listening', 'speech', 'lesson'), v.lesson_id, v.sort_order, c.id LIMIT " . (int)$room);
+            ORDER BY c.weak_count DESC, FIELD(c.source, 'marked', 'listening', 'speech', 'material', 'lesson'), v.lesson_id, v.sort_order, c.id LIMIT " . (int)$room);
         $st->execute($params);
         $new = $st->fetchAll(PDO::FETCH_ASSOC);
     }
