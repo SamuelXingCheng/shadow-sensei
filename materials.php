@@ -220,11 +220,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         // 學過的句型：這一句加進句庫
         elseif ($action === 'hit_save') {
-            $st = $pdo->prepare("SELECT h.*, p.pattern, p.meaning, p.explain_text, m.title FROM material_pattern_hits h JOIN material_patterns p ON p.id = h.pattern_id JOIN materials m ON m.id = h.material_id WHERE h.id = ? AND p.user_id = ?");
+            $st = $pdo->prepare("SELECT h.*, p.pattern, p.meaning, p.explain_text, m.title, m.kind FROM material_pattern_hits h JOIN material_patterns p ON p.id = h.pattern_id JOIN materials m ON m.id = h.material_id WHERE h.id = ? AND p.user_id = ?");
             $st->execute([(int)($_POST['hit_id'] ?? 0), $uid]);
             $hit = $st->fetch(PDO::FETCH_ASSOC);
             if (!$hit) throw new Exception('找不到這一句。');
-            $out['sentence_id'] = mtSaveHit($pdo, $lang, $hit, $hit, $hit['title']);
+            $out['sentence_id'] = mtSaveHit($pdo, $lang, $hit, $hit, $hit);
         }
 
         // 待學句型「開始學」：這個句型在所有錄音／文件裡的例句都加進句庫，之後進口說複習
@@ -233,10 +233,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $st->execute([(int)($_POST['pattern_id'] ?? 0), $uid]);
             $pat = $st->fetch(PDO::FETCH_ASSOC);
             if (!$pat) throw new Exception('找不到這個句型。');
-            $st = $pdo->prepare("SELECT h.*, m.title FROM material_pattern_hits h JOIN materials m ON m.id = h.material_id WHERE h.pattern_id = ? ORDER BY h.id");
+            $st = $pdo->prepare("SELECT h.*, m.title, m.kind FROM material_pattern_hits h JOIN materials m ON m.id = h.material_id WHERE h.pattern_id = ? ORDER BY h.id");
             $st->execute([$pat['id']]);
             $n = 0;
-            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $hit) { mtSaveHit($pdo, $lang, $hit, $pat, $hit['title']); $n++; }
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $hit) { mtSaveHit($pdo, $lang, $hit, $pat, $hit); $n++; }
             $pdo->prepare("UPDATE material_patterns SET status = 'study', studied_at = NOW() WHERE id = ?")->execute([$pat['id']]);
             $out['added'] = $n;
         }
@@ -266,6 +266,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $detail = null; $list = []; $watch = []; $studying = [];
 $needRematch = false;
 if ($ready) {
+    try { mtMoveOldLesson($pdo, $lang, $uid); } catch (Exception $e) {}
     // 待學句型：每個句型出現幾次、在哪幾份
     $patRows = function ($where, array $params) use ($pdo) {
         $st = $pdo->prepare("SELECT p.*, g.pattern AS lesson_pattern, l.title AS lesson_title,
@@ -478,7 +479,7 @@ $patCard = function (array $p, $mode) use ($h) {
 
         <div class="card">
             <h2>學過的句型（<?= count($detail['learned']) ?>）</h2>
-            <div class="section-note">課本學過的句型在這個場合實際怎麼用。想多練的例句按「加進句庫練習」，會加進課程「錄音／文件句型」，之後口說、輸出模式會出到（有練習用短句的加短句）。</div>
+            <div class="section-note">課本學過的句型在這個場合實際怎麼用。想多練的例句按「加進句庫練習」，會加進句庫裡這份自己的一課（課名「錄音：名稱」），之後口說、輸出模式會出到（有練習用短句的加短句）。</div>
             <?php foreach ($detail['learned'] as $p) echo $patCard($p, 'learned'); ?>
             <?php if (!$detail['learned']): ?><div class="muted">這份裡沒有對到課本學過的句型。</div><?php endif; ?>
         </div>
@@ -563,7 +564,7 @@ $patCard = function (array $p, $mode) use ($h) {
 
     <div class="card" id="watch">
         <h2>待學句型（<?= count($watch) ?>）</h2>
-        <div class="section-note">錄音／文件裡遇到、課本還沒學過的句型。這裡只要看懂，不會出現在任何刷題裡。出現 <?= MT_PROMOTE_HITS ?> 次以上的排在前面並提醒；按「開始學」，它在各份裡的例句就會加進句庫（課程「錄音／文件句型」），之後進口說複習。</div>
+        <div class="section-note">錄音／文件裡遇到、課本還沒學過的句型。這裡只要看懂，不會出現在任何刷題裡。出現 <?= MT_PROMOTE_HITS ?> 次以上的排在前面並提醒；按「開始學」，它在各份裡的例句就會加進句庫（各自那一份的課），之後進口說複習。</div>
         <?php foreach ($watch as $p) echo $patCard($p, 'watch'); ?>
         <?php if (!$watch): ?><div class="muted">目前沒有。</div><?php endif; ?>
     </div>

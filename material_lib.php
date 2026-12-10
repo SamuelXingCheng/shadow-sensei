@@ -149,16 +149,21 @@ function mtSaveExtraction(PDO $pdo, array $m, array $res) {
     }
 }
 
-// 把一句加進句庫（課程「錄音／文件（名字）」），之後口說、輸出模式會練到；回傳 sentences.id
-function mtAddSentence(PDO $pdo, $lang, $plain, $html, $tw, $explain) {
-    $title = '錄音／文件句型（' . (AUTH_USERS[CURRENT_USER_ID] ?? '') . '）';
-    $sl = $pdo->prepare("SELECT id FROM lessons WHERE title = ? AND target_lang = ? LIMIT 1");
-    $sl->execute([$title, $lang]);
+// 每份錄音／文件在句庫各一課（課名「錄音：名稱」或「文件：名稱」），用課程說明裡的「material_id=編號」找回來
+function mtLessonFor(PDO $pdo, $lang, $materialId, $title, $kind) {
+    $mark = "material_id={$materialId}";
+    $sl = $pdo->prepare("SELECT id FROM lessons WHERE target_lang = ? AND description LIKE ? LIMIT 1");
+    $sl->execute([$lang, '%' . $mark . '%']);
     $lessonId = (int)$sl->fetchColumn();
-    if (!$lessonId) {
-        $pdo->prepare("INSERT INTO lessons (target_lang, textbook_id, title, description, status) VALUES (?, NULL, ?, '從開會錄音或文件擷取、自己選擇要練的句型例句', 1)")->execute([$lang, $title]);
-        $lessonId = (int)$pdo->lastInsertId();
-    }
+    if ($lessonId) return $lessonId;
+    $name = mb_substr(($kind === 'audio' ? '錄音：' : '文件：') . $title, 0, 100);
+    $pdo->prepare("INSERT INTO lessons (target_lang, textbook_id, title, description, status) VALUES (?, NULL, ?, ?, 1)")
+        ->execute([$lang, $name, "從錄音／文件擷取、自己選擇要練的句型例句（" . (AUTH_USERS[CURRENT_USER_ID] ?? '') . "）\n{$mark}"]);
+    return (int)$pdo->lastInsertId();
+}
+
+// 把一句加進那份錄音／文件的課，之後口說、輸出模式會練到；回傳 sentences.id
+function mtAddSentence(PDO $pdo, $lang, $lessonId, $plain, $html, $tw, $explain) {
     $dup = $pdo->prepare("SELECT id FROM sentences WHERE lesson_id = ? AND jp_plain = ? LIMIT 1");
     $dup->execute([$lessonId, $plain]);
     $sid = (int)$dup->fetchColumn();
@@ -168,8 +173,33 @@ function mtAddSentence(PDO $pdo, $lang, $plain, $html, $tw, $explain) {
     return (int)$pdo->lastInsertId();
 }
 
+// 以前（2026-12-10 PR33 之前）全部放在同一課「錄音／文件句型（名字）」：搬到各自那份的課，搬完刪掉空的舊課。
+// 搬課只改 sentences.lesson_id，複習進度（user_progress 用句子編號）不受影響
+function mtMoveOldLesson(PDO $pdo, $lang, $uid) {
+    $old = '錄音／文件句型（' . (AUTH_USERS[$uid] ?? '') . '）';
+    $sl = $pdo->prepare("SELECT id FROM lessons WHERE title = ? AND target_lang = ? LIMIT 1");
+    $sl->execute([$old, $lang]);
+    $oldId = (int)$sl->fetchColumn();
+    if (!$oldId) return;
+    $st = $pdo->prepare("SELECT s.id, MIN(m.id) AS mid FROM sentences s JOIN material_pattern_hits h ON h.sentence_id = s.id JOIN materials m ON m.id = h.material_id
+        WHERE s.lesson_id = ? AND m.user_id = ? GROUP BY s.id");
+    $st->execute([$oldId, $uid]);
+    $rows = $st->fetchAll(PDO::FETCH_ASSOC);
+    $mats = [];
+    $up = $pdo->prepare("UPDATE sentences SET lesson_id = ? WHERE id = ?");
+    foreach ($rows as $r) {
+        $mid = (int)$r['mid'];
+        if (!isset($mats[$mid])) { $m = mtGet($pdo, $mid, $uid); $mats[$mid] = mtLessonFor($pdo, $lang, $mid, $m['title'], $m['kind']); }
+        $up->execute([$mats[$mid], $r['id']]);
+    }
+    $left = $pdo->prepare("SELECT COUNT(*) FROM sentences WHERE lesson_id = ?");
+    $left->execute([$oldId]);
+    if ((int)$left->fetchColumn() === 0) $pdo->prepare("DELETE FROM lessons WHERE id = ?")->execute([$oldId]);
+}
+
 // 一筆例句加進句庫：有練習用短句就加短句（會議原句通常太長不好練），原句放在解說裡
-function mtSaveHit(PDO $pdo, $lang, array $hit, array $pat, $materialTitle) {
+function mtSaveHit(PDO $pdo, $lang, array $hit, array $pat, array $material) {
+    $materialTitle = $material['title'];
     if (!empty($hit['sentence_id'])) return (int)$hit['sentence_id'];
     $useShort = trim((string)$hit['short_jp']) !== '';
     $plain = $useShort ? $hit['short_jp'] : $hit['jp'];
@@ -181,7 +211,8 @@ function mtSaveHit(PDO $pdo, $lang, array $hit, array $pat, $materialTitle) {
         '出處：' . $materialTitle,
         $useShort ? '原句：' . $hit['jp'] . (!empty($hit['tw']) ? '（' . $hit['tw'] . '）' : '') : '',
     ]));
-    $sid = mtAddSentence($pdo, $lang, $plain, $html, $tw, $explain);
+    $lessonId = mtLessonFor($pdo, $lang, (int)$hit['material_id'], $material['title'], $material['kind']);
+    $sid = mtAddSentence($pdo, $lang, $lessonId, $plain, $html, $tw, $explain);
     $pdo->prepare("UPDATE material_pattern_hits SET sentence_id = ? WHERE id = ?")->execute([$sid, $hit['id']]);
     return $sid;
 }
