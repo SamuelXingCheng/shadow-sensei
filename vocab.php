@@ -235,18 +235,44 @@ $isJa = $lang === 'ja';
     window.addEventListener('pagehide', () => saveTime(true));
     setInterval(() => saveTime(false), 5 * 60 * 1000);
 
+    // 網址加 ?debug=1：右下角顯示每個請求花多久，用來查哪裡慢
+    const DEBUG = new URLSearchParams(location.search).has('debug');
+    const timings = [];
+    function logTiming(label, ms) {
+        if (!DEBUG) return;
+        timings.unshift(`${new Date().toLocaleTimeString()} ${label} ${Math.round(ms)}ms`);
+        timings.length = Math.min(timings.length, 12);
+        let box = $('dbgBox');
+        if (!box) { box = document.createElement('div'); box.id = 'dbgBox'; box.style.cssText = 'position:fixed;right:8px;bottom:8px;background:rgba(0,0,0,.85);color:#9fe;font:12px monospace;padding:8px;border-radius:6px;z-index:99;white-space:pre;pointer-events:none'; document.body.appendChild(box); }
+        box.textContent = timings.join('\n');
+    }
     async function post(data) {
         const fd = new FormData();
         Object.entries(data).forEach(([k, v]) => fd.append(k, v ?? ''));
+        const t = performance.now();
         const j = await (await fetch('vocab.php', { method: 'POST', body: fd })).json();
+        logTiming(data.action + (data.ids ? `(${String(data.ids).split(',').length})` : ''), performance.now() - t);
         if (!j.success) throw new Error(j.error || '失敗');
         return j;
     }
 
-    // 沒有例句的卡：先幫接下來幾張造好，翻到時就有
+    // 沒有例句的卡：一進來就幫後面的卡先造好，翻到時就有。
+    // 第一批只送 3 張（AI 回得快，第一張不用等太久），之後每批 6 張，最多同時 3 批，往後最多準備 24 張
+    const needsGen = c => (c.phrase ? !c.meaning : (!c.ex_plain || !c.meaning)) && !genPending.has(c.id) && !genFailed.has(c.id);
+    let genInFlight = 0;
     function prefetchExamples(force = null) {
-        const ids = force ? [force.id] : [...new Set(queue.slice(idx, idx + 6).map(q => q.c).filter(c => (c.phrase ? !c.meaning : (!c.ex_plain || !c.meaning)) && !genPending.has(c.id) && !genFailed.has(c.id)).map(c => c.id))];
-        if (!ids.length) return;
+        if (force) { genBatch([force.id], true); return; }
+        while (genInFlight < 3) {
+            const ids = [...new Set(queue.slice(idx, idx + 24).map(q => q.c).filter(needsGen).map(c => c.id))];
+            if (!ids.length) return;
+            const first = genInFlight === 0 && !genStarted;
+            genBatch(ids.slice(0, first ? 3 : 6), false);
+        }
+    }
+    let genStarted = false;
+    function genBatch(ids, force) {
+        genStarted = true;
+        genInFlight++;
         ids.forEach(id => genPending.add(id));
         if (cur() && ids.includes(cur().id)) render();
         post({ action: 'gen', ids: ids.join(','), force: force ? 1 : '' }).then(j => {
@@ -258,11 +284,11 @@ $isJa = $lang === 'ja';
                     if (!c.meaning && r.meaning) c.meaning = r.meaning;
                 });
             });
-            if (cur() && ids.includes(cur().id)) render();
+            if (cur() && ids.includes(cur().id)) { render(); warmAudio(); }
         }).catch(err => {
             ids.forEach(id => { genPending.delete(id); genFailed.add(id); });
             if (cur() && ids.includes(cur().id)) { render(); const e = $('exErr'); if (e) e.textContent = '例句生成失敗：' + err.message; }
-        });
+        }).finally(() => { genInFlight--; prefetchExamples(); });
     }
 
     const cur = () => queue[idx] ? queue[idx].c : null;
@@ -331,27 +357,54 @@ $isJa = $lang === 'ja';
     }
 
     // 播放：日文單字有讀音時用假名標注念，避免 TTS 念錯
+    // 播放：音檔網址記起來，同一句第二次直接播；每張卡出現時先在背景把單字和例句的音檔準備好，按播放就不用等產生
     const player = new Audio();
+    const audioUrls = new Map();
+    function audioUrl(text, html) {
+        const key = text + '\u0000' + (html || '');
+        if (!audioUrls.has(key)) {
+            const fd = new FormData();
+            fd.append('text', text); fd.append('lang', TTS); fd.append('html', html || '');
+            // 已經有假名標注、或根本沒有漢字：不用到句子庫找讀音
+            if (!IS_JA || /<ruby/.test(html || '') || !/[一-鿿々]/.test(text)) fd.append('quick', '1');
+            const t = performance.now();
+            const pr = fetch('api.php', { method: 'POST', body: fd }).then(r => r.json()).then(j => {
+                logTiming('audio ' + text.slice(0, 6), performance.now() - t);
+                if (!j.audioUrl) throw new Error(j.error || '沒有音檔');
+                return j.audioUrl;
+            });
+            pr.catch(() => audioUrls.delete(key));
+            audioUrls.set(key, pr);
+        }
+        return audioUrls.get(key);
+    }
     async function play(text, html, rate = 1) {
         if (!text) return;
         clock.start(); StudyIdle.mark();
-        const fd = new FormData();
-        fd.append('text', text); fd.append('lang', TTS); fd.append('html', html || '');
         try {
-            const j = await (await fetch('api.php', { method: 'POST', body: fd })).json();
-            if (!j.audioUrl) throw new Error(j.error || '沒有音檔');
-            player.src = j.audioUrl; player.playbackRate = rate; await player.play();
+            player.src = await audioUrl(text, html); player.playbackRate = rate; await player.play();
         } catch (e) { console.log('播放失敗', e); }
+    }
+    const wordArgs = c => {
+        const kanji = /[一-鿿]/.test(c.say);
+        return [c.say, IS_JA && kanji && c.reading && !c.phrase && !/[（(／\/・、]/.test(c.reading) ? `<ruby>${esc(c.say)}<rt>${esc(c.reading)}</rt></ruby>` : ''];
+    };
+    function warmAudio() {
+        [queue[idx], queue[idx + 1]].forEach(q => {
+            if (!q) return;
+            audioUrl(...wordArgs(q.c)).catch(() => {});
+            if (q.c.ex_plain) audioUrl(q.c.ex_plain, q.c.ex_html).catch(() => {});
+        });
     }
     function sayWord(rate = 1) {
         const c = cur(); if (!c) return;
-        const kanji = /[一-鿿]/.test(c.say);
-        play(c.say, IS_JA && kanji && c.reading && !c.phrase && !/[（(／\/・、]/.test(c.reading) ? `<ruby>${esc(c.say)}<rt>${esc(c.reading)}</rt></ruby>` : '', rate);
+        play(...wordArgs(c), rate);
     }
     const sayEx = (rate = 1) => { const c = cur(); if (c && c.ex_plain) play(c.ex_plain, c.ex_html, rate); };
 
     function flip() {
         const c = cur(); if (!c || stage >= (c.phrase ? 1 : 2)) return;
+        if (DEBUG) { const t = performance.now(); requestAnimationFrame(() => logTiming('flip 畫面', performance.now() - t)); }
         clock.start();
         stage++;
         if (stage === 1 && c.phrase && !c.meaning && !genPending.has(c.id) && !genFailed.has(c.id)) prefetchExamples();
@@ -384,7 +437,7 @@ $isJa = $lang === 'ja';
         idx++; stage = 0;
         if (keepGoing && queue.length - idx <= 3) loadMore();
         render();
-        prefetchExamples();
+        prefetchExamples(); warmAudio();
     }
 
     // 一直刷：今天的份刷完後，接著出還沒到期、但最不熟的單字
@@ -401,7 +454,7 @@ $isJa = $lang === 'ja';
         } catch (e) { alert('載入更多單字失敗：' + e.message); keepGoing = false; }
         loadingMore = false;
         render();
-        prefetchExamples();
+        prefetchExamples(); warmAudio();
     }
 
     $('stage').addEventListener('click', e => {
@@ -430,7 +483,7 @@ $isJa = $lang === 'ja';
     });
 
     render();
-    prefetchExamples();
+    prefetchExamples(); warmAudio();
 })();
 </script>
 <?php endif; ?>
