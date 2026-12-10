@@ -112,7 +112,8 @@ if (!is_dir($audioDir)) {
 //      找得到有 ruby 的句子就改送 SSML；快取 Hash 也跟著換，舊的念錯音檔會重新生成
 require_once __DIR__ . '/tts_ruby.php';
 // 6. 建立快取機制 (用實際送出的文字、語言、聲音產生獨一無二的 Hash)
-[$ttsText, $hash] = ttsCacheKey($pdo, $text, $lang, (string)($_POST['html'] ?? ''), $voice !== '' ? '|' . $voiceName : '');
+// quick=1：前端已經給了讀音（或這段沒有漢字），不用到句子庫去找別句的假名（那要掃整個句子表，播放會慢）
+[$ttsText, $hash] = ttsCacheKey($pdo, $text, $lang, (string)($_POST['html'] ?? ''), $voice !== '' ? '|' . $voiceName : '', !empty($_POST['quick']));
 $filepath = $audioDir . $hash . ".mp3";
 
 try {
