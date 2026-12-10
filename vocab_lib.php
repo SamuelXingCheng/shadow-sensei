@@ -519,6 +519,7 @@ function vlUnknow(PDO $pdo, $uid, $cardId) {
 }
 
 // ===== 延伸單字（英文字根、日文漢字詞群／自他動詞／中文意思不同）=====
+const VL_EXT_VERSION = 2;
 function vlExtReady(PDO $pdo) {
     static $ok = null;
     return $ok ??= vlTableExists($pdo, 'vocab_extensions');
@@ -537,7 +538,7 @@ function vlExtGet(PDO $pdo, $lang, array $cards) {
         $st->execute(array_merge([$lang], $chunk));
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
             $d = json_decode($r['data'], true);
-            if (!is_array($d)) continue;
+            if (!is_array($d) || (int)($d['v'] ?? 1) < VL_EXT_VERSION) continue; // 舊版（沒有程度、實用程度）當成還沒產生，重新整理一次
             foreach ($want[$r['word'] . "\0" . $r['reading']] ?? [] as $id) $out[$id] = $d;
         }
     }

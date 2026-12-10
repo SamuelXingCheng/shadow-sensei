@@ -767,13 +767,14 @@ PROMPT;
 3. forms：這個字的詞性變化 0–4 個（名詞、動詞、形容詞、副詞），pos 用 n./v./adj./adv.，附中文意思。不要重複單字本身。
 4. related：常用搭配或反義／類義詞 0–3 個，rel 寫「搭配」「反義」「類義」其中一個。
 5. tip：一句 30 字以內的繁體中文記憶提示，沒有好提示就給空字串。
-6. 不要用表情符號，不要編造不存在的字源。
+6. family、forms、related 的每個字都要標：level＝CEFR 程度（A1、A2、B1、B2、C1、C2 其中一個）；use＝實用程度，1＝很常用（日常、工作、研究常碰到，值得背）、2＝偶爾用到、3＝少見或太專門（先不用背）。照實際使用頻率判斷，不要全部標 1。
+7. 不要用表情符號，不要編造不存在的字源。
 
 【單字】(編號: 單字（讀音／意思）)
 {$text}
 
 只回傳 JSON：
-{"items": [{"id": 編號, "parts": [{"part": "pre-", "type": "prefix", "meaning": "之前"}], "family": [{"word": "...", "meaning": "...", "note": "..."}], "forms": [{"word": "...", "pos": "n.", "meaning": "..."}], "related": [{"word": "...", "meaning": "...", "rel": "搭配"}], "tip": "..."}]}
+{"items": [{"id": 編號, "parts": [{"part": "pre-", "type": "prefix", "meaning": "之前"}], "family": [{"word": "...", "meaning": "...", "note": "...", "level": "B1", "use": 1}], "forms": [{"word": "...", "pos": "n.", "meaning": "...", "level": "B1", "use": 1}], "related": [{"word": "...", "meaning": "...", "rel": "搭配", "level": "B1", "use": 2}], "tip": "..."}]}
 一共 {$count} 個，items 必須剛好 {$count} 筆。
 PROMPT;
         } else {
@@ -786,27 +787,38 @@ PROMPT;
 3. false_friend：這個字跟中文同樣漢字的意思不同或容易誤用時（勉強、手紙、大丈夫、汽車、新聞⋯⋯），用繁體中文一句話說差在哪；沒有就給空字串。
 4. related：反義詞、類義詞或常用搭配 0–3 個，rel 寫「反義」「類義」「搭配」其中一個，附讀音和中文意思。
 5. tip：一句 30 字以內的繁體中文記憶提示（例如讀音和中文發音的對應：「安」中文唸 an，日文唸あん），沒有好提示就給空字串。
-6. 意思都用繁體中文、10 字以內。不要用表情符號。
+6. kanji 詞群、pair、related 的每個字都要標：level＝JLPT 程度（N5、N4、N3、N2、N1 其中一個）；use＝實用程度，1＝很常用（日常、學校、工作常碰到，值得背）、2＝偶爾用到、3＝少見、書面或太專門（先不用背）。照實際使用頻率判斷，不要全部標 1。
+7. 意思都用繁體中文、10 字以內。不要用表情符號。
 
 【單字】(編號: 單字（讀音／意思）)
 {$text}
 
 只回傳 JSON：
-{"items": [{"id": 編號, "kanji": [{"kanji": "会", "on": "かい", "words": [{"word": "会社", "reading": "かいしゃ", "meaning": "公司"}]}], "pair": {"word": "...", "reading": "...", "meaning": "...", "note": "..."}, "false_friend": "", "related": [{"word": "...", "reading": "...", "meaning": "...", "rel": "反義"}], "tip": ""}]}
+{"items": [{"id": 編號, "kanji": [{"kanji": "会", "on": "かい", "words": [{"word": "会社", "reading": "かいしゃ", "meaning": "公司", "level": "N5", "use": 1}]}], "pair": {"word": "...", "reading": "...", "meaning": "...", "note": "...", "level": "N4", "use": 1}, "false_friend": "", "related": [{"word": "...", "reading": "...", "meaning": "...", "rel": "反義", "level": "N4", "use": 2}], "tip": ""}]}
 一共 {$count} 個，items 必須剛好 {$count} 筆。
 PROMPT;
         }
         $res = $this->callGeminiApi($prompt);
         $str = fn($v, $n) => mb_substr(trim(strip_tags((string)$v)), 0, $n);
-        $list = function ($rows, array $keys, $max) use ($str) {
+        // 程度、實用程度：日文 N5–N1，英文 A1–C2；實用 1 很常用、2 偶爾、3 少見
+        $levels = $L['en'] ? ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'] : ['N5', 'N4', 'N3', 'N2', 'N1'];
+        $grade = function (array $r) use ($levels) {
+            $lv = strtoupper(trim((string)($r['level'] ?? '')));
+            $use = (int)($r['use'] ?? 0);
+            return ['level' => in_array($lv, $levels, true) ? $lv : '', 'use' => $use >= 1 && $use <= 3 ? $use : 0];
+        };
+        $list = function ($rows, array $keys, $max) use ($str, $grade) {
             $out = [];
             foreach (is_array($rows) ? $rows : [] as $r) {
                 if (!is_array($r) || $str($r['word'] ?? $r['part'] ?? '', 60) === '') continue;
                 $o = [];
                 foreach ($keys as $k => $n) $o[$k] = $str($r[$k] ?? '', $n);
+                if (isset($r['word'])) $o += $grade($r);
                 $out[] = $o;
                 if (count($out) >= $max) break;
             }
+            // 實用的排前面
+            usort($out, fn($a, $b) => (($a['use'] ?? 0) ?: 9) <=> (($b['use'] ?? 0) ?: 9));
             return $out;
         };
         $out = [];
@@ -830,14 +842,14 @@ PROMPT;
                     if (count($kanji) >= 2) break;
                 }
                 $pair = is_array($row['pair'] ?? null) && $str($row['pair']['word'] ?? '', 30) !== ''
-                    ? ['word' => $str($row['pair']['word'], 30), 'reading' => $str($row['pair']['reading'] ?? '', 40), 'meaning' => $str($row['pair']['meaning'] ?? '', 40), 'note' => $str($row['pair']['note'] ?? '', 120)] : null;
+                    ? ['word' => $str($row['pair']['word'], 30), 'reading' => $str($row['pair']['reading'] ?? '', 40), 'meaning' => $str($row['pair']['meaning'] ?? '', 40), 'note' => $str($row['pair']['note'] ?? '', 120)] + $grade($row['pair']) : null;
                 $d = [
                     'kanji' => $kanji, 'pair' => $pair, 'false_friend' => $str($row['false_friend'] ?? '', 160),
                     'related' => $list($row['related'] ?? [], ['word' => 30, 'reading' => 40, 'meaning' => 40, 'rel' => 10], 3),
                     'tip' => $str($row['tip'] ?? '', 120),
                 ];
             }
-            $out[$id] = $d;
+            $out[$id] = $d + ['v' => 2]; // v2：每個字有程度和實用程度
         }
         return $out;
     }
