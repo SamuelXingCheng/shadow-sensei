@@ -2,6 +2,9 @@
 // AiService.php
 require_once __DIR__ . '/ai_models.php';
 
+// AI 的安全過濾把請求擋下來（HTTP 200 但沒有內容，finishReason = SAFETY 之類），常是誤判，呼叫的地方可以換說法或換模型再試
+class AiBlockedException extends Exception {}
+
 class AiService {
     private $apiKey;
     private $model;      // smart 模型（直接呼叫 API 的舊方法也用這個）
@@ -1952,6 +1955,37 @@ PROMPT;
         return self::fixKuruReading($clean);
     }
 
+    // 被安全過濾擋下時備用的提示：只講要做什麼，不帶場合說明和角色設定（場合說明裡的「防災、事故、安全分析」這類字容易被誤判）
+    private function materialPlainPrompt($from, $to, $langName) {
+        $mmss = fn($s) => sprintf('%02d:%02d', intdiv((int)$s, 60), (int)$s % 60);
+        $lang = $langName === '英文' ? 'English' : 'Japanese';
+        if ($to === null) {
+            return "This is a document used for language study. Copy its {$lang} text as written, split into paragraphs (up to about 20000 characters). Do not translate or summarize.\n"
+                . 'Return only JSON: {"segments": [{"t": null, "speaker": "", "text": "..."}]}';
+        }
+        return "This is a recording of a university study meeting, used for language study. Write down what is said between " . $mmss($from) . " and " . $mmss($to)
+            . " word for word in {$lang} (no translation, no summary), one sentence per item. t is the start time in seconds from the beginning of the recording; speaker is A/B/C or empty.\n"
+            . "ended is true if the recording ends within this range.\n"
+            . 'Return only JSON: {"segments": [{"t": 0, "speaker": "A", "text": "..."}], "ended": false}';
+    }
+
+    // 錄音／文件的 AI 呼叫：被安全過濾擋下時依序 1. 換成不帶場合說明的提示 2. 用另一級的模型再試，都不行才丟出去
+    private function materialCall($method, $prompt, $plainPrompt, array $extra = [], $ctx = '') {
+        [$tier, $model] = $this->taskModel($method);
+        $other = $tier === 'fast' ? 'smart' : 'fast';
+        $tries = [[$prompt, null]];
+        if ($plainPrompt !== null) $tries[] = [$plainPrompt, null];
+        if ($this->models[$other] !== $model) $tries[] = [$plainPrompt ?? $prompt, $other];
+        $last = null;
+        foreach ($tries as [$p, $force]) {
+            $this->forceTier = $force;
+            try { return $this->callGeminiApi($p, $extra); }
+            catch (AiBlockedException $e) { $last = $e; }
+            finally { $this->forceTier = null; }
+        }
+        throw new AiBlockedException('AI 的安全過濾擋下了這段內容，換了說法和模型也一樣（多半是誤判，例如討論災害、事故、安全分析的內容）。');
+    }
+
     /**
      * 錄音／文件：把錄音的一段（$from–$to 秒）聽寫成逐字稿；$to 為 null 時是文件，整份抄出文字。
      * $file = ['uri' => ..., 'mime' => ...]。回傳 ['segments' => [['t' => 秒數或 null, 'sp' => 說話者, 'text' => ...], ...], 'ended' => 錄音在這段內結束]
@@ -1988,7 +2022,7 @@ PROMPT;
 {"segments": [{"t": null, "speaker": "", "text": "..."}]}
 PROMPT;
         }
-        $res = $this->callGeminiApi($prompt, [["fileData" => ["mimeType" => $file['mime'], "fileUri" => $file['uri']]]]);
+        $res = $this->materialCall('transcribeMaterial', $prompt, $this->materialPlainPrompt($from, $to, $L['name']), [["fileData" => ["mimeType" => $file['mime'], "fileUri" => $file['uri']]]], $ctx);
         $out = [];
         foreach ((array)($res['segments'] ?? (isset($res[0]) ? $res : [])) as $s) {
             $text = trim((string)($s['text'] ?? ''));
@@ -2046,7 +2080,9 @@ PROMPT;
 {"summary": "...", "vocab": [{"word": "", "reading": "", "meaning": "", "level": null, "context": "", "context_html": "", "context_tw": ""}],
  "patterns": [{"pattern": "", "meaning": "", "explain": "", "level": "", "lesson_grammar_id": null, "examples": [{"jp": "", "html": "", "tw": "", "short_jp": "", "short_html": "", "short_tw": ""}]}]}
 PROMPT;
-        $res = $this->callGeminiApi($prompt);
+        // 被擋時：拿掉場合說明再試（逐字稿內容不變），再換另一級模型
+        $plain = str_replace($ctx, '場合／領域：大學研究室的學術會議（語言學習用）', $prompt);
+        $res = $this->materialCall('extractMaterial', $prompt, $plain !== $prompt ? $plain : null);
         if (!is_array($res)) throw new Exception('AI 擷取失敗，請再試一次。');
         $clip = fn($v, $n) => mb_substr(trim(strip_tags((string)($v ?? ''))), 0, $n);
         $out = ['summary' => $clip($res['summary'] ?? '', 1000), 'vocab' => [], 'patterns' => []];
@@ -2109,7 +2145,9 @@ PROMPT;
 
     private function callGeminiApi($prompt, $extraParts = []) {
         // 依呼叫的方法選模型：簡單工作用 fast，其他用 smart
-        $caller = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 2)[1]['function'] ?? '';
+        $bt = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 3);
+        $caller = $bt[1]['function'] ?? '';
+        if ($caller === 'materialCall') $caller = $bt[2]['function'] ?? ''; // 錄音／文件的重試包裝，模型照原本的工作選
         if ($this->forceTier) { $tier = $this->forceTier; $model = $this->models[$tier]; }
         else { [$tier, $model] = $this->taskModel($caller); }
         $fallback = AI_MODEL_DEFAULTS[$tier === 'custom' ? aiTaskDefault($caller) : $tier];
@@ -2118,7 +2156,10 @@ PROMPT;
         $parts = array_merge([["text" => $prompt]], $extraParts);
         $data = [
             "contents" => [["parts" => $parts]],
-            "generationConfig" => ["responseMimeType" => "application/json"]
+            "generationConfig" => ["responseMimeType" => "application/json"],
+            // 學習用的內容（會議錄音、文章）偶爾會被安全過濾誤判，能調的類別都放到最寬
+            "safetySettings" => array_map(fn($c) => ["category" => $c, "threshold" => "BLOCK_NONE"],
+                ["HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH", "HARM_CATEGORY_SEXUALLY_EXPLICIT", "HARM_CATEGORY_DANGEROUS_CONTENT"]),
         ];
 
         // AI 偶爾會回傳寫壞的 JSON（例如少了冒號、被截斷），先試著修，修不好就重新呼叫，最多 3 次
@@ -2147,6 +2188,13 @@ PROMPT;
             }
 
             $responseData = $httpCode === 200 ? json_decode($response, true) : null;
+            // 被安全過濾擋下：HTTP 200 但沒有文字。同一個請求再送通常一樣，交給呼叫的地方換說法或換模型
+            if ($httpCode === 200 && !isset($responseData['candidates'][0]['content']['parts'][0]['text'])) {
+                $reason = $responseData['promptFeedback']['blockReason'] ?? ($responseData['candidates'][0]['finishReason'] ?? '');
+                if (in_array($reason, ['SAFETY', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'SPII', 'RECITATION', 'OTHER', 'IMAGE_SAFETY'], true) || isset($responseData['promptFeedback']['blockReason'])) {
+                    throw new AiBlockedException("AI 的安全過濾擋下了這個請求（{$model}，原因 {$reason}）。這通常是誤判，可以再按一次，或換一個模型試試。");
+                }
+            }
             if (!isset($responseData['candidates'][0]['content']['parts'][0]['text'])) {
                 // 伺服器忙碌（429/5xx）就稍等再試，其他錯誤直接回報
                 if (in_array($httpCode, [429, 500, 502, 503, 504], true) && $attempt < 3) { sleep(2 * $attempt); continue; }

@@ -78,6 +78,7 @@ function mtNormPattern($p) {
 function mtTranscriptText(array $segs, $max = MT_MAX_TEXT) {
     $lines = [];
     foreach ($segs as $s) {
+        if (!empty($s['skip'])) continue; // 被安全過濾擋下、沒轉出來的段落
         $t = isset($s['t']) && $s['t'] !== null ? sprintf('[%02d:%02d] ', intdiv((int)$s['t'], 60), (int)$s['t'] % 60) : '';
         $lines[] = $t . (($s['sp'] ?? '') !== '' ? $s['sp'] . '：' : '') . $s['text'];
     }
@@ -183,4 +184,20 @@ function mtSaveHit(PDO $pdo, $lang, array $hit, array $pat, $materialTitle) {
     $sid = mtAddSentence($pdo, $lang, $plain, $html, $tw, $explain);
     $pdo->prepare("UPDATE material_pattern_hits SET sentence_id = ? WHERE id = ?")->execute([$sid, $hit['id']]);
     return $sid;
+}
+
+// AI 的錯誤訊息轉成白話（不要把整段 JSON 丟給使用者看）
+function mtFriendlyError($msg) {
+    $msg = (string)$msg;
+    if (preg_match('/API 呼叫失敗 \(HTTP (\d+)\)/u', $msg, $m)) {
+        $code = (int)$m[1];
+        $detail = '';
+        if (preg_match('/"message"\s*:\s*"([^"]{1,200})/u', $msg, $d)) $detail = '（' . $d[1] . '）';
+        if ($code === 200 && strpos($msg, 'SAFETY') !== false) return 'AI 的安全過濾擋下了這個請求（多半是誤判）。請按「繼續」再試一次；一直這樣的話，到「AI 模型」頁把「錄音／文件」的工作換成別的模型。';
+        if ($code === 429) return 'AI 目前太忙或今天的額度用完了，請過幾分鐘再按「繼續」。';
+        if ($code >= 500) return 'AI 的伺服器暫時出問題，請過一下再按「繼續」。';
+        if ($code === 400 || $code === 403) return "AI 不接受這個請求（HTTP {$code}）{$detail}。如果是檔案格式的問題，可以把錄音轉成 mp3 再上傳。";
+        return "AI 呼叫失敗（HTTP {$code}）{$detail}，請按「繼續」再試。";
+    }
+    return mb_strlen($msg) > 400 ? mb_substr($msg, 0, 400) . '…' : $msg;
 }
