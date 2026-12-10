@@ -519,7 +519,7 @@ function vlUnknow(PDO $pdo, $uid, $cardId) {
 }
 
 // ===== 延伸單字（英文字根、日文漢字詞群／自他動詞／中文意思不同）=====
-const VL_EXT_VERSION = 2;
+const VL_EXT_VERSION = 3;
 function vlExtReady(PDO $pdo) {
     static $ok = null;
     return $ok ??= vlTableExists($pdo, 'vocab_extensions');
