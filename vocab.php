@@ -40,6 +40,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($score < 1 || $score > 4) throw new Exception('評分不對');
             $r = vlRate($pdo, $uid, (int)($_POST['card_id'] ?? 0), $score, (int)($_POST['stage'] ?? 0), !empty($_POST['is_relearn']), !empty($_POST['is_extra']));
             echo json_encode(['success' => true, 'server_ms' => $ms()] + $r, JSON_UNESCAPED_UNICODE);
+        } elseif ($action === 'unknow') {
+            $ok = vlUnknow($pdo, $uid, (int)($_POST['card_id'] ?? 0));
+            echo json_encode(['success' => true, 'restored' => $ok, 'server_ms' => $ms()], JSON_UNESCAPED_UNICODE);
+        } elseif ($action === 'known_list') {
+            echo json_encode(['success' => true, 'items' => vlKnownList($pdo, $uid, $lang), 'server_ms' => $ms()], JSON_UNESCAPED_UNICODE);
         } elseif ($action === 'sync') {
             if (vlSyncNeeded($pdo, $uid, $lang)) vlSync($pdo, $uid, $lang);
             echo json_encode(['success' => true, 'server_ms' => $ms()], JSON_UNESCAPED_UNICODE);
@@ -99,8 +104,7 @@ $ready = vlReady($pdo);
 $scope = (string)($_GET['scope'] ?? 'all');
 if (!$ready || !vlScopeOk($pdo, $uid, $lang, $scope)) $scope = 'all';
 $vlDomainList = $ready ? vlDomains($pdo, $uid, $lang) : [];
-$newLimit = (int)($_GET['n'] ?? 20);
-if (!in_array($newLimit, [0, 10, 20, 30, 50], true)) $newLimit = 20;
+$newLimit = $ready ? vlNewLimit($pdo, $uid, $lang, $_GET['n'] ?? null) : 20;
 
 $cards = []; $queue = null; $lessons = [];
 if ($ready) {
@@ -174,6 +178,25 @@ $isJa = $lang === 'ja';
         .err { color: var(--danger-color); font-size: 0.85rem; }
         .done { text-align: center; padding: 30px 10px; }
         .done b { font-size: 1.6rem; }
+        .today { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; font-size: 0.9rem; margin-bottom: 6px; }
+        .today b { font-size: 1.05rem; }
+        .today .tbar { flex-basis: 100%; height: 6px; background: var(--light-bg-1); border-radius: 3px; overflow: hidden; }
+        .today .tbar i { display: block; height: 100%; background: var(--primary-color); transition: width .2s; }
+        .progress { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 0.8rem; color: var(--text-muted); margin-bottom: 12px; }
+        .progress b { color: var(--text-main); }
+        .pbar { flex-basis: 100%; height: 4px; background: var(--light-bg-1); border-radius: 2px; overflow: hidden; display: flex; }
+        .pbar i { display: block; height: 100%; background: #36b37e; } .pbar i.lt { background: #ffab00; opacity: .6; }
+        .undo { margin-top: 10px; font-size: 0.85rem; color: var(--text-muted); display: flex; gap: 10px; align-items: center; }
+        .known-box { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 8px; padding: 10px 14px; margin-bottom: 12px; font-size: 0.85rem; max-height: 320px; overflow: auto; }
+        .known-box .kr { display: flex; gap: 10px; align-items: center; padding: 4px 0; border-top: 1px solid var(--border-color); }
+        .known-box .kr:first-of-type { border-top: 0; }
+        .known-box .kr span { flex: 1; }
+        .btn.sm { padding: 3px 10px; font-size: 0.8rem; }
+        #knownLink { color: inherit; }
+        .rules summary { cursor: pointer; list-style: none; text-decoration: underline dotted; } .rules summary::-webkit-details-marker { display: none; }
+        .rules table { border-collapse: collapse; margin: 8px 0; font-size: 0.82rem; }
+        .rules th, .rules td { border-top: 1px solid var(--border-color); padding: 6px 8px; text-align: left; vertical-align: top; }
+        .rules th { white-space: nowrap; }
         .notice { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 8px; padding: 16px 18px; line-height: 1.8; }
         @media (max-width: 520px) { .word { font-size: 2.2rem; } .word.phrase { font-size: 1.3rem; } .ex { font-size: 1.15rem; } .mode-btn { font-size: 0.85rem; } }
     </style>
@@ -194,7 +217,6 @@ $isJa = $lang === 'ja';
     <div class="notice">刷單字需要新的資料表。請先在 phpMyAdmin 執行 <b>migrations/2026-12-07_add_vocab_cards.sql</b>，再重新整理這頁。</div>
 <?php else: ?>
     <form class="bar" method="get" id="scopeForm">
-        <span>到期 <b><?= (int)$queue['due'] ?></b>・新單字 <b><?= (int)$queue['new'] ?></b>・不熟的單字共 <b><?= (int)($stats['weak'] ?? 0) ?></b></span>
         <span class="sp"></span>
         <select name="scope" onchange="this.form.submit()">
             <option value="all" <?= $scope === 'all' ? 'selected' : '' ?>>全部（不熟的優先）</option>
@@ -207,10 +229,20 @@ $isJa = $lang === 'ja';
             <?php endforeach; if ($book !== null) echo '</optgroup>'; ?>
         </select>
         <select name="n" onchange="this.form.submit()" title="每天最多加入幾個新單字（選了某一課時不限）">
-            <?php foreach ([0, 10, 20, 30, 50] as $n): ?><option value="<?= $n ?>" <?= $newLimit === $n ? 'selected' : '' ?>>每天新單字 <?= $n ?></option><?php endforeach; ?>
+            <?php foreach ([0, 5, 10, 20, 30, 50] as $n): ?><option value="<?= $n ?>" <?= $newLimit === $n ? 'selected' : '' ?>>每天新單字 <?= $n ?></option><?php endforeach; ?>
         </select>
     </form>
+    <div class="today" id="today"></div>
+    <div class="progress" title="學過的字／這個範圍全部的字">
+        <span>學習進度 <b><?= (int)$stats['started'] ?></b> / <?= (int)$stats['total'] ?></span>
+        <span>已掌握 <b><?= (int)$stats['mastered'] ?></b></span>
+        <span>不熟 <b><?= (int)$stats['weak'] ?></b></span>
+        <span>還沒學 <b><?= (int)$stats['fresh'] ?></b></span>
+        <span>已斬 <a href="#" id="knownLink"><b><?= (int)$stats['known'] ?></b></a></span>
+        <div class="pbar"><i style="width:<?= $stats['total'] ? round(($stats['mastered'] + $stats['known']) / $stats['total'] * 100, 1) : 0 ?>%"></i><i class="lt" style="width:<?= $stats['total'] ? round(($stats['started'] - $stats['mastered'] - $stats['known']) / $stats['total'] * 100, 1) : 0 ?>%"></i></div>
+    </div>
 
+    <div class="known-box" id="knownBox" style="display:none"></div>
     <div class="err" id="saveErr" style="display:none"></div>
     <div id="stage"></div>
     <div class="rate" id="rateRow">
@@ -219,8 +251,17 @@ $isJa = $lang === 'ja';
         <button class="r3" data-s="3">流利</button>
         <button class="r4" data-s="4">太簡單</button>
     </div>
-    <p class="muted" style="margin-top:14px">點卡片：單字 → 例句 → 中文。鍵盤：空白鍵翻面，1–4 評分，P 播放單字，S 播放例句。
-        不熟的單字來自複習時「卡在哪」勾的字、聽解點的不懂單字、一段話想講但不會的字，還有這裡按「困難」的字，會排在前面；按困難的單字這一輪最後會再出一次。例句先從句庫找，找不到會請 AI 造一句。</p>
+    <div class="undo" id="undoBar" style="display:none"></div>
+    <details class="muted rules" style="margin-top:14px"><summary>四個評分是什麼意思、下次什麼時候出現</summary>
+        <table>
+            <tr><th>困難</th><td><?= $h(VL_RATINGS[1][1]) ?>。</td><td>這一輪隔幾張再出，直到按出流利（最多 3 次），過了明天再複習。學會過又忘記的字記一次「忘記」，以後排前面。</td></tr>
+            <tr><th>勉強</th><td><?= $h(VL_RATINGS[2][1]) ?>。</td><td>這一輪後面再出一次。新字明天，舊字間隔拉長一點（×1.2）。</td></tr>
+            <tr><th>流利</th><td><?= $h(VL_RATINGS[3][1]) ?>。</td><td>1 天、3 天，之後每次約 ×2.5（越順越長）。</td></tr>
+            <tr><th>太簡單</th><td><?= $h(VL_RATINGS[4][1]) ?>。</td><td>斬掉，以後不會再出現，算在上方的「已斬」。按錯可以馬上按「復原」，或在上方「已斬」清單裡還原。困難之後同一輪再出時按太簡單，當流利算。</td></tr>
+        </table>
+        <p>每天凌晨 4 點換日：排到「明天」的字，明天早上就會出現。間隔 <?= VL_MASTERED_DAYS ?> 天以上算已掌握。「不熟」是按過困難後忘記，或在複習卡在哪、聽解、一段話標過的字；錄音／文件的專業單字是新字，不算不熟。</p>
+        <p>點卡片：單字 → 例句 → 中文。鍵盤：空白鍵翻面，1–4 評分，P 播放單字，S 播放例句。例句先從句庫找，找不到會請 AI 造一句。</p>
+    </details>
 <?php endif; ?>
 </div>
 
@@ -235,10 +276,29 @@ $isJa = $lang === 'ja';
     const cards = <?= json_encode($cards, JSON_UNESCAPED_UNICODE) ?>;
     const $ = id => document.getElementById(id);
     const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-    const MAX_RELEARN = 2;
+    const MAX_RELEARN = 3; // 困難的字這一輪最多再出 3 次
     const SCOPE = <?= json_encode($scope) ?>;
+    const ST = <?= json_encode($stats) ?>;
 
-    let queue = cards.map(c => ({ c, relearn: 0 }));
+    let queue = cards.map(c => ({ c, relearn: 0, kind: c.isNew ? 'new' : 'review' }));
+    // 今天的任務（像扇貝）：今日新詞、複習，答錯的待再練；數字邊刷邊更新
+    const NEW_TOTAL = cards.filter(c => c.isNew).length;
+    const DUE_LOADED = cards.length - NEW_TOTAL;
+    let doneNew = 0, doneRev = 0, doneExtra = 0;
+    function renderToday() {
+        const box = $('today'); if (!box) return;
+        const pend = queue.slice(idx).filter(q => q.relearn).length;
+        const newAll = ST.new_today + NEW_TOTAL, newDone = ST.new_today + doneNew;
+        const revAll = ST.reviewed_today + ST.due, revDone = ST.reviewed_today + doneRev;
+        const base = NEW_TOTAL + DUE_LOADED;
+        const pct = base ? Math.min(100, (doneNew + doneRev) / base * 100) : 100;
+        box.innerHTML = `<span>今日新詞 <b>${newDone}</b> / ${newAll}${ST.new_limit !== null && ST.new_room === 0 && !NEW_TOTAL ? '（今天的上限到了）' : ''}</span>
+            <span>複習 <b>${revDone}</b> / ${revAll}</span>
+            <span>待再練 <b>${pend}</b></span>
+            ${doneExtra ? `<span>加練 <b>${doneExtra}</b></span>` : ''}
+            ${ST.due > DUE_LOADED ? `<span class="muted">（到期 ${ST.due} 張，這次先出最不熟的 ${DUE_LOADED} 張）</span>` : ''}
+            <div class="tbar"><i style="width:${pct}%"></i></div>`;
+    }
     let idx = 0, stage = 0, busy = false;
     const tally = { 1: 0, 2: 0, 3: 0, 4: 0 };
     const genPending = new Set();
@@ -316,16 +376,17 @@ $isJa = $lang === 'ja';
     const cur = () => queue[idx] ? queue[idx].c : null;
 
     function render() {
+        renderToday();
         const c = cur();
         const box = $('stage');
         document.querySelectorAll('#rateRow button').forEach(b => b.disabled = !c || busy);
         if (!c) {
             if (loadingMore) { box.innerHTML = `<div class="card done" style="cursor:default"><p class="muted">正在找下一批不熟的單字…</p></div>`; return; }
-            const total = tally[1] + tally[2] + tally[3] + tally[4];
+            const total = doneNew + doneRev + doneExtra;
             const more = noMore ? '<p class="muted">這個範圍的單字都刷過一遍了。</p>'
                 : '<div class="tools"><button class="btn primary" data-act="more">繼續刷（最不熟的先出）</button></div><p class="muted">一直刷下去，不受每天數量限制。還沒到期的單字答對不會把下次複習排更遠，按困難一樣會排回來。</p>';
-            box.innerHTML = `<div class="card done" style="cursor:default">${total ? `<div><b>這一輪完成</b></div>
-                <p class="muted">評了 ${total} 次：困難 ${tally[1]}、勉強 ${tally[2]}、流利 ${tally[3]}、太簡單 ${tally[4]}</p>` : `<div><b>今天到期的單字都刷完了</b></div>`}
+            box.innerHTML = `<div class="card done" style="cursor:default">${total ? `<div><b>今天的任務完成</b></div>
+                <p class="muted">新詞 ${doneNew}、複習 ${doneRev}${doneExtra ? `、加練 ${doneExtra}` : ''}。第一次作答：困難 ${tally[1]}、勉強 ${tally[2]}、流利 ${tally[3]}、太簡單 ${tally[4]}</p>` : `<div><b>今天到期的單字都刷完了</b></div>`}
                 ${more}
                 <div class="tools"><a class="btn" href="vocab.php?<?= $h(http_build_query(['scope' => $scope, 'n' => $newLimit])) ?>">重新整理</a><a class="btn" href="analysis.php">看弱點分析</a></div></div>`;
             saveTime(false);
@@ -367,7 +428,7 @@ $isJa = $lang === 'ja';
         }
         const hint = c.phrase ? (stage === 0 ? '點一下看中文' : '') : stage === 0 ? '點一下看例句' : stage === 1 ? '再點一下看中文' : '';
         box.innerHTML = `<div class="card" id="card">
-            <div class="card-top">${tags.join('')}<span class="sp"></span><span>${idx + 1} / ${queue.length}</span></div>
+            <div class="card-top">${tags.join('')}<span class="sp"></span><span>剩 ${queue.length - idx} 張</span></div>
             <div class="face">${face}${hint ? `<div class="hint">${hint}</div>` : ''}</div>
             <div class="tools">
                 <button class="btn" data-act="say">${c.phrase ? '播放' : '播放單字'}</button>
@@ -451,16 +512,63 @@ $isJa = $lang === 'ja';
         if (!q || busy) return;
         clock.start();
         saveRate({ action: 'rate', card_id: q.c.id, score, stage, is_relearn: q.relearn ? 1 : '', is_extra: q.extra ? 1 : '' });
-        tally[score]++;
         seen.add(q.c.id);
-        if (!q.relearn) { q.c.isNew = false; if (score === 1) q.c.lapses++; }
-        // 困難的單字這一輪最後再考一次（最多兩次）
-        if (score === 1 && q.relearn < MAX_RELEARN) queue.push({ c: q.c, relearn: q.relearn + 1, extra: q.extra });
+        if (!q.relearn) {
+            tally[score]++;
+            if (q.extra) doneExtra++; else if (q.kind === 'new') doneNew++; else doneRev++;
+            // 學會過（間隔大於 0）又按困難才算忘記一次
+            if (score === 1 && !q.c.isNew && q.c.interval > 0) q.c.lapses++;
+            q.c.isNew = false;
+        }
+        // 困難：隔 4 張再出；第一次就勉強：隔 8 張再出一次
+        // 困難過的字要按到流利才算過，勉強也再出（最多 3 次）
+        const hard = q.hard || score === 1;
+        const again = q.relearn < MAX_RELEARN && (score === 1 || (score === 2 && (hard || q.relearn === 0)));
+        if (again) {
+            const at = Math.min(queue.length, idx + 1 + (score === 1 ? 4 : 8));
+            queue.splice(at, 0, { c: q.c, relearn: q.relearn + 1, extra: q.extra, kind: q.kind, hard });
+        }
+        if (score === 4 && (!q.relearn || q.extra)) showUndo(q); else hideUndo();
         idx++; stage = 0;
         if (keepGoing && queue.length - idx <= 3) loadMore();
         render();
         prefetchExamples(); warmAudio();
     }
+
+    // 太簡單＝斬掉：按錯可以馬上復原（改回到期，放回下一張）
+    function hideUndo() { $('undoBar').style.display = 'none'; }
+    function showUndo(q) {
+        const bar = $('undoBar');
+        bar.innerHTML = `<span>已斬掉「${esc(q.c.main || q.c.word)}」，以後不再出現。</span><button class="btn sm" id="undoBtn">復原</button>`;
+        bar.style.display = 'flex';
+        $('undoBtn').onclick = async () => {
+            bar.innerHTML = '<span>復原中…</span>';
+            try {
+                await saveChain; await post({ action: 'unknow', card_id: q.c.id });
+                if (!q.relearn) { tally[4]--; if (q.extra) doneExtra--; else if (q.kind === 'new') doneNew--; else doneRev--; }
+                queue.splice(idx, 0, { c: q.c, relearn: 0, extra: q.extra, kind: q.kind }); stage = 0;
+                hideUndo(); render();
+            } catch (e) { bar.innerHTML = `<span class="err">復原失敗：${esc(e.message)}</span>`; }
+        };
+    }
+    $('knownLink').addEventListener('click', async e => {
+        e.preventDefault();
+        const box = $('knownBox');
+        if (box.style.display !== 'none') { box.style.display = 'none'; return; }
+        box.style.display = 'block'; box.innerHTML = '<span class="muted">讀取中…</span>';
+        try {
+            const j = await post({ action: 'known_list' });
+            box.innerHTML = j.items.length ? '<div class="muted" style="margin-bottom:6px">斬掉的單字（還原後會馬上當到期的字出）</div>' + j.items.map(r =>
+                `<div class="kr"><span><b>${esc(r.word)}</b> ${esc(r.reading || '')} <span class="muted">${esc(r.meaning || '')}</span></span><button class="btn sm" data-restore="${r.id}">還原</button></div>`).join('')
+                : '<span class="muted">還沒有斬掉的單字。</span>';
+        } catch (err) { box.innerHTML = `<span class="err">讀取失敗：${esc(err.message)}</span>`; }
+    });
+    $('knownBox').addEventListener('click', async e => {
+        const b = e.target.closest('[data-restore]'); if (!b) return;
+        b.disabled = true;
+        try { await post({ action: 'unknow', card_id: b.dataset.restore }); b.textContent = '已還原'; }
+        catch (err) { b.disabled = false; alert('還原失敗：' + err.message); }
+    });
 
     // 一直刷：今天的份刷完後，接著出還沒到期、但最不熟的單字
     const seen = new Set();
@@ -472,7 +580,7 @@ $isJa = $lang === 'ja';
             const exclude = [...new Set([...seen, ...queue.slice(idx).map(q => q.c.id)])];
             const j = await post({ action: 'more', scope: SCOPE, exclude: exclude.join(',') });
             if (!j.cards.length) noMore = true;
-            j.cards.forEach(c => { cards.push(c); queue.push({ c, relearn: 0, extra: !c.isNew }); });
+            j.cards.forEach(c => { cards.push(c); queue.push({ c, relearn: 0, extra: true, kind: c.isNew ? 'new' : 'review' }); });
         } catch (e) { alert('載入更多單字失敗：' + e.message); keepGoing = false; }
         loadingMore = false;
         render();

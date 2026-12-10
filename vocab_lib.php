@@ -48,7 +48,7 @@ function vlSourceSig(PDO $pdo, $uid, $lang) {
     } catch (PDOException $e) { $parts[] = '-'; }
     return md5(VL_SYNC_VERSION . '|' . implode('|', $parts));
 }
-const VL_SYNC_VERSION = 2; // 同步規則改了就加 1，讓大家重新整理一次
+const VL_SYNC_VERSION = 3; // 同步規則改了就加 1，讓大家重新整理一次
 
 function vlSettingGet(PDO $pdo, $k) {
     try { $st = $pdo->prepare("SELECT v FROM app_settings WHERE k = ?"); $st->execute([$k]); $v = $st->fetchColumn(); return $v === false ? null : $v; }
@@ -104,7 +104,7 @@ function vlSyncWork(PDO $pdo, $uid, $lang) {
             if ($w === '' || (isset($weak[$w]) && $weak[$w]['source'] !== 'material')) continue;
             $ctx = trim((string)$r['context']);
             $ex = $ctx !== '' ? [$ctx, (string)$r['context_html'] ?: htmlspecialchars($ctx, ENT_QUOTES, 'UTF-8'), trim((string)$r['context_tw'])] : null;
-            $weak[$w] = ['n' => 1, 'source' => 'material', 'ex' => $ex, 'meaning' => mb_substr(trim((string)$r['meaning']), 0, 255) ?: null, 'reading' => trim((string)$r['reading'])];
+            $weak[$w] = ['n' => 0, 'source' => 'material', 'ex' => $ex, 'meaning' => mb_substr(trim((string)$r['meaning']), 0, 255) ?: null, 'reading' => trim((string)$r['reading'])];
         }
     }
     // 3. 複習時「卡在哪」勾的不熟單字（最近 120 天）：每次標記和標的那一句一起記，下面要用句子確認是哪個字
@@ -223,12 +223,19 @@ function vlSyncWork(PDO $pdo, $uid, $lang) {
         $v = $r['vid'] ? $byId[$r['vid']] : null;
         $ex = $r['ex'];
         $ins->execute([$uid, $lang, mb_substr($r['word'], 0, 100), $v['reading'] ?? ($r['reading'] ?? null), $v['meaning'] ?? $r['meaning'], $r['source'], $r['vid'],
-            max(1, $r['n']), $ex ? mb_substr($ex[0], 0, 500) : null, $ex[1] ?? null, $ex ? mb_substr($ex[2], 0, 500) : null, $ex ? 'context' : null]);
+            (int)$r['n'], $ex ? mb_substr($ex[0], 0, 500) : null, $ex[1] ?? null, $ex ? mb_substr($ex[2], 0, 500) : null, $ex ? 'context' : null]);
     }
     // 以前斷詞片段建的卡（現在已經對不到任何標記、也還沒練過）刪掉
     // 錄音／文件的字被移除（或整份刪掉）、還沒練過的，也一起刪
-    $pdo->prepare("DELETE FROM vocab_cards WHERE user_id = ? AND target_lang = ? AND lesson_vocab_id IS NULL AND source IN ('marked', 'material') AND weak_count = 0 AND next_review_time IS NULL")
+    $pdo->prepare("DELETE FROM vocab_cards WHERE user_id = ? AND target_lang = ? AND lesson_vocab_id IS NULL AND source = 'marked' AND weak_count = 0 AND next_review_time IS NULL")
         ->execute([$uid, $lang]);
+    // 錄音／文件的字現在不算不熟（weak_count = 0），改成看還在不在錄音／文件的單字裡
+    $keepMaterial = [];
+    foreach ($resolved as $r) if ($r['source'] === 'material' && !$r['vid']) $keepMaterial[mb_substr($r['word'], 0, 100)] = true;
+    $st = $pdo->prepare("SELECT id, word FROM vocab_cards WHERE user_id = ? AND target_lang = ? AND lesson_vocab_id IS NULL AND source = 'material' AND next_review_time IS NULL");
+    $st->execute([$uid, $lang]);
+    $del = $pdo->prepare("DELETE FROM vocab_cards WHERE id = ?");
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) if (!isset($keepMaterial[$r['word']])) $del->execute([$r['id']]);
     $pdo->commit();
     $saveSig();
 }
@@ -304,28 +311,49 @@ function vlDomainWhere() {
         WHERE w.user_id = c.user_id AND w.target_lang = c.target_lang AND m.domain = ? AND (w.word = c.word OR (c.reading IS NOT NULL AND w.reading = c.reading AND c.lesson_vocab_id IS NOT NULL)))";
 }
 
-// 這一輪要刷的卡：到期的（越不熟越前面）＋今天還能加的新單字（不熟的來源優先）
-// $scope：'all' 全部、'weak' 只刷不熟的、'L{lesson_id}' 某一課的課本單字
-function vlQueue(PDO $pdo, $uid, $lang, $scope = 'all', $newLimit = 20) {
+// 範圍條件（vlQueue、vlExtra 共用）：回傳 [where, params]
+function vlScopeWhere($uid, $lang, $scope) {
     $where = "c.user_id = ? AND c.target_lang = ?";
     $params = [$uid, $lang];
-    $join = "LEFT JOIN lesson_vocab v ON v.id = c.lesson_vocab_id";
-    if ($scope === 'weak') $where .= " AND (c.weak_count > 0 OR c.lapses > 0 OR c.source <> 'lesson')";
+    if ($scope === 'weak') $where .= " AND " . VL_WEAK_SQL;
     elseif (preg_match('/^L(\d+)$/', $scope, $m)) { $where .= " AND v.lesson_id = ?"; $params[] = (int)$m[1]; }
     elseif (strpos($scope, 'D:') === 0) { $where .= vlDomainWhere(); $params[] = substr($scope, 2); }
-    $cols = "c.*, v.lesson_id, v.part_of_speech, v.dict_form, v.level";
-    try { $pdo->query("SELECT level FROM lesson_vocab LIMIT 1"); } catch (PDOException $e) { $cols = "c.*, v.lesson_id, v.part_of_speech, v.dict_form, NULL AS level"; }
+    return [$where, $params];
+}
+function vlCols(PDO $pdo) {
+    try { $pdo->query("SELECT level FROM lesson_vocab LIMIT 1"); return "c.*, v.lesson_id, v.part_of_speech, v.dict_form, v.level"; }
+    catch (PDOException $e) { return "c.*, v.lesson_id, v.part_of_speech, v.dict_form, NULL AS level"; }
+}
+
+// 每天新單字上限：記在 app_settings（以前只放在網址，下次直接打開又變回 20）
+function vlNewLimit(PDO $pdo, $uid, $lang, $fromGet = null) {
+    $allowed = [0, 5, 10, 20, 30, 50];
+    $key = "vocab_newlimit_{$uid}_{$lang}";
+    if ($fromGet !== null && in_array((int)$fromGet, $allowed, true)) { vlSettingSet($pdo, $key, (int)$fromGet); return (int)$fromGet; }
+    $v = vlSettingGet($pdo, $key);
+    return ($v !== null && in_array((int)$v, $allowed, true)) ? (int)$v : 20;
+}
+
+// 這一輪要刷的卡：到期的（越不熟越前面）＋今天還能加的新單字（不熟的來源優先）
+// $scope：'all' 全部、'weak' 只刷不熟的、'L{lesson_id}' 某一課、'D:{領域}' 錄音／文件的某個領域
+function vlQueue(PDO $pdo, $uid, $lang, $scope = 'all', $newLimit = 20) {
+    [$where, $params] = vlScopeWhere($uid, $lang, $scope);
+    $join = "LEFT JOIN lesson_vocab v ON v.id = c.lesson_vocab_id";
+    $cols = vlCols($pdo);
+    $day = VL_DAY_START_SQL;
 
     $st = $pdo->prepare("SELECT $cols FROM vocab_cards c $join WHERE $where AND c.next_review_time IS NOT NULL AND c.next_review_time <= NOW()
         ORDER BY (c.lapses * 2 + c.weak_count) DESC, c.ease_factor ASC, c.next_review_time ASC LIMIT 150");
     $st->execute($params);
     $due = $st->fetchAll(PDO::FETCH_ASSOC);
 
-    $st = $pdo->prepare("SELECT COUNT(*) FROM vocab_cards WHERE user_id = ? AND target_lang = ? AND introduced_at >= CURDATE()");
+    // 今天已經開始學的新單字（所有範圍一起算每天上限）
+    $st = $pdo->prepare("SELECT COUNT(*) FROM vocab_cards WHERE user_id = ? AND target_lang = ? AND introduced_at >= $day");
     $st->execute([$uid, $lang]);
     $introduced = (int)$st->fetchColumn();
-    // 選了某一課就不限新單字數量（跟句子複習一樣）
-    $room = (preg_match('/^L\d+$/', $scope) || strpos($scope, 'D:') === 0) ? 200 : max(0, $newLimit - $introduced);
+    // 選了某一課或某個領域就不限新單字數量（跟句子複習一樣）
+    $unlimited = preg_match('/^L\d+$/', $scope) || strpos($scope, 'D:') === 0;
+    $room = $unlimited ? 200 : max(0, $newLimit - $introduced);
     $new = [];
     if ($room > 0) {
         $st = $pdo->prepare("SELECT $cols FROM vocab_cards c $join WHERE $where AND c.next_review_time IS NULL
@@ -334,29 +362,33 @@ function vlQueue(PDO $pdo, $uid, $lang, $scope = 'all', $newLimit = 20) {
         $new = $st->fetchAll(PDO::FETCH_ASSOC);
     }
 
-    $st = $pdo->prepare("SELECT COUNT(*) AS total, SUM(next_review_time IS NOT NULL) AS started, SUM(weak_count > 0 OR lapses > 0 OR source <> 'lesson') AS weak,
-        SUM(next_review_time IS NOT NULL AND next_review_time <= NOW()) AS due, SUM(next_review_time IS NULL) AS fresh FROM vocab_cards WHERE user_id = ? AND target_lang = ?");
-    $st->execute([$uid, $lang]);
+    // 數字都照目前選的範圍算
+    $weak = VL_WEAK_SQL; $md = VL_MASTERED_DAYS;
+    $st = $pdo->prepare("SELECT COUNT(*) AS total, SUM(c.next_review_time IS NOT NULL) AS started, SUM($weak) AS weak,
+        SUM(c.next_review_time IS NOT NULL AND c.interval_days >= $md AND c.next_review_time < '9999-01-01') AS mastered,
+        SUM(c.next_review_time >= '9999-01-01') AS known,
+        SUM(c.next_review_time IS NOT NULL AND c.next_review_time <= NOW()) AS due, SUM(c.next_review_time IS NULL) AS fresh,
+        SUM(c.introduced_at >= $day) AS new_today,
+        SUM(c.last_reviewed_at >= $day AND c.next_review_time > NOW() AND (c.introduced_at IS NULL OR c.introduced_at < $day)) AS reviewed_today
+        FROM vocab_cards c $join WHERE $where");
+    $st->execute($params);
     $stats = array_map('intval', $st->fetch(PDO::FETCH_ASSOC) ?: []);
     $stats['introduced_today'] = $introduced;
     $stats['new_room'] = $room;
+    $stats['new_limit'] = $unlimited ? null : (int)$newLimit;
     return ['cards' => array_merge($due, $new), 'due' => count($due), 'new' => count($new), 'stats' => $stats];
 }
 
 // 今天的份刷完後「繼續刷」：還沒到期的卡和超過每天上限的新卡，越不熟越前面；$exclude 是這次已經出過的卡
 function vlExtra(PDO $pdo, $uid, $lang, $scope, array $exclude, $limit = 20) {
-    $where = "c.user_id = ? AND c.target_lang = ?";
-    $params = [$uid, $lang];
-    if ($scope === 'weak') $where .= " AND (c.weak_count > 0 OR c.lapses > 0 OR c.source <> 'lesson')";
-    elseif (preg_match('/^L(\d+)$/', $scope, $m)) { $where .= " AND v.lesson_id = ?"; $params[] = (int)$m[1]; }
-    elseif (strpos($scope, 'D:') === 0) { $where .= vlDomainWhere(); $params[] = substr($scope, 2); }
+    [$where, $params] = vlScopeWhere($uid, $lang, $scope);
     $exclude = array_values(array_filter(array_map('intval', $exclude)));
     if ($exclude) $where .= " AND c.id NOT IN (" . implode(',', $exclude) . ")";
-    $cols = "c.*, v.lesson_id, v.part_of_speech, v.dict_form, v.level";
-    try { $pdo->query("SELECT level FROM lesson_vocab LIMIT 1"); } catch (PDOException $e) { $cols = "c.*, v.lesson_id, v.part_of_speech, v.dict_form, NULL AS level"; }
-    // 不熟程度：困難次數、標記次數、不熟的來源；同樣不熟的，練過但係數低、快到期的先出，沒練過的新卡排後面
+    $where .= " AND NOT (c.next_review_time <=> '" . VL_KNOWN_AT . "')";
+    $cols = vlCols($pdo);
+    // 不熟程度：忘記次數、標記次數；同樣不熟的，練過但係數低、快到期的先出，沒練過的新卡排後面
     $st = $pdo->prepare("SELECT $cols FROM vocab_cards c LEFT JOIN lesson_vocab v ON v.id = c.lesson_vocab_id WHERE $where
-        ORDER BY (c.lapses * 2 + c.weak_count + (c.source <> 'lesson')) DESC, (c.next_review_time IS NULL), c.ease_factor ASC, c.next_review_time ASC, v.lesson_id, v.sort_order, c.id
+        ORDER BY (c.lapses * 2 + c.weak_count) DESC, (c.next_review_time IS NULL), c.ease_factor ASC, c.next_review_time ASC, v.lesson_id, v.sort_order, c.id
         LIMIT " . (int)$limit);
     $st->execute($params);
     return $st->fetchAll(PDO::FETCH_ASSOC);
@@ -400,27 +432,88 @@ function vlCardOut(PDO $pdo, $lang, array $c, array $vocabById) {
     ];
 }
 
-// 評分：跟句子複習同一套 SM-2（困難當天再來、勉強小幅拉長、流利照係數、太簡單拉更長）
+// 一天從凌晨 4 點開始（半夜還在刷算前一天）。排程以「天」為單位：排到 N 天後，就是 N 天後凌晨 4 點起都會出現，
+// 晚上刷的字隔天早上就到期，不用等滿 24 小時。全部用資料庫的時間算，不會因為 PHP 和 MySQL 時區不同而偏掉
+const VL_DAY_START_SQL = "(TIMESTAMP(DATE(NOW() - INTERVAL 4 HOUR)) + INTERVAL 4 HOUR)";
+
+// 「不熟」的定義：在這裡按過困難（學會後又忘記），或在其他練習被標不熟（複習卡在哪、聽解不懂、一段話想講）。
+// 錄音／文件擷取的專業單字只是新字，不算不熟
+// 按「太簡單」＝斬掉：不再出現。不加欄位，用一個很遠的到期時間標記（還原時改回到期）
+const VL_KNOWN_AT = '9999-12-31 00:00:00';
+const VL_KNOWN_SQL = "(c.next_review_time >= '9999-01-01')";
+const VL_WEAK_SQL = "((c.lapses > 0 OR c.weak_count > 0) AND NOT (c.next_review_time <=> '9999-12-31 00:00:00'))";
+const VL_MASTERED_DAYS = 21; // 間隔 21 天以上算「已掌握」
+
+// 四個評分對單字的意思（太簡單＝斬掉，Samuel 2026-12-10 選的）（頁面說明和排程共用）
+const VL_RATINGS = [
+    1 => ['困難', '看到單字想不起意思或讀音，要看例句或中文才知道'],
+    2 => ['勉強', '想得起來但要想一下，或讀音、意思只有一半確定'],
+    3 => ['流利', '看到單字一兩秒內就知道讀音和意思'],
+    4 => ['太簡單', '本來就會，不需要再練（斬掉，不再出現）'],
+];
+
+// 評分（SM-2 改成單字用）：
+//   困難：今天還沒過，這一輪隔幾張再出直到流利；學會過的字才記一次「忘記」（lapses），熟悉度 -0.2
+//   勉強：新字明天、舊字間隔 ×1.2，熟悉度 -0.05，這一輪後面再出一次
+//   流利：1 天 → 3 天 → 之後 × 熟悉度
+//   太簡單：斬掉，以後不再出現（可以在頁面上還原）
+// $isRelearn：同一輪再出的那一次。困難之後再出時答得出來（勉強以上）就排到明天，其他不動排程
+// $isExtra：今天的份刷完後「繼續刷」的還沒到期的字，答得出來不把間隔拉長，按困難一樣重新排
 function vlRate(PDO $pdo, $uid, $cardId, $score, $stage = 0, $isRelearn = false, $isExtra = false) {
     $st = $pdo->prepare("SELECT * FROM vocab_cards WHERE id = ? AND user_id = ?");
     $st->execute([$cardId, $uid]);
     $c = $st->fetch(PDO::FETCH_ASSOC);
     if (!$c) throw new Exception('找不到這張單字卡');
-    // 加練（還沒到期就拿出來刷）：答得出來不把間隔拉長（提早複習拉長會排太遠），只記紀錄；按困難一樣重新排程
-    if ($isExtra && $c['next_review_time'] !== null && $score > 1) $isRelearn = true;
+    $isNew = $c['next_review_time'] === null;
+    // 太簡單：斬掉（同一輪困難後再出時按的不算，那是「這次會了」）
+    if ($score === 4 && (!$isRelearn || $isExtra)) {
+        $pdo->prepare("UPDATE vocab_cards SET next_review_time = ?, interval_days = 36500, repetitions = repetitions + 1, last_reviewed_at = NOW(),
+            introduced_at = COALESCE(introduced_at, NOW()) WHERE id = ?")->execute([VL_KNOWN_AT, $cardId]);
+        $pdo->prepare("INSERT INTO vocab_logs (user_id, card_id, score, stage, is_relearn) VALUES (?,?,?,?,?)")->execute([$uid, $cardId, 4, max(0, min(2, (int)$stage)), 0]);
+        return ['interval' => null, 'known' => true, 'lapses' => (int)$c['lapses']];
+    }
+    if ($isExtra && !$isNew && $score > 1) $isRelearn = true;
     $ease = (float)$c['ease_factor']; $iv = (int)$c['interval_days']; $reps = (int)$c['repetitions']; $lapses = (int)$c['lapses'];
-    // 同一輪重考只記紀錄，不再動排程（第一次評分已經排好了）
-    if (!$isRelearn) {
-        if ($score === 1) { $reps = 0; $iv = 0; $ease -= 0.2; $lapses++; }
-        elseif ($score === 2) { $iv = $iv > 0 ? (int)ceil($iv * 1.2) : 1; $ease -= 0.05; }
-        elseif ($score === 3) { $iv = $reps === 0 ? 1 : ($reps === 1 ? 3 : (int)ceil($iv * $ease)); $reps++; }
-        else { $iv = $reps === 0 ? 4 : (int)ceil($iv * $ease * 1.3); $reps++; $ease += 0.15; }
-        $ease = max(1.3, $ease);
+    $set = null;
+    if ($isRelearn) {
+        // 困難的字（今天到期、間隔 0）再出時過了：排到明天
+        if ($score >= 2 && $iv === 0 && $c['next_review_time'] !== null && strtotime($c['next_review_time']) <= time() + 60) { $iv = 1; $set = true; }
+    } else {
+        if ($score === 1) {
+            if (!$isNew && $reps > 0) { $lapses++; $ease -= 0.2; } // 學會過又忘記才算
+            $reps = 0; $iv = 0;
+        } elseif ($score === 2) {
+            $iv = ($isNew || $iv <= 0) ? 1 : max($iv + 1, (int)ceil($iv * 1.2));
+            if (!$isNew) $ease -= 0.05;
+            $reps = max($reps, 1);
+        } elseif ($score === 3) {
+            $iv = $reps === 0 ? 1 : ($reps === 1 ? 3 : (int)ceil($iv * $ease)); $reps++;
+        } else { // 困難之後再出時按太簡單：當流利算
+            $iv = $reps === 0 ? 1 : ($reps === 1 ? 3 : (int)ceil($iv * $ease)); $reps++;
+        }
+        $ease = max(1.3, min(3.0, $ease));
         $iv = min($iv, 180);
-        $next = date('Y-m-d H:i:s', strtotime("+{$iv} days"));
-        $pdo->prepare("UPDATE vocab_cards SET ease_factor = ?, interval_days = ?, repetitions = ?, lapses = ?, next_review_time = ?, last_reviewed_at = NOW(),
-            introduced_at = COALESCE(introduced_at, NOW()) WHERE id = ?")->execute([$ease, $iv, $reps, $lapses, $next, $cardId]);
+        $set = true;
+    }
+    if ($set) {
+        $next = $iv <= 0 ? "NOW()" : VL_DAY_START_SQL . " + INTERVAL " . (int)$iv . " DAY";
+        $pdo->prepare("UPDATE vocab_cards SET ease_factor = ?, interval_days = ?, repetitions = ?, lapses = ?, next_review_time = $next, last_reviewed_at = NOW(),
+            introduced_at = COALESCE(introduced_at, NOW()) WHERE id = ?")->execute([$ease, $iv, $reps, $lapses, $cardId]);
+    } else {
+        $pdo->prepare("UPDATE vocab_cards SET last_reviewed_at = NOW() WHERE id = ?")->execute([$cardId]);
     }
     $pdo->prepare("INSERT INTO vocab_logs (user_id, card_id, score, stage, is_relearn) VALUES (?,?,?,?,?)")->execute([$uid, $cardId, $score, max(0, min(2, (int)$stage)), $isRelearn ? 1 : 0]);
-    return ['interval' => $iv];
+    return ['interval' => $iv, 'lapses' => $lapses];
+}
+
+// 斬掉的單字（最近斬的在前）和還原：還原後當成到期的字，馬上會出
+function vlKnownList(PDO $pdo, $uid, $lang, $limit = 300) {
+    $st = $pdo->prepare("SELECT id, word, reading, meaning FROM vocab_cards WHERE user_id = ? AND target_lang = ? AND next_review_time = ? ORDER BY last_reviewed_at DESC, id DESC LIMIT " . (int)$limit);
+    $st->execute([$uid, $lang, VL_KNOWN_AT]);
+    return $st->fetchAll(PDO::FETCH_ASSOC);
+}
+function vlUnknow(PDO $pdo, $uid, $cardId) {
+    $st = $pdo->prepare("UPDATE vocab_cards SET next_review_time = NOW(), interval_days = 0, repetitions = 0 WHERE id = ? AND user_id = ? AND next_review_time = ?");
+    $st->execute([$cardId, $uid, VL_KNOWN_AT]);
+    return $st->rowCount() > 0;
 }
