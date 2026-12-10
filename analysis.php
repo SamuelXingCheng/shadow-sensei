@@ -464,6 +464,108 @@ if (anTableExists($pdo, 'listening_words')) {
     </div>
     <?php endif; ?>
 
+    <!-- 單字覆蓋度：對照標準單字表（vocab_coverage.php） -->
+    <div class="card" id="vcCard">
+        <h2>單字覆蓋度 <small><?= CURRENT_LANG === 'en' ? '對照 CEFR 標準單字表（A1–C2）' : '對照 JLPT 標準單字表（N5–N1）' ?>，看每一級會了多少；點格子看字，補強可以把常用但還沒碰過的字加進單字卡</small></h2>
+        <div id="vcBody" class="muted">正在計算…</div>
+        <div id="vcList"></div>
+    </div>
+    <style>
+        .vc-table { width: 100%; border-collapse: separate; border-spacing: 3px; font-size: 0.85rem; }
+        .vc-table th { font-size: 0.75rem; color: var(--text-muted); font-weight: 600; text-align: center; padding: 2px 4px; }
+        .vc-table td { text-align: center; padding: 8px 4px; border-radius: 4px; }
+        .vc-table td.lv { font-weight: 700; text-align: left; padding-left: 6px; white-space: nowrap; }
+        .vc-cell { cursor: pointer; }
+        .vc-cell:hover { outline: 1px solid var(--primary-color); }
+        .vc-cell.on { outline: 2px solid var(--primary-color); }
+        .vc-cell small { display: block; font-size: 0.7rem; opacity: 0.8; }
+        .vc-fill { display: flex; gap: 4px; justify-content: center; align-items: center; }
+        .vc-fill select { padding: 3px; font-size: 0.75rem; background: var(--light-bg-1); color: var(--text-main); border: 1px solid var(--border-color); border-radius: 4px; }
+        .vc-words { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; font-size: 0.85rem; max-height: 360px; overflow: auto; padding: 6px 2px; }
+        .vc-w { display: inline-flex; gap: 5px; align-items: baseline; }
+        .vc-w .r { color: var(--primary-color); font-size: 0.78rem; }
+        .vc-w .g { color: var(--text-muted); font-size: 0.75rem; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .vc-add { font-size: 0.72rem; border: 1px solid var(--primary-color); color: var(--primary-color); background: none; border-radius: 999px; padding: 0 8px; cursor: pointer; font-family: inherit; }
+        .vc-st { font-size: 0.7rem; color: var(--text-muted); border: 1px solid var(--border-color); border-radius: 999px; padding: 0 6px; }
+        @media (max-width: 640px) { .vc-table .hide-s { display: none; } }
+    </style>
+    <script>
+    (() => {
+        const $ = id => document.getElementById(id);
+        const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        const COLORS = { mastered: '54,179,126', learning: '255,171,0', card: '76,154,255', none: '255,86,48' };
+        const COLS = ['mastered', 'learning', 'card', 'none'];
+        let ST = {}, sel = null;
+        async function post(data) {
+            const fd = new FormData();
+            Object.entries(data).forEach(([k, v]) => fd.append(k, v ?? ''));
+            const j = await (await fetch('vocab_coverage.php', { method: 'POST', body: fd })).json();
+            if (!j.success) throw new Error(j.error || '失敗');
+            return j;
+        }
+        const pct = (a, b) => b ? Math.round(a / b * 100) : 0;
+        async function load() {
+            try {
+                const j = await post({ action: 'summary' });
+                ST = j.status;
+                const rows = j.levels.map(l => {
+                    const cov = pct(l.mastered + l.learning, l.total);
+                    const cells = COLS.map(c => {
+                        const share = l.total ? l[c] / l.total : 0;
+                        // 顏色深淺＝這一格佔這一級的比例（熱力圖）
+                        return `<td class="vc-cell${sel && sel.level === l.level && sel.status === c ? ' on' : ''}${c === 'card' ? ' hide-s' : ''}" data-lv="${l.level}" data-st="${c}" style="background: rgba(${COLORS[c]}, ${(0.08 + share * 0.8).toFixed(2)})">${l[c]}<small>${pct(l[c], l.total)}%</small></td>`;
+                    }).join('');
+                    return `<tr><td class="lv">${l.level}</td><td class="hide-s">${l.total}</td>${cells}
+                        <td style="background: rgba(54,179,126, ${(0.08 + cov / 100 * 0.8).toFixed(2)})"><b>${cov}%</b></td>
+                        <td><div class="vc-fill">${l.none ? `<select data-n="${l.level}"><option>10</option><option selected>20</option><option>50</option></select><button class="btn" data-fill="${l.level}">補強</button>` : '<span class="muted">都碰過了</span>'}</div></td></tr>`;
+                }).join('');
+                $('vcBody').className = '';
+                $('vcBody').innerHTML = `<table class="vc-table"><tr><th></th><th class="hide-s">全部</th><th>已掌握</th><th>學習中</th><th class="hide-s">單字卡裡還沒學</th><th>還沒碰過</th><th>覆蓋度</th><th>補強</th></tr>${rows}</table>
+                    <p class="muted" style="margin:8px 0 0">覆蓋度＝已掌握＋學習中。已掌握＝刷單字間隔 21 天以上或已斬。你的單字卡共 ${j.cards} 個字，其中約 ${j.outside} 個不在標準表（課本專有的字、錄音／文件的專業單字等）。
+                    補強會請 AI 從這一級還沒碰過的字挑最常用的，加進單字卡當新字（照每天新單字上限慢慢出，重複的不加）。標準表來源：<?= CURRENT_LANG === 'en' ? 'CEFR-J Wordlist 1.5（東京外國語大學投野研究室）、Octanove Vocabulary Profile C1/C2' : 'Jonathan Waller 的 JLPT 單字表（tanos.co.uk，非官方推估）' ?>。</p>`;
+            } catch (err) { $('vcBody').innerHTML = `<span class="muted">${esc(err.message)}</span>`; }
+        }
+        async function showList(level, status) {
+            sel = { level, status };
+            document.querySelectorAll('.vc-cell').forEach(c => c.classList.toggle('on', c.dataset.lv === level && c.dataset.st === status));
+            $('vcList').innerHTML = '<p class="muted">讀取中…</p>';
+            try {
+                const j = await post({ action: 'list', level, status });
+                $('vcList').innerHTML = `<p class="muted" style="margin:12px 0 0">${level}・${ST[status]}：${j.items.length} 個${j.items.length >= 1000 ? '（只列前 1000 個）' : ''}</p>
+                    <div class="vc-words">${j.items.map(w => `<span class="vc-w"><b>${esc(w.word)}</b>${w.reading ? `<span class="r">${esc(w.reading)}</span>` : ''}<span class="g" title="${esc(w.gloss)}">${esc(w.gloss)}</span>${
+                        w.status === 'none' ? `<button class="vc-add" data-add="${w.id}">加入</button>` : (w.card_word && w.card_word !== w.word ? `<span class="vc-st">卡片：${esc(w.card_word)}</span>` : '')}</span>`).join('') || '<span class="muted">沒有。</span>'}</div>`;
+            } catch (err) { $('vcList').innerHTML = `<p class="muted">${esc(err.message)}</p>`; }
+        }
+        $('vcCard').addEventListener('click', async e => {
+            const cell = e.target.closest('.vc-cell');
+            if (cell) { showList(cell.dataset.lv, cell.dataset.st); return; }
+            const add = e.target.closest('[data-add]');
+            if (add) {
+                add.disabled = true; add.textContent = '加入中';
+                try {
+                    const j = await post({ action: 'add', id: add.dataset.add });
+                    add.outerHTML = `<span class="vc-st">${j.dup ? '已經有：' + esc(j.dup) : '已加入'}</span>`;
+                    load();
+                } catch (err) { add.disabled = false; add.textContent = '加入'; alert('加入失敗：' + err.message); }
+                return;
+            }
+            const fill = e.target.closest('[data-fill]');
+            if (fill) {
+                const level = fill.dataset.fill, n = document.querySelector(`select[data-n="${level}"]`).value;
+                if (!confirm(`請 AI 從 ${level} 還沒碰過的字挑 ${n} 個最常用的，加進單字卡？`)) return;
+                fill.disabled = true; fill.textContent = 'AI 挑選中…';
+                try {
+                    const j = await post({ action: 'fill', level, n });
+                    alert(j.added.length ? `已加入 ${j.added.length} 個字：${j.added.join('、')}${j.skipped ? `\n（${j.skipped} 個單字卡裡已經有，沒有重複加）` : ''}\n到刷單字就會當新字出現。` : '沒有加入新的字。');
+                    await load();
+                    if (sel) showList(sel.level, sel.status);
+                } catch (err) { alert('補強失敗：' + err.message); fill.disabled = false; fill.textContent = '補強'; }
+            }
+        });
+        load();
+    })();
+    </script>
+
     <!-- 3. 各模式 -->
     <div class="card">
         <h2>各模式 <small>聽解看答對題數，其他看掌握的句子（共 <?= (int)$a['totalSentences'] ?> 句）</small></h2>

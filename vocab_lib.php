@@ -5,7 +5,7 @@
 //          聽解點的不懂單字和一段話想講但不會的字（listening_words）、錄音／文件擷取的專業單字（material_words）。
 require_once __DIR__ . '/library_check_lib.php';
 
-const VL_SOURCES = ['marked' => '複習時標不熟', 'listening' => '聽解不懂', 'speech' => '一段話想講', 'material' => '錄音／文件', 'manual' => '自己加的', 'extend' => '延伸單字', 'lesson' => '課本單字'];
+const VL_SOURCES = ['marked' => '複習時標不熟', 'listening' => '聽解不懂', 'speech' => '一段話想講', 'material' => '錄音／文件', 'manual' => '自己加的', 'extend' => '延伸單字', 'ref' => '標準單字表', 'lesson' => '課本單字'];
 
 function vlReady(PDO $pdo) {
     static $ok = null;
@@ -357,7 +357,7 @@ function vlQueue(PDO $pdo, $uid, $lang, $scope = 'all', $newLimit = 20) {
     $new = [];
     if ($room > 0) {
         $st = $pdo->prepare("SELECT $cols FROM vocab_cards c $join WHERE $where AND c.next_review_time IS NULL
-            ORDER BY c.weak_count DESC, FIELD(c.source, 'marked', 'listening', 'speech', 'material', 'manual', 'extend', 'lesson'), v.lesson_id, v.sort_order, c.id LIMIT " . (int)$room);
+            ORDER BY c.weak_count DESC, FIELD(c.source, 'marked', 'listening', 'speech', 'material', 'manual', 'extend', 'ref', 'lesson'), v.lesson_id, v.sort_order, c.id LIMIT " . (int)$room);
         $st->execute($params);
         $new = $st->fetchAll(PDO::FETCH_ASSOC);
     }
@@ -603,25 +603,26 @@ function vlVerbStems($w) {
 // 我的單字卡的索引：key => [id, word, status]（status：learned 學過、card 在單字卡裡還沒學、known 斬掉了）
 function vlCardIndex(PDO $pdo, $uid, $lang) {
     $hasLv = vlTableExists($pdo, 'lesson_vocab');
-    $st = $pdo->prepare("SELECT c.id, c.word, c.reading, c.next_review_time" . ($hasLv ? ", v.dict_form" : ", NULL AS dict_form") . " FROM vocab_cards c"
+    $st = $pdo->prepare("SELECT c.id, c.word, c.reading, c.next_review_time, c.interval_days" . ($hasLv ? ", v.dict_form" : ", NULL AS dict_form") . " FROM vocab_cards c"
         . ($hasLv ? " LEFT JOIN lesson_vocab v ON v.id = c.lesson_vocab_id" : "") . " WHERE c.user_id = ? AND c.target_lang = ?");
     $st->execute([$uid, $lang]);
     $idx = [];
     foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
         $status = $r['next_review_time'] === null ? 'card' : ($r['next_review_time'] === VL_KNOWN_AT ? 'known' : 'learned');
-        foreach (vlNormKeys($r['word'], $r['reading'], $r['dict_form']) as $k) $idx[$k] ??= ['id' => (int)$r['id'], 'word' => $r['word'], 'status' => $status];
+        foreach (vlNormKeys($r['word'], $r['reading'], $r['dict_form']) as $k) $idx[$k] ??= ['id' => (int)$r['id'], 'word' => $r['word'], 'status' => $status, 'iv' => (int)$r['interval_days']];
     }
     return $idx;
 }
 // 這個字在不在單字卡裡（含不同寫法），在的話回傳那張卡
-function vlFindSame(array $idx, $word, $reading = '') {
+// $allowReading = false：只比字本身（不拿讀音去對）
+function vlFindSame(array $idx, $word, $reading = '', $allowReading = true) {
     $keys = vlNormKeys($word, $reading);
     $hasKanji = lcHasKanji((string)$word);
     foreach ($keys as $k) {
         if (strpos($k, 'W:') === 0 || strpos($k, 'S:') === 0) { if (isset($idx[$k])) return $idx[$k]; }
     }
     // 讀音比對：有漢字的字不靠讀音判斷（橋／箸同音不同字）；只寫假名的字才拿讀音去對
-    if (!$hasKanji) foreach ($keys as $k) {
+    if (!$hasKanji && $allowReading) foreach ($keys as $k) {
         if ((strpos($k, 'R:') === 0 || strpos($k, 'RS:') === 0) && isset($idx[$k])) return $idx[$k];
     }
     return null;
