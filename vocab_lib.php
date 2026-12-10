@@ -5,7 +5,7 @@
 //          聽解點的不懂單字和一段話想講但不會的字（listening_words）、錄音／文件擷取的專業單字（material_words）。
 require_once __DIR__ . '/library_check_lib.php';
 
-const VL_SOURCES = ['marked' => '複習時標不熟', 'listening' => '聽解不懂', 'speech' => '一段話想講', 'material' => '錄音／文件', 'lesson' => '課本單字'];
+const VL_SOURCES = ['marked' => '複習時標不熟', 'listening' => '聽解不懂', 'speech' => '一段話想講', 'material' => '錄音／文件', 'manual' => '自己加的', 'extend' => '延伸單字', 'lesson' => '課本單字'];
 
 function vlReady(PDO $pdo) {
     static $ok = null;
@@ -357,7 +357,7 @@ function vlQueue(PDO $pdo, $uid, $lang, $scope = 'all', $newLimit = 20) {
     $new = [];
     if ($room > 0) {
         $st = $pdo->prepare("SELECT $cols FROM vocab_cards c $join WHERE $where AND c.next_review_time IS NULL
-            ORDER BY c.weak_count DESC, FIELD(c.source, 'marked', 'listening', 'speech', 'material', 'lesson'), v.lesson_id, v.sort_order, c.id LIMIT " . (int)$room);
+            ORDER BY c.weak_count DESC, FIELD(c.source, 'marked', 'listening', 'speech', 'material', 'manual', 'extend', 'lesson'), v.lesson_id, v.sort_order, c.id LIMIT " . (int)$room);
         $st->execute($params);
         $new = $st->fetchAll(PDO::FETCH_ASSOC);
     }
@@ -516,4 +516,77 @@ function vlUnknow(PDO $pdo, $uid, $cardId) {
     $st = $pdo->prepare("UPDATE vocab_cards SET next_review_time = NOW(), interval_days = 0, repetitions = 0 WHERE id = ? AND user_id = ? AND next_review_time = ?");
     $st->execute([$cardId, $uid, VL_KNOWN_AT]);
     return $st->rowCount() > 0;
+}
+
+// ===== 延伸單字（英文字根、日文漢字詞群／自他動詞／中文意思不同）=====
+function vlExtReady(PDO $pdo) {
+    static $ok = null;
+    return $ok ??= vlTableExists($pdo, 'vocab_extensions');
+}
+function vlExtKey(array $c) { return [mb_substr((string)$c['word'], 0, 100), mb_substr(trim((string)($c['reading'] ?? '')), 0, 100)]; }
+
+// 卡片 => 已存的延伸資料（[卡片 id => data]），沒有的不在結果裡
+function vlExtGet(PDO $pdo, $lang, array $cards) {
+    if (!$cards || !vlExtReady($pdo)) return [];
+    $want = [];
+    foreach ($cards as $c) { [$w, $r] = vlExtKey($c); $want[$w . "\0" . $r][] = (int)$c['id']; }
+    $words = array_values(array_unique(array_map(fn($k) => explode("\0", $k)[0], array_keys($want))));
+    $out = [];
+    foreach (array_chunk($words, 200) as $chunk) {
+        $st = $pdo->prepare("SELECT word, reading, data FROM vocab_extensions WHERE target_lang = ? AND word IN (" . implode(',', array_fill(0, count($chunk), '?')) . ")");
+        $st->execute(array_merge([$lang], $chunk));
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $d = json_decode($r['data'], true);
+            if (!is_array($d)) continue;
+            foreach ($want[$r['word'] . "\0" . $r['reading']] ?? [] as $id) $out[$id] = $d;
+        }
+    }
+    return $out;
+}
+function vlExtSave(PDO $pdo, $lang, array $card, array $data) {
+    [$w, $r] = vlExtKey($card);
+    $pdo->prepare("INSERT INTO vocab_extensions (target_lang, word, reading, data) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE data = VALUES(data)")
+        ->execute([$lang, $w, $r, json_encode($data, JSON_UNESCAPED_UNICODE)]);
+}
+// 延伸資料裡出現的字
+function vlExtWords(array $d) {
+    $ws = [];
+    foreach (['family', 'forms', 'related'] as $k) foreach ($d[$k] ?? [] as $x) $ws[] = $x['word'];
+    foreach ($d['kanji'] ?? [] as $k) foreach ($k['words'] ?? [] as $x) $ws[] = $x['word'];
+    if (!empty($d['pair']['word'])) $ws[] = $d['pair']['word'];
+    return array_values(array_unique(array_filter(array_map('trim', $ws))));
+}
+// 這些字在我的單字卡裡的狀態：learned 學過、card 在單字卡裡還沒學、known 斬掉了；不在的不列
+function vlExtStatus(PDO $pdo, $uid, $lang, array $words) {
+    $words = array_values(array_unique(array_filter($words)));
+    if (!$words) return [];
+    $out = [];
+    foreach (array_chunk($words, 200) as $chunk) {
+        $st = $pdo->prepare("SELECT word, next_review_time FROM vocab_cards WHERE user_id = ? AND target_lang = ? AND word IN (" . implode(',', array_fill(0, count($chunk), '?')) . ")");
+        $st->execute(array_merge([$uid, $lang], $chunk));
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $out[$r['word']] = $r['next_review_time'] === null ? 'card' : ($r['next_review_time'] === VL_KNOWN_AT ? 'known' : 'learned');
+        }
+    }
+    // 課本單字的寫法有時帶ます形，延伸的字是辭書形：用課本的辭書形再對一次
+    $rest = array_values(array_diff($words, array_keys($out)));
+    if ($rest && vlTableExists($pdo, 'lesson_vocab')) {
+        $st = $pdo->prepare("SELECT v.dict_form, c.next_review_time FROM lesson_vocab v JOIN vocab_cards c ON c.lesson_vocab_id = v.id AND c.user_id = ? AND c.target_lang = ?
+            WHERE v.dict_form IN (" . implode(',', array_fill(0, count($rest), '?')) . ")");
+        $st->execute(array_merge([$uid, $lang], $rest));
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $out[$r['dict_form']] = $r['next_review_time'] === null ? 'card' : ($r['next_review_time'] === VL_KNOWN_AT ? 'known' : 'learned');
+        }
+    }
+    return $out;
+}
+// 自己加字、延伸單字加進單字卡（已經有就不動），回傳卡片 id
+function vlAddCard(PDO $pdo, $uid, $lang, $word, $reading, $meaning, $source = 'manual') {
+    $word = trim(preg_replace('/\s+/u', ' ', (string)$word));
+    if ($word === '') throw new Exception('單字不能空白');
+    $pdo->prepare("INSERT IGNORE INTO vocab_cards (user_id, target_lang, word, reading, meaning, source) VALUES (?,?,?,?,?,?)")
+        ->execute([$uid, $lang, mb_substr($word, 0, 100), trim((string)$reading) !== '' ? mb_substr(trim($reading), 0, 100) : null, trim((string)$meaning) !== '' ? mb_substr(trim($meaning), 0, 255) : null, $source]);
+    $st = $pdo->prepare("SELECT id FROM vocab_cards WHERE user_id = ? AND target_lang = ? AND word = ?");
+    $st->execute([$uid, $lang, mb_substr($word, 0, 100)]);
+    return (int)$st->fetchColumn();
 }

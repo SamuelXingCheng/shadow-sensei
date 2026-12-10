@@ -40,6 +40,7 @@ const AI_TASKS = [
         'generateLessonLibrary'      => ['AI 課本：產生每課單字和句型', 'smart'],
         'extractLibraryFromText'     => ['AI 課本：從貼上的材料擷取', 'smart'],
         'generateVocabExamples'      => ['刷單字：沒有例句時造例句', 'smart'],
+        'generateVocabExtensions'    => ['刷單字：延伸單字（字根、漢字詞群、自他動詞）', 'smart'],
         'transcribeMaterial'         => ['錄音／文件：轉逐字稿', 'smart'],
         'extractMaterial'            => ['錄音／文件：擷取專業單字和句型', 'smart'],
         'matchMaterialPatterns'      => ['錄音／文件：待學句型對課本句型', 'fast'],
