@@ -5,6 +5,10 @@
 // 不熟的單字（複習時標的、聽解點的、一段話想講但不會的、刷單字按困難的）優先出現；沒有例句的當場請 AI 造一句。
 require_once 'db.php';
 require_once 'vocab_lib.php';
+// 查慢用（?debug=1）：從請求開始到這裡是登入、連資料庫的時間
+$T0 = $_SERVER['REQUEST_TIME_FLOAT'] ?? microtime(true);
+$TIMES = ['登入與連線' => round((microtime(true) - $T0) * 1000)];
+$ms = fn() => round((microtime(true) - $T0) * 1000);
 
 function vlBuildCards(PDO $pdo, $lang, array $rows) {
     $vocabById = [];
@@ -35,12 +39,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $score = (int)($_POST['score'] ?? 0);
             if ($score < 1 || $score > 4) throw new Exception('評分不對');
             $r = vlRate($pdo, $uid, (int)($_POST['card_id'] ?? 0), $score, (int)($_POST['stage'] ?? 0), !empty($_POST['is_relearn']), !empty($_POST['is_extra']));
-            echo json_encode(['success' => true] + $r, JSON_UNESCAPED_UNICODE);
+            echo json_encode(['success' => true, 'server_ms' => $ms()] + $r, JSON_UNESCAPED_UNICODE);
         } elseif ($action === 'more') {
             $scope = (string)($_POST['scope'] ?? 'all');
             if (!in_array($scope, ['all', 'weak'], true) && !preg_match('/^L\d+$/', $scope)) $scope = 'all';
             $rows = vlExtra($pdo, $uid, $lang, $scope, explode(',', (string)($_POST['exclude'] ?? '')), 20);
-            echo json_encode(['success' => true, 'cards' => vlBuildCards($pdo, $lang, $rows)], JSON_UNESCAPED_UNICODE);
+            $built = vlBuildCards($pdo, $lang, $rows);
+            echo json_encode(['success' => true, 'server_ms' => $ms(), 'cards' => $built], JSON_UNESCAPED_UNICODE);
         } elseif ($action === 'gen') {
             // 幫這幾張卡造例句（最多 6 張）；force=1 時就算已經有例句也換一句新的。
             // 已經有例句、只是缺讀音或意思的（複習時標的字不在課本裡），AI 一樣造一句，但只拿它的讀音和意思
@@ -77,7 +82,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                 }
             }
-            echo json_encode(['success' => true, 'items' => $out], JSON_UNESCAPED_UNICODE);
+            echo json_encode(['success' => true, 'server_ms' => $ms(), 'items' => $out], JSON_UNESCAPED_UNICODE);
         } else {
             throw new Exception('不知道要做什麼');
         }
@@ -95,9 +100,9 @@ if (!in_array($newLimit, [0, 10, 20, 30, 50], true)) $newLimit = 20;
 
 $cards = []; $queue = null; $lessons = [];
 if ($ready) {
-    vlSync($pdo, $uid, $lang);
-    $queue = vlQueue($pdo, $uid, $lang, $scope, $newLimit);
-    $cards = vlBuildCards($pdo, $lang, $queue['cards']);
+    $t = microtime(true); vlSync($pdo, $uid, $lang); $TIMES['整理不熟單字'] = round((microtime(true) - $t) * 1000);
+    $t = microtime(true); $queue = vlQueue($pdo, $uid, $lang, $scope, $newLimit); $TIMES['挑卡片'] = round((microtime(true) - $t) * 1000);
+    $t = microtime(true); $cards = vlBuildCards($pdo, $lang, $queue['cards']); $TIMES['找例句'] = round((microtime(true) - $t) * 1000);
     // 範圍選單：有課本單字的課
     try {
         $st = $pdo->prepare("SELECT l.id, l.title, COALESCE(t.title, '') AS book, COUNT(v.id) AS n FROM lessons l JOIN lesson_vocab v ON v.lesson_id = l.id
@@ -237,13 +242,14 @@ $isJa = $lang === 'ja';
 
     // 網址加 ?debug=1：右下角顯示每個請求花多久，用來查哪裡慢
     const DEBUG = new URLSearchParams(location.search).has('debug');
+    const SERVER_T = <?= json_encode($TIMES + ['伺服器合計' => $ms()], JSON_UNESCAPED_UNICODE) ?>;
     const timings = [];
     function logTiming(label, ms) {
         if (!DEBUG) return;
         timings.unshift(`${new Date().toLocaleTimeString()} ${label} ${Math.round(ms)}ms`);
-        timings.length = Math.min(timings.length, 12);
+        timings.length = Math.min(timings.length, 16);
         let box = $('dbgBox');
-        if (!box) { box = document.createElement('div'); box.id = 'dbgBox'; box.style.cssText = 'position:fixed;right:8px;bottom:8px;background:rgba(0,0,0,.85);color:#9fe;font:12px monospace;padding:8px;border-radius:6px;z-index:99;white-space:pre;pointer-events:none'; document.body.appendChild(box); }
+        if (!box) { box = document.createElement('div'); box.id = 'dbgBox'; box.style.cssText = 'position:fixed;right:8px;bottom:8px;background:rgba(0,0,0,.85);color:#9fe;font:12px monospace;padding:8px;border-radius:6px;z-index:99;white-space:pre;pointer-events:none;user-select:text'; document.body.appendChild(box); }
         box.textContent = timings.join('\n');
     }
     async function post(data) {
@@ -251,7 +257,7 @@ $isJa = $lang === 'ja';
         Object.entries(data).forEach(([k, v]) => fd.append(k, v ?? ''));
         const t = performance.now();
         const j = await (await fetch('vocab.php', { method: 'POST', body: fd })).json();
-        logTiming(data.action + (data.ids ? `(${String(data.ids).split(',').length})` : ''), performance.now() - t);
+        logTiming(data.action + (data.ids ? `(${String(data.ids).split(',').length})` : '') + (j.server_ms != null ? `（伺服器 ${j.server_ms}ms）` : ''), performance.now() - t);
         if (!j.success) throw new Error(j.error || '失敗');
         return j;
     }
@@ -482,6 +488,13 @@ $isJa = $lang === 'ja';
         else if (e.key === 's' || e.key === 'S') { if (cur() && cur().phrase) sayWord(0.7); else sayEx(1); }
     });
 
+    if (DEBUG) {
+        Object.entries(SERVER_T).reverse().forEach(([k, v]) => logTiming('頁面 ' + k, v));
+        window.addEventListener('load', () => setTimeout(() => {
+            const n = performance.getEntriesByType('navigation')[0];
+            if (n) { logTiming('頁面 等伺服器回應', n.responseStart - n.requestStart); logTiming('頁面 全部載完', n.loadEventStart); }
+        }, 0));
+    }
     render();
     prefetchExamples(); warmAudio();
 })();

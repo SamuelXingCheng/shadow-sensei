@@ -27,15 +27,6 @@ function vlLessonVocab(PDO $pdo, $lang) {
 
 // 把各來源的單字整理成卡片（新增沒有的；不熟的次數重新計算）。每次打開單字頁跑一次
 function vlSync(PDO $pdo, $uid, $lang) {
-    // 1. 課本單字
-    if (vlTableExists($pdo, 'lesson_vocab')) {
-        $pdo->prepare("INSERT IGNORE INTO vocab_cards (user_id, target_lang, word, reading, meaning, source, lesson_vocab_id)
-            SELECT ?, ?, v.word, v.reading, v.meaning, 'lesson', v.id FROM lesson_vocab v JOIN lessons l ON l.id = v.lesson_id WHERE l.target_lang = ?")
-            ->execute([$uid, $lang, $lang]);
-    }
-    // 課本單字卡不用「當時那句」當例句（意思可能跟課本不同），以前存的清掉，改用句庫或 AI 照課本意思造的
-    $pdo->prepare("UPDATE vocab_cards SET ex_plain = NULL, ex_html = NULL, ex_tw = NULL, ex_source = NULL
-        WHERE user_id = ? AND target_lang = ? AND lesson_vocab_id IS NOT NULL AND ex_source IN ('context', 'library')")->execute([$uid, $lang]);
     $vocabRows = vlTableExists($pdo, 'lesson_vocab') ? vlLessonVocab($pdo, $lang) : [];
     $byId = [];
     foreach ($vocabRows as $v) $byId[(int)$v['id']] = $v;
@@ -137,7 +128,29 @@ function vlSync(PDO $pdo, $uid, $lang) {
         $ex = (!$vid && mb_stripos((string)$r['jp_plain'], $w) !== false) ? [trim($r['jp_plain']), (string)$r['jp_html'], (string)$r['tw_translation']] : null;
         $add($vid ? 'v' . $vid : 'w' . $w, $vid ? $byId[$vid]['word'] : $w, $vid, 'marked', 1, $ex, null);
     }
-    if (!$resolved) return;
+    // 跟上次同步比：課本單字和不熟單字都沒變就不用再寫資料庫（每次幾百筆寫入，主機上會花好幾秒）
+    $sig = md5(json_encode([count($vocabRows), $vocabRows ? max(array_keys($byId)) : 0, $resolved], JSON_UNESCAPED_UNICODE));
+    $sigKey = "vocab_sync_{$uid}_{$lang}";
+    $hasSettings = vlTableExists($pdo, 'app_settings');
+    if ($hasSettings) {
+        $st = $pdo->prepare("SELECT v FROM app_settings WHERE k = ?");
+        $st->execute([$sigKey]);
+        if ($st->fetchColumn() === $sig) return;
+    }
+    // 1. 課本單字
+    if ($vocabRows) {
+        $pdo->prepare("INSERT IGNORE INTO vocab_cards (user_id, target_lang, word, reading, meaning, source, lesson_vocab_id)
+            SELECT ?, ?, v.word, v.reading, v.meaning, 'lesson', v.id FROM lesson_vocab v JOIN lessons l ON l.id = v.lesson_id WHERE l.target_lang = ?")
+            ->execute([$uid, $lang, $lang]);
+    }
+    // 課本單字卡不用「當時那句」當例句（意思可能跟課本不同），以前存的清掉，改用句庫或 AI 照課本意思造的
+    $pdo->prepare("UPDATE vocab_cards SET ex_plain = NULL, ex_html = NULL, ex_tw = NULL, ex_source = NULL
+        WHERE user_id = ? AND target_lang = ? AND lesson_vocab_id IS NOT NULL AND ex_source IN ('context', 'library')")->execute([$uid, $lang]);
+    $saveSig = function () use ($pdo, $hasSettings, $sigKey, $sig) {
+        if ($hasSettings) $pdo->prepare("INSERT INTO app_settings (k, v) VALUES (?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v)")->execute([$sigKey, $sig]);
+    };
+    if (!$resolved) { $saveSig(); return; }
+    $pdo->beginTransaction(); // 幾百筆寫入包成一次，比一筆一筆提交快很多
 
     // 不熟的來源每次重算：課本卡先改回「課本單字」，下面有標記的再改成標記來源
     $pdo->prepare("UPDATE vocab_cards SET source = 'lesson' WHERE user_id = ? AND target_lang = ? AND lesson_vocab_id IS NOT NULL AND source <> 'lesson'")->execute([$uid, $lang]);
@@ -158,6 +171,8 @@ function vlSync(PDO $pdo, $uid, $lang) {
     // 以前斷詞片段建的卡（現在已經對不到任何標記、也還沒練過）刪掉
     $pdo->prepare("DELETE FROM vocab_cards WHERE user_id = ? AND target_lang = ? AND lesson_vocab_id IS NULL AND source = 'marked' AND weak_count = 0 AND next_review_time IS NULL")
         ->execute([$uid, $lang]);
+    $pdo->commit();
+    $saveSig();
 }
 
 // 單字有沒有出現在這一句（比 lcHasVocab 嚴格）：只靠一個漢字對到的（「出します」的「出」對到「出かける」），
