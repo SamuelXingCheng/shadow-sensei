@@ -556,37 +556,130 @@ function vlExtWords(array $d) {
     if (!empty($d['pair']['word'])) $ws[] = $d['pair']['word'];
     return array_values(array_unique(array_filter(array_map('trim', $ws))));
 }
-// 這些字在我的單字卡裡的狀態：learned 學過、card 在單字卡裡還沒學、known 斬掉了；不在的不列
-function vlExtStatus(PDO $pdo, $uid, $lang, array $words) {
-    $words = array_values(array_unique(array_filter($words)));
-    if (!$words) return [];
-    $out = [];
-    foreach (array_chunk($words, 200) as $chunk) {
-        $st = $pdo->prepare("SELECT word, next_review_time FROM vocab_cards WHERE user_id = ? AND target_lang = ? AND word IN (" . implode(',', array_fill(0, count($chunk), '?')) . ")");
-        $st->execute(array_merge([$uid, $lang], $chunk));
-        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
-            $out[$r['word']] = $r['next_review_time'] === null ? 'card' : ($r['next_review_time'] === VL_KNOWN_AT ? 'known' : 'learned');
-        }
+// ===== 重複判斷 =====
+// 同一個字的不同寫法都算同一張卡：
+//   完全一樣（英文不分大小寫）、括號／方括號拿掉後一樣、課本的辭書形（開けます ↔ 開ける）、
+//   動詞ます形和辭書形（書きます ↔ 書く、勉強します ↔ 勉強する）、只寫假名的字跟卡片讀音一樣（かいぎ ↔ 会議）
+function vlNormKeys($word, $reading = '', $dictForm = '') {
+    $keys = [];
+    $add = function ($w) use (&$keys) {
+        $w = trim((string)$w);
+        if ($w === '') return;
+        if (lcIsLatin($w)) { $keys['W:' . mb_strtolower(preg_replace('/\s+/', ' ', $w))] = true; return; }
+        $c = lcCleanWord($w) ?: $w;
+        $keys['W:' . $c] = true;
+        foreach (vlVerbStems($c) as $st) $keys['S:' . $st] = true;
+    };
+    $add($word);
+    $add($dictForm);
+    $r = lcCleanWord((string)$reading);
+    if ($r !== '' && !lcIsLatin($r)) {
+        $keys['R:' . $r] = true;
+        foreach (vlVerbStems($r) as $st) $keys['RS:' . $st] = true;
     }
-    // 課本單字的寫法有時帶ます形，延伸的字是辭書形：用課本的辭書形再對一次
-    $rest = array_values(array_diff($words, array_keys($out)));
-    if ($rest && vlTableExists($pdo, 'lesson_vocab')) {
-        $st = $pdo->prepare("SELECT v.dict_form, c.next_review_time FROM lesson_vocab v JOIN vocab_cards c ON c.lesson_vocab_id = v.id AND c.user_id = ? AND c.target_lang = ?
-            WHERE v.dict_form IN (" . implode(',', array_fill(0, count($rest), '?')) . ")");
-        $st->execute(array_merge([$uid, $lang], $rest));
-        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
-            $out[$r['dict_form']] = $r['next_review_time'] === null ? 'card' : ($r['next_review_time'] === VL_KNOWN_AT ? 'known' : 'learned');
-        }
+    // 只有假名的字：字本身就是讀音
+    $w = lcCleanWord((string)$word) ?: (string)$word;
+    if (!lcIsLatin($w) && !lcHasKanji($w) && preg_match('/^[\p{Hiragana}\p{Katakana}ー]+$/u', $w)) {
+        $keys['R:' . $w] = true;
+        foreach (vlVerbStems($w) as $st) $keys['RS:' . $st] = true;
     }
+    return array_keys($keys);
+}
+// 動詞可能的ます形語幹：書きます→書き、書く→書き、開ける→開け／開けり、する→し、来る→来
+function vlVerbStems($w) {
+    if (mb_substr($w, -2) === 'ます' && mb_strlen($w) > 2) return [mb_substr($w, 0, -2)];
+    $last = mb_substr($w, -1);
+    $head = mb_substr($w, 0, -1);
+    if ($head === '') return [];
+    if (mb_substr($w, -2) === 'する') return [mb_substr($w, 0, -2) . 'し'];
+    if ($w === '来る' || $w === 'くる') return [$w === '来る' ? '来' : 'き'];
+    $iRow = ['う' => 'い', 'く' => 'き', 'ぐ' => 'ぎ', 'す' => 'し', 'つ' => 'ち', 'ぬ' => 'に', 'ぶ' => 'び', 'む' => 'み', 'る' => 'り'];
+    if (!isset($iRow[$last])) return [];
+    $out = [$head . $iRow[$last]];
+    if ($last === 'る') $out[] = $head; // 一段動詞
     return $out;
 }
-// 自己加字、延伸單字加進單字卡（已經有就不動），回傳卡片 id
+// 我的單字卡的索引：key => [id, word, status]（status：learned 學過、card 在單字卡裡還沒學、known 斬掉了）
+function vlCardIndex(PDO $pdo, $uid, $lang) {
+    $hasLv = vlTableExists($pdo, 'lesson_vocab');
+    $st = $pdo->prepare("SELECT c.id, c.word, c.reading, c.next_review_time" . ($hasLv ? ", v.dict_form" : ", NULL AS dict_form") . " FROM vocab_cards c"
+        . ($hasLv ? " LEFT JOIN lesson_vocab v ON v.id = c.lesson_vocab_id" : "") . " WHERE c.user_id = ? AND c.target_lang = ?");
+    $st->execute([$uid, $lang]);
+    $idx = [];
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        $status = $r['next_review_time'] === null ? 'card' : ($r['next_review_time'] === VL_KNOWN_AT ? 'known' : 'learned');
+        foreach (vlNormKeys($r['word'], $r['reading'], $r['dict_form']) as $k) $idx[$k] ??= ['id' => (int)$r['id'], 'word' => $r['word'], 'status' => $status];
+    }
+    return $idx;
+}
+// 這個字在不在單字卡裡（含不同寫法），在的話回傳那張卡
+function vlFindSame(array $idx, $word, $reading = '') {
+    $keys = vlNormKeys($word, $reading);
+    $hasKanji = lcHasKanji((string)$word);
+    foreach ($keys as $k) {
+        if (strpos($k, 'W:') === 0 || strpos($k, 'S:') === 0) { if (isset($idx[$k])) return $idx[$k]; }
+    }
+    // 讀音比對：有漢字的字不靠讀音判斷（橋／箸同音不同字）；只寫假名的字才拿讀音去對
+    if (!$hasKanji) foreach ($keys as $k) {
+        if ((strpos($k, 'R:') === 0 || strpos($k, 'RS:') === 0) && isset($idx[$k])) return $idx[$k];
+    }
+    return null;
+}
+// 延伸資料裡的字在我的單字卡裡的狀態：[字 => status]，不在的不列
+function vlExtStatus(PDO $pdo, $uid, $lang, array $words, array $readings = []) {
+    $words = array_values(array_unique(array_filter($words)));
+    if (!$words) return [];
+    static $cache = [];
+    $idx = $cache["$uid|$lang"] ??= vlCardIndex($pdo, $uid, $lang);
+    $out = [];
+    foreach ($words as $w) { $hit = vlFindSame($idx, $w, $readings[$w] ?? ''); if ($hit) $out[$w] = $hit['status']; }
+    return $out;
+}
+// 延伸資料裡字的讀音（判斷只寫假名的字用）
+function vlExtReadings(array $d) {
+    $out = [];
+    foreach (['family', 'forms', 'related'] as $k) foreach ($d[$k] ?? [] as $x) if (!empty($x['reading'])) $out[$x['word']] = $x['reading'];
+    foreach ($d['kanji'] ?? [] as $k) foreach ($k['words'] ?? [] as $x) if (!empty($x['reading'])) $out[$x['word']] = $x['reading'];
+    if (!empty($d['pair']['word'])) $out[$d['pair']['word']] = $d['pair']['reading'] ?? '';
+    return $out;
+}
+// 自己加字、延伸單字加進單字卡。已經有（含不同寫法）就不加，回傳 ['id' =>, 'dup' => 已經有的字或 null]
 function vlAddCard(PDO $pdo, $uid, $lang, $word, $reading, $meaning, $source = 'manual') {
     $word = trim(preg_replace('/\s+/u', ' ', (string)$word));
     if ($word === '') throw new Exception('單字不能空白');
+    $hit = vlFindSame(vlCardIndex($pdo, $uid, $lang), $word, $reading);
+    if ($hit) return ['id' => $hit['id'], 'dup' => $hit['word'], 'status' => $hit['status']];
     $pdo->prepare("INSERT IGNORE INTO vocab_cards (user_id, target_lang, word, reading, meaning, source) VALUES (?,?,?,?,?,?)")
         ->execute([$uid, $lang, mb_substr($word, 0, 100), trim((string)$reading) !== '' ? mb_substr(trim($reading), 0, 100) : null, trim((string)$meaning) !== '' ? mb_substr(trim($meaning), 0, 255) : null, $source]);
     $st = $pdo->prepare("SELECT id FROM vocab_cards WHERE user_id = ? AND target_lang = ? AND word = ?");
     $st->execute([$uid, $lang, mb_substr($word, 0, 100)]);
-    return (int)$st->fetchColumn();
+    return ['id' => (int)$st->fetchColumn(), 'dup' => null, 'status' => 'card'];
+}
+
+// 延伸單字：拿這幾張卡（最多 6 張）的延伸資料，沒有的請 AI 產生後存起來；每筆附上裡面的字在單字卡裡的狀態
+function vlExtFetch(PDO $pdo, array $config, $uid, $lang, array $ids) {
+    if (!vlExtReady($pdo)) throw new Exception('請先在 phpMyAdmin 執行 migrations/2026-12-10_add_vocab_extensions.sql。');
+    $ids = array_slice(array_values(array_filter(array_map('intval', $ids))), 0, 6);
+    if (!$ids) throw new Exception('沒有要延伸的單字');
+    $st = $pdo->prepare("SELECT id, word, reading, meaning FROM vocab_cards WHERE user_id = ? AND target_lang = ? AND id IN (" . implode(',', array_fill(0, count($ids), '?')) . ")");
+    $st->execute(array_merge([$uid, $lang], $ids));
+    $rows = [];
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) if (!vlIsPhrase($r['word'])) $rows[(int)$r['id']] = $r;
+    $have = vlExtGet($pdo, $lang, array_values($rows));
+    $need = array_diff_key($rows, $have);
+    if ($need) {
+        require_once __DIR__ . '/AiService.php';
+        $ai = new AiService($config);
+        $res = $ai->generateVocabExtensions(array_map(fn($r) => ['word' => $r['word'], 'reading' => (string)$r['reading'], 'meaning' => (string)$r['meaning']], $need));
+        foreach ($res as $id => $d) { vlExtSave($pdo, $lang, $rows[$id], $d); $have[$id] = $d; }
+    }
+    return vlExtAnnotate($pdo, $uid, $lang, $have);
+}
+// 每筆延伸資料加上 st：裡面的字在單字卡裡的狀態；也拿掉跟卡片本身是同一個字的
+function vlExtAnnotate(PDO $pdo, $uid, $lang, array $exts) {
+    $words = []; $readings = [];
+    foreach ($exts as $d) { $words = array_merge($words, vlExtWords($d)); $readings += vlExtReadings($d); }
+    $map = vlExtStatus($pdo, $uid, $lang, $words, $readings);
+    foreach ($exts as $id => $d) $exts[$id]['st'] = (object)array_intersect_key($map, array_flip(vlExtWords($d)));
+    return $exts;
 }

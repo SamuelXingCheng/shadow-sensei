@@ -1,0 +1,14 @@
+/* 延伸單字（vocab_ext.js） */
+.ext { width: 100%; margin-top: 10px; padding-top: 10px; border-top: 1px dotted var(--border-color); text-align: left; font-size: 0.85rem; display: flex; flex-direction: column; gap: 6px; cursor: default; }
+.xrow { display: flex; gap: 8px; align-items: baseline; line-height: 1.6; }
+.xh { flex: 0 0 auto; min-width: 64px; color: var(--primary-color); font-weight: 600; font-size: 0.8rem; }
+.xh.warn { color: #ff8f73; }
+.xws { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.xw { display: inline-flex; gap: 5px; align-items: baseline; flex-wrap: wrap; }
+.xr { color: var(--primary-color); font-size: 0.8rem; }
+.xm { color: var(--text-muted); }
+.xn { color: var(--text-muted); font-size: 0.78rem; }
+.xs { font-size: 0.72rem; border: 1px solid var(--border-color); border-radius: 999px; padding: 0 6px; color: var(--text-muted); }
+.xs.xs-learned { border-color: #36b37e; color: #36b37e; }
+.xadd { font-size: 0.72rem; border: 1px solid var(--primary-color); color: var(--primary-color); background: none; border-radius: 999px; padding: 0 8px; cursor: pointer; font-family: inherit; }
+.xadd:disabled { opacity: 0.6; cursor: default; }

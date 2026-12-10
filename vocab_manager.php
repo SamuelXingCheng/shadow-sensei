@@ -30,6 +30,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $st = $pdo->prepare("SELECT score, stage, is_relearn, created_at FROM vocab_logs WHERE card_id = ? AND user_id = ? ORDER BY id DESC LIMIT 50");
             $st->execute([$id, $uid]);
             $out['logs'] = $st->fetchAll(PDO::FETCH_ASSOC);
+            $ext = (!vlIsPhrase($card['word']) && vlExtReady($pdo)) ? vlExtAnnotate($pdo, $uid, $lang, vlExtGet($pdo, $lang, [$card])) : [];
+            $out['ext'] = $ext[$id] ?? null;
+            $out['ext_on'] = vlExtReady($pdo) && !vlIsPhrase($card['word']);
             $out['card'] = ['ex_html' => (string)$card['ex_html'], 'ex_plain' => (string)$card['ex_plain'], 'ex_tw' => (string)$card['ex_tw'], 'ease' => round((float)$card['ease_factor'], 2), 'reps' => (int)$card['repetitions']];
         } elseif ($action === 'save') {
             $reading = trim((string)($_POST['reading'] ?? ''));
@@ -50,20 +53,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             // 只有自己加的、延伸加的可以刪；其他來源的刪了下次整理又會出現，要不想練請用斬掉
             if (!in_array($card['source'], ['manual', 'extend'], true)) throw new Exception('這個字是從課本或練習來的，刪掉下次又會出現；不想再練請按「斬掉」。');
             $pdo->prepare("DELETE FROM vocab_cards WHERE id = ?")->execute([$id]);
-        } elseif ($action === 'add') {
+        } elseif ($action === 'ext') {
+            $items = vlExtFetch($pdo, $config, $uid, $lang, [$id]);
+            if (empty($items[$id])) throw new Exception('AI 沒有回延伸單字，請再試一次。');
+            $out['ext'] = $items[$id];
+        } elseif ($action === 'add' || $action === 'ext_add') {
+            // 已經有同一個字（含不同寫法：ます形／辭書形、只寫假名）就不重複加
             $word = trim((string)($_POST['word'] ?? ''));
-            $st = $pdo->prepare("SELECT id FROM vocab_cards WHERE user_id = ? AND target_lang = ? AND word = ?");
-            $st->execute([$uid, $lang, mb_substr($word, 0, 100)]);
-            if ($st->fetchColumn()) throw new Exception("「{$word}」已經在單字卡裡了。");
-            $out['id'] = vlAddCard($pdo, $uid, $lang, $word, (string)($_POST['reading'] ?? ''), (string)($_POST['meaning'] ?? ''), 'manual');
+            $r = vlAddCard($pdo, $uid, $lang, $word, (string)($_POST['reading'] ?? ''), (string)($_POST['meaning'] ?? ''), $action === 'add' ? 'manual' : 'extend');
+            if ($action === 'add' && $r['dup']) throw new Exception($r['dup'] === $word ? "「{$word}」已經在單字卡裡了。" : "單字卡裡已經有「{$r['dup']}」，跟「{$word}」是同一個字，不重複加。");
+            $out += ['id' => $r['id'], 'dup' => $r['dup'], 'status' => $r['status']];
         } elseif ($action === 'import_legacy') {
             // 內容解析台的舊單字表 → 單字卡（已經有的不動）
             if (!vlTableExists($pdo, 'vocabulary')) throw new Exception('沒有舊單字表');
-            $st = $pdo->prepare("INSERT IGNORE INTO vocab_cards (user_id, target_lang, word, reading, meaning, source)
-                SELECT ?, target_lang, LEFT(TRIM(word), 100), NULLIF(LEFT(TRIM(reading), 100), ''), NULLIF(LEFT(TRIM(meaning), 255), ''), 'manual'
-                FROM vocabulary WHERE target_lang = ? AND TRIM(word) <> ''");
-            $st->execute([$uid, $lang]);
-            $out['added'] = $st->rowCount();
+            // 一個一個加，已經有同一個字（含不同寫法）的跳過
+            $st = $pdo->prepare("SELECT word, reading, meaning FROM vocabulary WHERE target_lang = ? AND TRIM(word) <> '' ORDER BY id");
+            $st->execute([$lang]);
+            $added = 0; $skipped = 0;
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $v) {
+                $r = vlAddCard($pdo, $uid, $lang, $v['word'], (string)$v['reading'], (string)$v['meaning'], 'manual');
+                if ($r['dup']) $skipped++; else $added++;
+            }
+            $out['added'] = $added; $out['skipped'] = $skipped;
         } else {
             throw new Exception('不知道要做什麼');
         }
@@ -160,6 +171,7 @@ $statusText = function ($r) use ($h) {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>單字管理 - 語言加強中心</title>
     <link rel="stylesheet" href="theme.css">
+    <link rel="stylesheet" href="vocab_ext.css?v=<?= @filemtime(__DIR__ . '/vocab_ext.css') ?>">
     <style>
         body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; margin: 0; }
         .wrap { max-width: 1100px; margin: 0 auto; padding: 20px 16px 60px; box-sizing: border-box; }
@@ -284,6 +296,7 @@ $statusText = function ($r) use ($h) {
 </div>
 
 <?php if ($ready): ?>
+<script src="vocab_ext.js?v=<?= @filemtime(__DIR__ . '/vocab_ext.js') ?>"></script>
 <script>
 (() => {
     const $ = id => document.getElementById(id);
@@ -330,8 +343,24 @@ $statusText = function ($r) use ($h) {
                     </div>
                     <div class="msg" id="eMsg"></div>
                 </div>
-                <div><label>作答紀錄（熟悉度 ${c.ease}、連續答對 ${c.reps} 次）</label><div class="logs">${logs}</div></div>
+                <div><label>作答紀錄（熟悉度 ${c.ease}、連續答對 ${c.reps} 次）</label><div class="logs">${logs}</div>
+                    ${j.ext_on ? '<label>延伸單字</label><div id="extBox"></div>' : ''}</div>
             </div></td>`;
+            // 延伸單字：有存過的直接顯示，沒有的按一下請 AI 產生；不在單字卡裡的字可以加入（重複的不會再加）
+            let ext = j.ext;
+            const drawExt = (msg) => {
+                const box = $('extBox'); if (!box) return;
+                box.innerHTML = ext ? (VocabExt.html(ext) || '<div class="muted">這個字沒有可以延伸的。</div>')
+                    : `<div class="acts" style="margin-top:0"><button class="btn sm" id="extGen">產生延伸單字</button></div>${msg ? `<div class="msg">${msg}</div>` : ''}`;
+                const g = $('extGen');
+                if (g) g.onclick = async () => {
+                    g.disabled = true; g.textContent = '請 AI 整理中…';
+                    try { ext = (await post({ action: 'ext', id })).ext; drawExt(); }
+                    catch (err) { drawExt(`<span class="err">${esc(err.message)}</span>`); }
+                };
+                box.querySelectorAll('[data-act=xadd]').forEach(btn => btn.onclick = () => VocabExt.add(btn, ext, post, () => drawExt()));
+            };
+            drawExt();
             d.querySelectorAll('[data-a]').forEach(b => b.addEventListener('click', async () => {
                 const a = b.dataset.a;
                 if (a === 'reset' && !confirm('重設後這個字會變回還沒學過的新字（作答紀錄會留著），確定嗎？')) return;
@@ -360,7 +389,7 @@ $statusText = function ($r) use ($h) {
     if (imp) imp.addEventListener('click', async () => {
         if (!confirm('把解析台單字表的字全部加進單字卡？')) return;
         imp.disabled = true;
-        try { const j = await post({ action: 'import_legacy' }); alert(`已加入 ${j.added} 個字。`); location.reload(); }
+        try { const j = await post({ action: 'import_legacy' }); alert(`已加入 ${j.added} 個字${j.skipped ? `，${j.skipped} 個單字卡裡已經有（含不同寫法）沒有重複加` : ''}。`); location.reload(); }
         catch (err) { imp.disabled = false; alert('匯入失敗：' + err.message); }
     });
 })();
