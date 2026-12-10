@@ -3,7 +3,7 @@
 // 弱點分析頁「單字覆蓋度」用的 API（POST，回 JSON）：
 //   summary：每一級各狀態字數（熱力圖）
 //   list：某一級某個狀態的字
-//   add：把一個標準單字加進單字卡
+//   add：把一個標準單字加進單字卡；know：早就會（加進去直接斬掉，算已掌握）
 //   fill：補強，請 AI 從某一級還沒碰過的字挑常用的加進單字卡
 require_once 'db.php';
 require_once 'vocab_ref_lib.php';
@@ -17,7 +17,7 @@ try {
     vrImport($pdo);
     $action = $_POST['action'] ?? 'summary';
     $level = (string)($_POST['level'] ?? '');
-    if ($action !== 'summary' && $action !== 'add' && !in_array($level, VR_LEVELS[$lang] ?? [], true)) throw new Exception('級數不對');
+    if (!in_array($action, ['summary', 'add', 'know'], true) && !in_array($level, VR_LEVELS[$lang] ?? [], true)) throw new Exception('級數不對');
     $out = ['success' => true];
     if ($action === 'summary') {
         $out += vrCoverage($pdo, $uid, $lang) + ['status' => VR_STATUS];
@@ -25,8 +25,9 @@ try {
         $status = (string)($_POST['status'] ?? '');
         if ($status !== '' && !isset(VR_STATUS[$status])) throw new Exception('狀態不對');
         $out['items'] = vrList($pdo, $uid, $lang, $level, $status, 1000);
-    } elseif ($action === 'add') {
-        $r = vrAddOne($pdo, $uid, $lang, (int)($_POST['id'] ?? 0));
+    } elseif ($action === 'add' || $action === 'know') {
+        // know：早就會，直接當斬掉的字放進單字卡
+        $r = vrAddOne($pdo, $uid, $lang, (int)($_POST['id'] ?? 0), $action === 'know');
         $out += ['dup' => $r['dup'], 'status' => $r['status']];
     } elseif ($action === 'fill') {
         $out += vrFill($pdo, $config, $uid, $lang, $level, (int)($_POST['n'] ?? 20));

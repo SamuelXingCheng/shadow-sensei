@@ -487,6 +487,14 @@ if (anTableExists($pdo, 'listening_words')) {
         .vc-w .g { color: var(--text-muted); font-size: 0.75rem; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .vc-add { font-size: 0.72rem; border: 1px solid var(--primary-color); color: var(--primary-color); background: none; border-radius: 999px; padding: 0 8px; cursor: pointer; font-family: inherit; }
         .vc-st { font-size: 0.7rem; color: var(--text-muted); border: 1px solid var(--border-color); border-radius: 999px; padding: 0 6px; }
+        .vc-know { border-color: #36b37e; color: #36b37e; margin-left: 4px; }
+        .vc-scr { margin-top: 14px; padding: 18px; border: 1px solid var(--border-color); border-radius: 8px; text-align: center; display: flex; flex-direction: column; gap: 12px; align-items: center; }
+        .vc-scr-w { font-size: 2.4rem; font-weight: 800; }
+        .vc-scr-m { min-height: 1.6em; cursor: pointer; }
+        .vc-scr-m .r { color: var(--primary-color); }
+        .vc-scr-b { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+        .vc-scr-b .btn { min-width: 110px; padding: 12px 14px; font-size: 1rem; }
+        .vc-b1 { border-color: #36b37e; color: #36b37e; } .vc-b2 { border-color: #ff8f73; color: #ff8f73; }
         @media (max-width: 640px) { .vc-table .hide-s { display: none; } }
     </style>
     <script>
@@ -517,10 +525,10 @@ if (anTableExists($pdo, 'listening_words')) {
                     }).join('');
                     return `<tr><td class="lv">${l.level}</td><td class="hide-s">${l.total}</td>${cells}
                         <td style="background: rgba(54,179,126, ${(0.08 + cov / 100 * 0.8).toFixed(2)})"><b>${cov}%</b></td>
-                        <td><div class="vc-fill">${l.none ? `<select data-n="${l.level}"><option>10</option><option selected>20</option><option>50</option></select><button class="btn" data-fill="${l.level}">補強</button>` : '<span class="muted">都碰過了</span>'}</div></td></tr>`;
+                        <td><div class="vc-fill">${l.none ? `<button class="btn" data-screen="${l.level}" title="一張一張快速看還沒碰過的字：會／不會／不確定">快速篩選</button><select data-n="${l.level}"><option>10</option><option selected>20</option><option>50</option></select><button class="btn" data-fill="${l.level}">補強</button>` : '<span class="muted">都碰過了</span>'}</div></td></tr>`;
                 }).join('');
                 $('vcBody').className = '';
-                $('vcBody').innerHTML = `<table class="vc-table"><tr><th></th><th class="hide-s">全部</th><th>已掌握</th><th>學習中</th><th class="hide-s">單字卡裡還沒學</th><th>還沒碰過</th><th>覆蓋度</th><th>補強</th></tr>${rows}</table>
+                $('vcBody').innerHTML = `<table class="vc-table"><tr><th></th><th class="hide-s">全部</th><th>已掌握</th><th>學習中</th><th class="hide-s">單字卡裡還沒學</th><th>還沒碰過</th><th>覆蓋度</th><th>篩選／補強</th></tr>${rows}</table>
                     <p class="muted" style="margin:8px 0 0">覆蓋度＝已掌握＋學習中。已掌握＝刷單字間隔 21 天以上或已斬。你的單字卡共 ${j.cards} 個字，其中約 ${j.outside} 個不在標準表（課本專有的字、錄音／文件的專業單字等）。
                     補強會請 AI 從這一級還沒碰過的字挑最常用的，加進單字卡當新字（照每天新單字上限慢慢出，重複的不加）。標準表來源：<?= CURRENT_LANG === 'en' ? 'CEFR-J Wordlist 1.5（東京外國語大學投野研究室）、Octanove Vocabulary Profile C1/C2' : 'Jonathan Waller 的 JLPT 單字表（tanos.co.uk，非官方推估）' ?>。</p>`;
             } catch (err) { $('vcBody').innerHTML = `<span class="muted">${esc(err.message)}</span>`; }
@@ -533,22 +541,27 @@ if (anTableExists($pdo, 'listening_words')) {
                 const j = await post({ action: 'list', level, status });
                 $('vcList').innerHTML = `<p class="muted" style="margin:12px 0 0">${level}・${ST[status]}：${j.items.length} 個${j.items.length >= 1000 ? '（只列前 1000 個）' : ''}</p>
                     <div class="vc-words">${j.items.map(w => `<span class="vc-w"><b>${esc(w.word)}</b>${w.reading ? `<span class="r">${esc(w.reading)}</span>` : ''}<span class="g" title="${esc(w.gloss)}">${esc(w.gloss)}</span>${
-                        w.status === 'none' ? `<button class="vc-add" data-add="${w.id}">加入</button>` : (w.card_word && w.card_word !== w.word ? `<span class="vc-st">卡片：${esc(w.card_word)}</span>` : '')}</span>`).join('') || '<span class="muted">沒有。</span>'}</div>`;
+                        w.status === 'none' ? `<button class="vc-add" data-add="${w.id}">加入</button><button class="vc-add vc-know" data-know="${w.id}">早就會</button>` : (w.card_word && w.card_word !== w.word ? `<span class="vc-st">卡片：${esc(w.card_word)}</span>` : '')}</span>`).join('') || '<span class="muted">沒有。</span>'}</div>`;
             } catch (err) { $('vcList').innerHTML = `<p class="muted">${esc(err.message)}</p>`; }
         }
         $('vcCard').addEventListener('click', async e => {
             const cell = e.target.closest('.vc-cell');
             if (cell) { showList(cell.dataset.lv, cell.dataset.st); return; }
-            const add = e.target.closest('[data-add]');
+            const add = e.target.closest('[data-add],[data-know]');
             if (add) {
-                add.disabled = true; add.textContent = '加入中';
+                const know = !!add.dataset.know, id = add.dataset.add || add.dataset.know;
+                const pair = add.parentElement.querySelectorAll('[data-add],[data-know]');
+                pair.forEach(b => b.disabled = true); add.textContent = know ? '記下中' : '加入中';
                 try {
-                    const j = await post({ action: 'add', id: add.dataset.add });
-                    add.outerHTML = `<span class="vc-st">${j.dup ? '已經有：' + esc(j.dup) : '已加入'}</span>`;
+                    const j = await post({ action: know ? 'know' : 'add', id });
+                    pair.forEach(b => { if (b !== add) b.remove(); });
+                    add.outerHTML = `<span class="vc-st">${j.dup && j.status !== 'known' ? '已經有：' + esc(j.dup) : know ? '早就會（已斬）' : '已加入'}</span>`;
                     load();
-                } catch (err) { add.disabled = false; add.textContent = '加入'; alert('加入失敗：' + err.message); }
+                } catch (err) { pair.forEach(b => b.disabled = false); add.textContent = know ? '早就會' : '加入'; alert('失敗：' + err.message); }
                 return;
             }
+            const scr = e.target.closest('[data-screen]');
+            if (scr) { startScreen(scr.dataset.screen); return; }
             const fill = e.target.closest('[data-fill]');
             if (fill) {
                 const level = fill.dataset.fill, n = document.querySelector(`select[data-n="${level}"]`).value;
@@ -562,6 +575,73 @@ if (anTableExists($pdo, 'listening_words')) {
                 } catch (err) { alert('補強失敗：' + err.message); fill.disabled = false; fill.textContent = '補強'; }
             }
         });
+        // ===== 快速篩選：一張一張看這一級還沒碰過的字 =====
+        // 會（1 或 J）：早就會，斬掉算已掌握；不會（2 或 K）：加進單字卡排著學；不確定（3 或 L）：跳過；空白鍵看意思
+        let SC = null;
+        async function startScreen(level) {
+            $('vcList').innerHTML = '<p class="muted">讀取中…</p>';
+            try {
+                const j = await post({ action: 'list', level, status: 'none' });
+                if (!j.items.length) { $('vcList').innerHTML = `<p class="muted">${level} 沒有還沒碰過的字了。</p>`; return; }
+                SC = { level, items: j.items, i: 0, show: false, n: { know: 0, add: 0, skip: 0 }, chain: Promise.resolve(), fails: 0 };
+                drawScreen();
+                $('vcList').scrollIntoView({ behavior: 'smooth', block: 'start' });
+            } catch (err) { $('vcList').innerHTML = `<p class="muted">${esc(err.message)}</p>`; }
+        }
+        function drawScreen() {
+            const w = SC.items[SC.i];
+            const done = `會 ${SC.n.know}・不會 ${SC.n.add}・跳過 ${SC.n.skip}${SC.fails ? `・<span style="color:var(--danger-color)">${SC.fails} 個沒存到</span>` : ''}`;
+            if (!w) {
+                $('vcList').innerHTML = `<div class="vc-scr"><p><b>${SC.level} 篩選完了</b></p><p class="muted">${done}</p><button class="btn" data-scr="close">回到熱力圖</button></div>`;
+                SC.chain.then(load);
+                return;
+            }
+            $('vcList').innerHTML = `<div class="vc-scr">
+                <div class="muted">${SC.level} 快速篩選・${SC.i + 1} / ${SC.items.length}・${done}</div>
+                <div class="vc-scr-w">${esc(w.word)}</div>
+                <div class="vc-scr-m">${SC.show ? `${w.reading ? `<span class="r">${esc(w.reading)}</span> ` : ''}${esc(w.gloss)}` : '<span class="muted">空白鍵或點這裡看意思</span>'}</div>
+                <div class="vc-scr-b">
+                    <button class="btn vc-b1" data-scr="know">會（1）</button>
+                    <button class="btn vc-b2" data-scr="add">不會（2）</button>
+                    <button class="btn" data-scr="skip">不確定（3）</button>
+                </div>
+                <div class="muted" style="font-size:0.75rem">會：斬掉、算已掌握，不會出現在刷單字。不會：加進單字卡，刷單字時當新字出現。按錯可以到單字管理改（已斬的可以還原）。</div>
+                <div><button class="btn" data-scr="close" style="margin-top:6px">結束篩選</button></div>
+            </div>`;
+        }
+        function answer(kind) {
+            if (!SC || !SC.items[SC.i]) return;
+            const w = SC.items[SC.i];
+            SC.n[kind]++;
+            if (kind !== 'skip') {
+                SC.chain = SC.chain.then(async () => {
+                    for (let t = 0; t < 3; t++) {
+                        try { await post({ action: kind === 'know' ? 'know' : 'add', id: w.id }); return; }
+                        catch (e) { if (t === 2) SC.fails++; else await new Promise(r => setTimeout(r, 800)); }
+                    }
+                });
+            }
+            SC.i++; SC.show = false;
+            drawScreen();
+        }
+        $('vcList').addEventListener('click', e => {
+            const b = e.target.closest('[data-scr]');
+            if (b) {
+                if (b.dataset.scr === 'close') { const s = SC; SC = null; $('vcList').innerHTML = ''; (s ? s.chain : Promise.resolve()).then(load); }
+                else answer(b.dataset.scr);
+                return;
+            }
+            if (SC && e.target.closest('.vc-scr-m')) { SC.show = true; drawScreen(); }
+        });
+        document.addEventListener('keydown', e => {
+            if (!SC || !SC.items[SC.i] || e.target.closest('input, select, textarea')) return;
+            const k = e.key.toLowerCase();
+            if (k === '1' || k === 'j') answer('know');
+            else if (k === '2' || k === 'k') answer('add');
+            else if (k === '3' || k === 'l') answer('skip');
+            else if (k === ' ') { e.preventDefault(); SC.show = true; drawScreen(); }
+        });
+
         load();
     })();
     </script>
