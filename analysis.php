@@ -492,6 +492,7 @@ if (anTableExists($pdo, 'listening_words')) {
         .vc-scr-w { font-size: 2.4rem; font-weight: 800; }
         .vc-scr-m { min-height: 1.6em; cursor: pointer; }
         .vc-scr-m .r { color: var(--primary-color); }
+        .vc-scr-m .zh { font-size: 1.25rem; font-weight: 700; }
         .vc-scr-b { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
         .vc-scr-b .btn { min-width: 110px; padding: 12px 14px; font-size: 1rem; }
         .vc-b1 { border-color: #36b37e; color: #36b37e; } .vc-b2 { border-color: #ff8f73; color: #ff8f73; }
@@ -540,9 +541,20 @@ if (anTableExists($pdo, 'listening_words')) {
             try {
                 const j = await post({ action: 'list', level, status });
                 $('vcList').innerHTML = `<p class="muted" style="margin:12px 0 0">${level}・${ST[status]}：${j.items.length} 個${j.items.length >= 1000 ? '（只列前 1000 個）' : ''}</p>
-                    <div class="vc-words">${j.items.map(w => `<span class="vc-w"><b>${esc(w.word)}</b>${w.reading ? `<span class="r">${esc(w.reading)}</span>` : ''}<span class="g" title="${esc(w.gloss)}">${esc(w.gloss)}</span>${
+                    <div class="vc-words">${j.items.map(w => `<span class="vc-w"><b>${esc(w.word)}</b>${w.reading ? `<span class="r">${esc(w.reading)}</span>` : ''}<span class="g" data-zh="${w.zh ? '' : w.id}" title="${esc(w.gloss)}">${esc(w.zh || w.gloss)}</span>${
                         w.status === 'none' ? `<button class="vc-add" data-add="${w.id}">加入</button><button class="vc-add vc-know" data-know="${w.id}">早就會</button>` : (w.card_word && w.card_word !== w.word ? `<span class="vc-st">卡片：${esc(w.card_word)}</span>` : '')}</span>`).join('') || '<span class="muted">沒有。</span>'}</div>`;
+                listZh(j.items.filter(w => !w.zh).slice(0, 200).map(w => w.id), sel);
             } catch (err) { $('vcList').innerHTML = `<p class="muted">${esc(err.message)}</p>`; }
+        }
+        // 清單裡沒有中文的字，一批 40 個請 AI 翻（只翻前 200 個；換清單就停）
+        let zhOff = false;
+        async function listZh(ids, mySel) {
+            for (let k = 0; k < ids.length && !zhOff && sel === mySel; k += 40) {
+                try {
+                    const j = await post({ action: 'zh', ids: ids.slice(k, k + 40).join(',') });
+                    Object.entries(j.zh).forEach(([id, zh]) => { const g = document.querySelector(`.vc-w .g[data-zh="${id}"]`); if (g) { g.textContent = zh; g.dataset.zh = ''; } });
+                } catch (err) { if (/migrations/.test(err.message)) zhOff = true; return; }
+            }
         }
         $('vcCard').addEventListener('click', async e => {
             const cell = e.target.closest('.vc-cell');
@@ -583,8 +595,9 @@ if (anTableExists($pdo, 'listening_words')) {
             try {
                 const j = await post({ action: 'list', level, status: 'none' });
                 if (!j.items.length) { $('vcList').innerHTML = `<p class="muted">${level} 沒有還沒碰過的字了。</p>`; return; }
-                SC = { level, items: j.items, i: 0, show: false, n: { know: 0, add: 0, skip: 0 }, chain: Promise.resolve(), fails: 0 };
+                SC = { level, items: j.items, i: 0, show: false, n: { know: 0, add: 0, skip: 0 }, chain: Promise.resolve(), fails: 0, hist: [], zhBusy: false, zhErr: '' };
                 drawScreen();
+                screenZh();
                 $('vcList').scrollIntoView({ behavior: 'smooth', block: 'start' });
             } catch (err) { $('vcList').innerHTML = `<p class="muted">${esc(err.message)}</p>`; }
         }
@@ -592,49 +605,94 @@ if (anTableExists($pdo, 'listening_words')) {
             const w = SC.items[SC.i];
             const done = `會 ${SC.n.know}・不會 ${SC.n.add}・跳過 ${SC.n.skip}${SC.fails ? `・<span style="color:var(--danger-color)">${SC.fails} 個沒存到</span>` : ''}`;
             if (!w) {
-                $('vcList').innerHTML = `<div class="vc-scr"><p><b>${SC.level} 篩選完了</b></p><p class="muted">${done}</p><button class="btn" data-scr="close">回到熱力圖</button></div>`;
+                $('vcList').innerHTML = `<div class="vc-scr"><p><b>${SC.level} 篩選完了</b></p><p class="muted">${done}</p><div class="vc-scr-b"><button class="btn" data-scr="back">上一個（Backspace）</button><button class="btn" data-scr="close">回到熱力圖</button></div></div>`;
                 SC.chain.then(load);
                 return;
             }
             $('vcList').innerHTML = `<div class="vc-scr">
                 <div class="muted">${SC.level} 快速篩選・${SC.i + 1} / ${SC.items.length}・${done}</div>
                 <div class="vc-scr-w">${esc(w.word)}</div>
-                <div class="vc-scr-m">${SC.show ? `${w.reading ? `<span class="r">${esc(w.reading)}</span> ` : ''}${esc(w.gloss)}` : '<span class="muted">空白鍵或點這裡看意思</span>'}</div>
+                <div class="vc-scr-m">${SC.show ? `${w.reading ? `<span class="r">${esc(w.reading)}</span> ` : ''}<span class="zh">${w.zh ? esc(w.zh) : SC.zhErr ? '' : '<span class="muted">翻譯中…</span>'}</span>${w.gloss ? ` <span class="muted">${esc(w.gloss)}</span>` : ''}` : '<span class="muted">空白鍵或點這裡看意思</span>'}</div>
+                ${SC.zhErr && SC.show ? `<div class="muted" style="font-size:0.75rem">${esc(SC.zhErr)}</div>` : ''}
                 <div class="vc-scr-b">
                     <button class="btn vc-b1" data-scr="know">會（1）</button>
                     <button class="btn vc-b2" data-scr="add">不會（2）</button>
                     <button class="btn" data-scr="skip">不確定（3）</button>
                 </div>
-                <div class="muted" style="font-size:0.75rem">會：斬掉、算已掌握，不會出現在刷單字。不會：加進單字卡，刷單字時當新字出現。按錯可以到單字管理改（已斬的可以還原）。</div>
-                <div><button class="btn" data-scr="close" style="margin-top:6px">結束篩選</button></div>
+                <div class="muted" style="font-size:0.75rem">會：斬掉、算已掌握，不會出現在刷單字。不會：加進單字卡，刷單字時當新字出現。按太快按錯了，按「上一個」回去重選。</div>
+                <div class="vc-scr-b" style="margin-top:6px">${SC.hist.length ? '<button class="btn" data-scr="back">上一個（Backspace）</button>' : ''}<button class="btn" data-scr="close">結束篩選</button></div>
             </div>`;
         }
         function answer(kind) {
             if (!SC || !SC.items[SC.i]) return;
             const w = SC.items[SC.i];
             SC.n[kind]++;
+            let p = null;
             if (kind !== 'skip') {
-                SC.chain = SC.chain.then(async () => {
+                // 背景依序存，失敗重試；結果留著給「上一個」還原用
+                p = SC.chain.then(async () => {
                     for (let t = 0; t < 3; t++) {
-                        try { await post({ action: kind === 'know' ? 'know' : 'add', id: w.id }); return; }
+                        try { return await post({ action: kind === 'know' ? 'know' : 'add', id: w.id }); }
+                        catch (e) { if (t === 2) { SC.fails++; return null; } await new Promise(r => setTimeout(r, 800)); }
+                    }
+                });
+                SC.chain = p;
+            }
+            SC.hist.push({ i: SC.i, kind, p });
+            SC.i++; SC.show = false;
+            drawScreen();
+            screenZh();
+        }
+        // 上一個：回到前一個字，剛剛存的那一下還原（新建的卡刪掉、改成斬掉的改回來）
+        function back() {
+            if (!SC || !SC.hist.length) return;
+            const h = SC.hist.pop();
+            SC.i = h.i; SC.n[h.kind]--; SC.show = false;
+            if (h.p) {
+                SC.chain = SC.chain.then(async () => {
+                    const j = await h.p;
+                    if (!j) { SC.fails = Math.max(0, SC.fails - 1); return; }
+                    if (!j.undo) return;
+                    for (let t = 0; t < 3; t++) {
+                        try { await post({ action: 'undo', card_id: j.card_id, how: j.undo }); return; }
                         catch (e) { if (t === 2) SC.fails++; else await new Promise(r => setTimeout(r, 800)); }
                     }
                 });
             }
-            SC.i++; SC.show = false;
             drawScreen();
+        }
+        // 預先翻接下來 30 個字的中文（一次一批 40 個）
+        async function screenZh() {
+            const s = SC;
+            if (!s || s.zhBusy || s.zhErr) return;
+            const ids = s.items.slice(s.i, s.i + 30).filter(w => !w.zh && !w.zhTried).map(w => w.id);
+            if (!ids.length) return;
+            const more = s.items.slice(s.i, s.i + 60).filter(w => !w.zh && !w.zhTried).map(w => w.id).slice(0, 40);
+            s.zhBusy = true;
+            try {
+                const j = await post({ action: 'zh', ids: more.join(',') });
+                s.items.forEach(w => { if (more.includes(w.id)) { w.zhTried = true; if (j.zh[w.id]) w.zh = j.zh[w.id]; } });
+            } catch (err) {
+                if (/migrations/.test(err.message)) s.zhErr = err.message;
+                else s.items.forEach(w => { if (more.includes(w.id)) w.zhTried = true; });
+            }
+            s.zhBusy = false;
+            if (SC === s) { if (s.show) drawScreen(); screenZh(); }
         }
         $('vcList').addEventListener('click', e => {
             const b = e.target.closest('[data-scr]');
             if (b) {
                 if (b.dataset.scr === 'close') { const s = SC; SC = null; $('vcList').innerHTML = ''; (s ? s.chain : Promise.resolve()).then(load); }
+                else if (b.dataset.scr === 'back') back();
                 else answer(b.dataset.scr);
                 return;
             }
             if (SC && e.target.closest('.vc-scr-m')) { SC.show = true; drawScreen(); }
         });
         document.addEventListener('keydown', e => {
-            if (!SC || !SC.items[SC.i] || e.target.closest('input, select, textarea')) return;
+            if (!SC || e.target.closest('input, select, textarea')) return;
+            if (e.key === 'Backspace') { e.preventDefault(); back(); return; }
+            if (!SC.items[SC.i]) return;
             const k = e.key.toLowerCase();
             if (k === '1' || k === 'j') answer('know');
             else if (k === '2' || k === 'k') answer('add');

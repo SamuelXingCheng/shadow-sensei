@@ -4,6 +4,8 @@
 //   summary：每一級各狀態字數（熱力圖）
 //   list：某一級某個狀態的字
 //   add：把一個標準單字加進單字卡；know：早就會（加進去直接斬掉，算已掌握）
+//   undo：快速篩選按「上一個」，還原剛剛那一下
+//   zh：標準單字的中文翻譯（沒有的請 AI 翻）
 //   fill：補強，請 AI 從某一級還沒碰過的字挑常用的加進單字卡
 require_once 'db.php';
 require_once 'vocab_ref_lib.php';
@@ -17,7 +19,7 @@ try {
     vrImport($pdo);
     $action = $_POST['action'] ?? 'summary';
     $level = (string)($_POST['level'] ?? '');
-    if (!in_array($action, ['summary', 'add', 'know'], true) && !in_array($level, VR_LEVELS[$lang] ?? [], true)) throw new Exception('級數不對');
+    if (!in_array($action, ['summary', 'add', 'know', 'undo', 'zh'], true) && !in_array($level, VR_LEVELS[$lang] ?? [], true)) throw new Exception('級數不對');
     $out = ['success' => true];
     if ($action === 'summary') {
         $out += vrCoverage($pdo, $uid, $lang) + ['status' => VR_STATUS];
@@ -28,7 +30,11 @@ try {
     } elseif ($action === 'add' || $action === 'know') {
         // know：早就會，直接當斬掉的字放進單字卡
         $r = vrAddOne($pdo, $uid, $lang, (int)($_POST['id'] ?? 0), $action === 'know');
-        $out += ['dup' => $r['dup'], 'status' => $r['status']];
+        $out += ['dup' => $r['dup'], 'status' => $r['status'], 'card_id' => $r['id'], 'undo' => $r['undo']];
+    } elseif ($action === 'undo') {
+        vrUndo($pdo, $uid, $lang, (int)($_POST['card_id'] ?? 0), (string)($_POST['how'] ?? ''));
+    } elseif ($action === 'zh') {
+        $out['zh'] = (object)vrZhFetch($pdo, $config, $lang, explode(',', (string)($_POST['ids'] ?? '')));
     } elseif ($action === 'fill') {
         $out += vrFill($pdo, $config, $uid, $lang, $level, (int)($_POST['n'] ?? 20));
     } else {

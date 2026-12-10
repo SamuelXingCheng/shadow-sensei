@@ -895,6 +895,41 @@ PROMPT;
     }
 
     /**
+     * 單字覆蓋度：標準單字表的字翻成繁體中文（表裡只有英文意思或詞性）
+     * $words: [id => ['word','reading','gloss']]，回傳 [id => 中文意思]
+     */
+    public function translateRefVocab(array $words) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $L = $this->libLang();
+        $lines = [];
+        foreach ($words as $id => $c) {
+            $extra = array_filter([$c['reading'] ?? '', $c['gloss'] ?? '']);
+            $lines[] = "{$id}: {$c['word']}" . ($extra ? '（' . implode('／', $extra) . '）' : '');
+        }
+        $text = implode("\n", $lines);
+        $hint = $L['en'] ? '括號裡是詞性，照那個詞性翻' : '括號裡是讀音和英文意思，照那個意思翻';
+        $prompt = <<<PROMPT
+你是{$L['name']}老師，學生母語是繁體中文（台灣）。把下面每個單字翻成繁體中文意思，給背單字用。
+{$hint}。最常用的意思放前面，有兩三個常用意思用「、」隔開，整個 16 字以內；動詞照中文動詞翻，不用加詞性。不要用表情符號，不要用簡體字。
+
+【單字】(編號: 單字（補充）)
+{$text}
+
+只回傳 JSON：
+{"items": [{"id": 編號, "zh": "中文意思"}]}
+每個編號都要有。
+PROMPT;
+        $res = $this->callGeminiApi($prompt);
+        $out = [];
+        foreach (($res['items'] ?? []) as $row) {
+            $id = (int)($row['id'] ?? 0);
+            $zh = mb_substr(trim(strip_tags((string)($row['zh'] ?? ''))), 0, 255);
+            if (isset($words[$id]) && $zh !== '') $out[$id] = $zh;
+        }
+        return $out;
+    }
+
+    /**
      * 弱點分析：幫課本句型標程度級數（日文 N5–N1，英文 A1–C2）
      * $patterns: [句型id => "句型（意思）"]，回傳 [句型id => 級數]
      */
