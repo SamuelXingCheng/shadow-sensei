@@ -51,7 +51,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $pdo->prepare("UPDATE vocab_cards SET next_review_time = NULL, interval_days = 0, repetitions = 0, ease_factor = 2.5, lapses = 0, introduced_at = NULL WHERE id = ?")->execute([$id]);
         } elseif ($action === 'delete') {
             // 只有自己加的、延伸加的可以刪；其他來源的刪了下次整理又會出現，要不想練請用斬掉
-            if (!in_array($card['source'], ['manual', 'extend'], true)) throw new Exception('這個字是從課本或練習來的，刪掉下次又會出現；不想再練請按「斬掉」。');
+            if (!in_array($card['source'], ['manual', 'extend', 'ref'], true)) throw new Exception('這個字是從課本或練習來的，刪掉下次又會出現；不想再練請按「斬掉」。');
             $pdo->prepare("DELETE FROM vocab_cards WHERE id = ?")->execute([$id]);
         } elseif ($action === 'ext') {
             $items = vlExtFetch($pdo, $config, $uid, $lang, [$id]);
@@ -327,7 +327,7 @@ $statusText = function ($r) use ($h) {
             const j = await post({ action: 'logs', id });
             const c = j.card, ds = tr.dataset;
             const logs = j.logs.length ? j.logs.map(l => `<div>${esc(l.created_at.slice(0, 16))}　<b class="sc${l.score}">${SCORE[l.score]}</b>　<span class="muted">${STAGE[l.stage] || ''}${+l.is_relearn ? '・同一輪再出' : ''}</span></div>`).join('') : '<div class="muted">還沒有作答紀錄。</div>';
-            const canDel = ds.source === 'manual' || ds.source === 'extend';
+            const canDel = ['manual', 'extend', 'ref'].includes(ds.source);
             d.innerHTML = `<td colspan="7"><div class="dgrid">
                 <div>
                     <label>讀音</label><input type="text" id="eR" value="${esc(ds.reading)}">

@@ -858,6 +858,43 @@ PROMPT;
     }
 
     /**
+     * 單字覆蓋度補強：從標準單字表某一級還沒碰過的字裡，挑最常用、最值得先背的 $n 個，附繁體中文意思。
+     * $cands: [id => ['word','reading','gloss'(英文意思或詞性)]]，回傳 [id => 中文意思]（照重要程度排）
+     */
+    public function pickUsefulVocab(array $cands, $n, $level) {
+        if (empty($this->apiKey)) throw new Exception("系統錯誤：找不到 Gemini API Key。");
+        $L = $this->libLang();
+        $lines = [];
+        foreach ($cands as $id => $c) {
+            $extra = array_filter([$c['reading'] ?? '', $c['gloss'] ?? '']);
+            $lines[] = "{$id}: {$c['word']}" . ($extra ? '（' . implode('／', $extra) . '）' : '');
+        }
+        $text = implode("\n", $lines);
+        $n = (int)$n;
+        $who = $L['en'] ? '母語中文、在日本讀研究所、研究報告用英文的台灣學生' : '母語中文、看得懂漢字、準備 JLPT 的台灣大學生（在日本讀書）';
+        $prompt = <<<PROMPT
+你是{$L['name']}老師。學生是{$who}。下面是 {$level} 程度的單字，學生還沒學過。
+請從中挑出最常用、最值得先背的 {$n} 個（日常生活、學校、工作、考試最常碰到的優先；太書面、罕用、過時或寫法很少見的不要挑），照重要程度排序。
+每個附上繁體中文意思（10 字以內，照最常用的意思）。不要用表情符號。
+
+【單字】(編號: 單字（讀音／英文意思或詞性）)
+{$text}
+
+只回傳 JSON：
+{"items": [{"id": 編號, "meaning": "中文意思"}]}
+items 剛好 {$n} 筆，編號一定要是上面列的。
+PROMPT;
+        $res = $this->callGeminiApi($prompt);
+        $out = [];
+        foreach (($res['items'] ?? []) as $row) {
+            $id = (int)($row['id'] ?? 0);
+            if (!isset($cands[$id]) || isset($out[$id])) continue;
+            $out[$id] = mb_substr(trim(strip_tags((string)($row['meaning'] ?? ''))), 0, 255);
+        }
+        return $out;
+    }
+
+    /**
      * 弱點分析：幫課本句型標程度級數（日文 N5–N1，英文 A1–C2）
      * $patterns: [句型id => "句型（意思）"]，回傳 [句型id => 級數]
      */
