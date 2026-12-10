@@ -45,7 +45,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             echo json_encode(['success' => true, 'server_ms' => $ms()], JSON_UNESCAPED_UNICODE);
         } elseif ($action === 'more') {
             $scope = (string)($_POST['scope'] ?? 'all');
-            if (!in_array($scope, ['all', 'weak'], true) && !preg_match('/^L\d+$/', $scope)) $scope = 'all';
+            if (!vlScopeOk($pdo, $uid, $lang, $scope)) $scope = 'all';
             $rows = vlExtra($pdo, $uid, $lang, $scope, explode(',', (string)($_POST['exclude'] ?? '')), 20);
             $built = vlBuildCards($pdo, $lang, $rows);
             echo json_encode(['success' => true, 'server_ms' => $ms(), 'cards' => $built], JSON_UNESCAPED_UNICODE);
@@ -97,7 +97,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 $ready = vlReady($pdo);
 $scope = (string)($_GET['scope'] ?? 'all');
-if (!in_array($scope, ['all', 'weak'], true) && !preg_match('/^L\d+$/', $scope)) $scope = 'all';
+if (!$ready || !vlScopeOk($pdo, $uid, $lang, $scope)) $scope = 'all';
+$vlDomainList = $ready ? vlDomains($pdo, $uid, $lang) : [];
 $newLimit = (int)($_GET['n'] ?? 20);
 if (!in_array($newLimit, [0, 10, 20, 30, 50], true)) $newLimit = 20;
 
@@ -198,6 +199,9 @@ $isJa = $lang === 'ja';
         <select name="scope" onchange="this.form.submit()">
             <option value="all" <?= $scope === 'all' ? 'selected' : '' ?>>全部（不熟的優先）</option>
             <option value="weak" <?= $scope === 'weak' ? 'selected' : '' ?>>只刷不熟的單字</option>
+            <?php if ($vlDomainList): ?><optgroup label="錄音／文件的領域">
+                <?php foreach ($vlDomainList as $d => $n): ?><option value="<?= $h('D:' . $d) ?>" <?= $scope === 'D:' . $d ? 'selected' : '' ?>><?= $h($d) ?>（<?= (int)$n ?> 字）</option><?php endforeach; ?>
+            </optgroup><?php endif; ?>
             <?php $book = null; foreach ($lessons as $l): if ($l['book'] !== $book): if ($book !== null) echo '</optgroup>'; $book = $l['book']; ?><optgroup label="<?= $h($book !== '' ? $book : '未指定課本') ?>"><?php endif; ?>
                 <option value="L<?= (int)$l['id'] ?>" <?= $scope === 'L' . $l['id'] ? 'selected' : '' ?>><?= $h($l['title']) ?>（<?= (int)$l['n'] ?> 字）</option>
             <?php endforeach; if ($book !== null) echo '</optgroup>'; ?>

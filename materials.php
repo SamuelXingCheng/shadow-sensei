@@ -14,6 +14,8 @@ $h = fn($s) => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
 $uid = (int)CURRENT_USER_ID;
 $lang = CURRENT_LANG;
 $ready = mtReady($pdo);
+$hasDomain = $ready && mtHasDomain($pdo);
+$dsel = $hasDomain ? 'm.domain' : 'NULL AS domain';
 $fmtTime = fn($s) => sprintf('%d:%02d', intdiv((int)$s, 60), (int)$s % 60);
 
 // 每塊上傳多大：看主機的上傳限制，留一點空間
@@ -65,6 +67,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($action === 'create') {
             $title = trim(mb_substr((string)($_POST['title'] ?? ''), 0, 150));
             $field = trim(mb_substr((string)($_POST['field'] ?? ''), 0, 150));
+            $domain = mtCleanDomain($_POST['domain'] ?? '');
             $fileName = (string)($_POST['file_name'] ?? '');
             $text = (string)($_POST['text'] ?? '');
             $segs = null;
@@ -96,6 +99,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $segs ? json_encode($segs, JSON_UNESCAPED_UNICODE) : null, $segs ? 'extracting' : 'uploading']);
             $out['id'] = (int)$pdo->lastInsertId();
             $out['status'] = $segs ? 'extracting' : 'uploading';
+            if ($hasDomain && $domain !== '') $pdo->prepare("UPDATE materials SET domain = ? WHERE id = ?")->execute([$domain, $out['id']]);
         }
 
         // 分塊上傳原始檔（主機單次上傳有大小限制）
@@ -205,6 +209,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $out['status'] = 'extracting';
         }
 
+        // 改這份的領域：已經加進句庫的句子搬到新領域的課
+        elseif ($action === 'set_domain') {
+            if (!$hasDomain) throw new Exception('請先在 phpMyAdmin 執行 migrations/2026-12-10_add_material_domain.sql。');
+            $m = mtGet($pdo, $_POST['id'] ?? 0, $uid);
+            $m['domain'] = mtCleanDomain($_POST['domain'] ?? '');
+            $pdo->prepare("UPDATE materials SET domain = ? WHERE id = ?")->execute([$m['domain'] !== '' ? $m['domain'] : null, $m['id']]);
+            mtMoveMaterialSentences($pdo, $lang, $m);
+        }
+
         elseif ($action === 'delete') {
             $m = mtGet($pdo, $_POST['id'] ?? 0, $uid);
             if ($m['gemini_file']) { try { (new AiService($config))->geminiDeleteFile($m['gemini_file']); } catch (Exception $e) {} }
@@ -220,7 +233,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         // 學過的句型：這一句加進句庫
         elseif ($action === 'hit_save') {
-            $st = $pdo->prepare("SELECT h.*, p.pattern, p.meaning, p.explain_text, m.title, m.kind FROM material_pattern_hits h JOIN material_patterns p ON p.id = h.pattern_id JOIN materials m ON m.id = h.material_id WHERE h.id = ? AND p.user_id = ?");
+            $st = $pdo->prepare("SELECT h.*, p.pattern, p.meaning, p.explain_text, m.title, m.kind, m.user_id, {$dsel} FROM material_pattern_hits h JOIN material_patterns p ON p.id = h.pattern_id JOIN materials m ON m.id = h.material_id WHERE h.id = ? AND p.user_id = ?");
             $st->execute([(int)($_POST['hit_id'] ?? 0), $uid]);
             $hit = $st->fetch(PDO::FETCH_ASSOC);
             if (!$hit) throw new Exception('找不到這一句。');
@@ -233,7 +246,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $st->execute([(int)($_POST['pattern_id'] ?? 0), $uid]);
             $pat = $st->fetch(PDO::FETCH_ASSOC);
             if (!$pat) throw new Exception('找不到這個句型。');
-            $st = $pdo->prepare("SELECT h.*, m.title, m.kind FROM material_pattern_hits h JOIN materials m ON m.id = h.material_id WHERE h.pattern_id = ? ORDER BY h.id");
+            $st = $pdo->prepare("SELECT h.*, m.title, m.kind, m.user_id, {$dsel} FROM material_pattern_hits h JOIN materials m ON m.id = h.material_id WHERE h.pattern_id = ? ORDER BY h.id");
             $st->execute([$pat['id']]);
             $n = 0;
             foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $hit) { mtSaveHit($pdo, $lang, $hit, $pat, $hit); $n++; }
@@ -264,6 +277,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 // ===== 頁面資料 =====
 $detail = null; $list = []; $watch = []; $studying = [];
+$domains = $ready ? mtDomains($pdo, $uid, $lang) : [];
+$domainFilter = mtCleanDomain($_GET['domain'] ?? '');
+if (!isset($domains[$domainFilter])) $domainFilter = '';
 $needRematch = false;
 if ($ready) {
     try { mtMoveOldLesson($pdo, $lang, $uid); } catch (Exception $e) {}
@@ -277,10 +293,10 @@ if ($ready) {
         $st->execute($params);
         return $st->fetchAll(PDO::FETCH_ASSOC);
     };
-    $hitsOf = function (array $patIds, $materialId = null) use ($pdo) {
+    $hitsOf = function (array $patIds, $materialId = null) use ($pdo, $dsel) {
         if (!$patIds) return [];
         $in = implode(',', array_map('intval', $patIds));
-        $sql = "SELECT h.*, m.title FROM material_pattern_hits h JOIN materials m ON m.id = h.material_id WHERE h.pattern_id IN ({$in})" . ($materialId ? ' AND h.material_id = ' . (int)$materialId : '') . " ORDER BY h.id DESC";
+        $sql = "SELECT h.*, m.title, {$dsel} FROM material_pattern_hits h JOIN materials m ON m.id = h.material_id WHERE h.pattern_id IN ({$in})" . ($materialId ? ' AND h.material_id = ' . (int)$materialId : '') . " ORDER BY h.id DESC";
         $out = [];
         foreach ($pdo->query($sql)->fetchAll(PDO::FETCH_ASSOC) as $r) $out[(int)$r['pattern_id']][] = $r;
         return $out;
@@ -302,16 +318,18 @@ if ($ready) {
             if ($p['lesson_pattern'] !== null) $detail['learned'][] = $p; else $detail['unlearned'][] = $p;
         }
     } else {
-        $st = $pdo->prepare("SELECT m.id, m.title, m.kind, m.field, m.status, m.error, m.duration_sec, m.progress_sec, m.created_at,
+        $st = $pdo->prepare("SELECT m.id, m.title, {$dsel}, m.kind, m.field, m.status, m.error, m.duration_sec, m.progress_sec, m.created_at,
                 (SELECT COUNT(*) FROM material_words w WHERE w.material_id = m.id) AS words,
                 (SELECT COUNT(DISTINCT h.pattern_id) FROM material_pattern_hits h WHERE h.material_id = m.id) AS pats
-            FROM materials m WHERE m.user_id = ? AND m.target_lang = ? ORDER BY m.id DESC LIMIT 100");
+            FROM materials m WHERE m.user_id = ? AND m.target_lang = ? ORDER BY " . ($hasDomain ? "m.domain IS NULL, m.domain, " : '') . "m.id DESC LIMIT 200");
         $st->execute([$uid, $lang]);
         $list = $st->fetchAll(PDO::FETCH_ASSOC);
         $all = $patRows("AND (p.lesson_grammar_id IS NULL OR NOT EXISTS (SELECT 1 FROM lesson_grammar g2 WHERE g2.id = p.lesson_grammar_id)) ORDER BY hits DESC, p.id DESC", [$uid, $lang]);
         $hits = $hitsOf(array_column($all, 'id'));
         foreach ($all as $p) {
             $p['examples'] = $hits[(int)$p['id']] ?? [];
+            $p['domains'] = array_values(array_unique(array_filter(array_map(fn($e) => (string)$e['domain'], $p['examples']))));
+            if ($domainFilter !== '' && !in_array($domainFilter, $p['domains'], true)) continue;
             if ($p['status'] === 'study') $studying[] = $p; else $watch[] = $p;
         }
     }
@@ -341,6 +359,7 @@ $patCard = function (array $p, $mode) use ($h) {
                 <span class="tag ok">學過：<?= $h($p['lesson_title'] ? $p['lesson_title'] . '・' : '') ?><?= $h($p['lesson_pattern']) ?></span>
             <?php else: ?>
                 <span class="tag">出現 <?= $hits ?> 次<?= (int)$p['mats'] > 1 ? '（' . (int)$p['mats'] . ' 份）' : '' ?></span>
+                <?php foreach ($p['domains'] ?? [] as $d): ?><span class="tag"><?= $h($d) ?></span><?php endforeach; ?>
                 <?php if ($p['status'] === 'study'): ?><span class="tag ok">已開始學</span>
                 <?php elseif ($hot): ?><span class="tag warn">常出現，建議開始學</span><?php endif; ?>
             <?php endif; ?>
@@ -449,6 +468,14 @@ $patCard = function (array $p, $mode) use ($h) {
         </div>
         <button class="btn sm btn-danger" onclick="delMaterial(<?= (int)$detail['id'] ?>)">刪除這份</button>
     </div>
+    <?php if ($hasDomain): ?>
+        <div class="row" style="margin:-6px 0 14px">
+            <span class="muted">領域</span>
+            <input type="text" id="domainEdit" list="domainList" value="<?= $h($detail['domain']) ?>" placeholder="例如：安全分析用語" style="width:220px">
+            <button class="btn sm" onclick="setDomain(<?= (int)$detail['id'] ?>)">儲存</button>
+            <span class="muted" id="domainNote"></span>
+        </div>
+    <?php endif; ?>
 
     <?php if ($detail['status'] !== 'done'): ?>
         <div class="card" id="runCard">
@@ -465,7 +492,7 @@ $patCard = function (array $p, $mode) use ($h) {
         <div class="card">
             <h2>專業單字（<?= count($detail['words']) ?>）</h2>
             <div class="section-note">已經加進刷單字（智能複習的「單字」），來源標「錄音／文件」，例句就是這份裡的原句。不想刷的按「移除」。</div>
-            <?php if ($detail['words']): ?><a class="btn sm" href="vocab.php?scope=weak">去刷單字</a><?php endif; ?>
+            <?php if ($detail['words']): ?><a class="btn sm" href="vocab.php?<?= $h(http_build_query(['scope' => !empty($detail['domain']) ? 'D:' . $detail['domain'] : 'weak'])) ?>">去刷<?= !empty($detail['domain']) ? '「' . $h($detail['domain']) . '」的' : '' ?>單字</a><?php endif; ?>
             <?php foreach ($detail['words'] as $w): ?>
                 <div class="word" id="w<?= (int)$w['id'] ?>">
                     <div><span class="w"><?= $h($w['word']) ?></span><span class="r"><?= $h($w['reading']) ?></span> <span><?= $h($w['meaning']) ?></span>
@@ -479,7 +506,7 @@ $patCard = function (array $p, $mode) use ($h) {
 
         <div class="card">
             <h2>學過的句型（<?= count($detail['learned']) ?>）</h2>
-            <div class="section-note">課本學過的句型在這個場合實際怎麼用。想多練的例句按「加進句庫練習」，會加進句庫裡這份自己的一課（課名「錄音：名稱」），之後口說、輸出模式會出到（有練習用短句的加短句）。</div>
+            <div class="section-note">課本學過的句型在這個場合實際怎麼用。想多練的例句按「加進句庫練習」，會加進句庫裡這個領域的課（例如「領域：安全分析用語」），之後口說、輸出模式會出到（有練習用短句的加短句）。</div>
             <?php foreach ($detail['learned'] as $p) echo $patCard($p, 'learned'); ?>
             <?php if (!$detail['learned']): ?><div class="muted">這份裡沒有對到課本學過的句型。</div><?php endif; ?>
         </div>
@@ -520,6 +547,7 @@ $patCard = function (array $p, $mode) use ($h) {
 
 <?php else: ?>
     <h1>錄音／文件</h1>
+    <?php if (!$hasDomain): ?><div class="card muted">要依領域分（例如教會用語、安全分析用語），請先在 phpMyAdmin 執行 <code>migrations/2026-12-10_add_material_domain.sql</code>。</div><?php endif; ?>
     <div class="sub">匯入開會或特定場合的錄音、文件，AI 會轉成逐字稿，擷取專業單字（自動加進刷單字）和句型：學過的句型看實際怎麼用，沒學過的只放待學清單，不會一直刷。</div>
 
     <div class="card">
@@ -535,7 +563,11 @@ $patCard = function (array $p, $mode) use ($h) {
         </div>
         <label class="f">名稱（可不填）</label>
         <input type="text" id="titleIn" placeholder="例如：研究室會議 12/10">
-        <label class="f">場合或領域（建議填，AI 會比較準）</label>
+        <?php if ($hasDomain): ?>
+            <label class="f">領域（同一個領域的單字可以一起刷，加進句庫的句子放同一課；可以選以前用過的）</label>
+            <input type="text" id="domainIn" list="domainList" placeholder="例如：教會用語、安全分析用語" value="<?= $h($domainFilter ?: (array_key_first($domains) ?? '')) ?>">
+        <?php endif; ?>
+        <label class="f">場合說明（建議填，AI 會比較準）</label>
         <input type="text" id="fieldIn" placeholder="例如：資訊工程研究室的每週進度報告">
         <div class="row" style="margin-top:12px"><button class="btn btn-primary" id="goBtn" onclick="startImport()">開始</button><span class="muted" id="goNote"></span></div>
         <div class="bar" id="upBarWrap" style="display:none"><div id="upBar"></div></div>
@@ -547,7 +579,12 @@ $patCard = function (array $p, $mode) use ($h) {
         <div class="card">
             <h2>匯入過的</h2>
             <table class="list">
-                <?php foreach ($list as $m): ?>
+                <?php $lastD = null; foreach ($list as $m): ?>
+                    <?php if ($hasDomain && $m['domain'] !== $lastD): $lastD = $m['domain']; ?>
+                        <tr><td colspan="3" style="padding-top:14px"><strong><?= $h($m['domain'] ?: '未分領域') ?></strong>
+                            <?php if ($m['domain']): ?><a class="btn sm" style="margin-left:8px" href="vocab.php?<?= $h(http_build_query(['scope' => 'D:' . $m['domain']])) ?>">刷這個領域的單字</a>
+                            <a class="btn sm" href="materials.php?<?= $h(http_build_query(['domain' => $m['domain']])) ?>#watch">這個領域的待學句型</a><?php endif; ?></td></tr>
+                    <?php endif; ?>
                     <tr>
                         <td><a href="materials.php?id=<?= (int)$m['id'] ?>"><?= $h($m['title']) ?></a>
                             <div class="muted"><?= $h($kindName[$m['kind']] ?? '') ?><?= $m['duration_sec'] ? '・' . $fmtTime($m['duration_sec']) : '' ?><?= $m['field'] ? '・' . $h($m['field']) : '' ?></div></td>
@@ -563,8 +600,15 @@ $patCard = function (array $p, $mode) use ($h) {
     <?php endif; ?>
 
     <div class="card" id="watch">
-        <h2>待學句型（<?= count($watch) ?>）</h2>
-        <div class="section-note">錄音／文件裡遇到、課本還沒學過的句型。這裡只要看懂，不會出現在任何刷題裡。出現 <?= MT_PROMOTE_HITS ?> 次以上的排在前面並提醒；按「開始學」，它在各份裡的例句就會加進句庫（各自那一份的課），之後進口說複習。</div>
+        <div class="row" style="justify-content:space-between"><h2 style="margin:0">待學句型（<?= count($watch) ?>）</h2>
+            <?php if (count($domains) > 1): ?>
+                <select onchange="location.href='materials.php' + (this.value ? '?domain=' + encodeURIComponent(this.value) : '') + '#watch'">
+                    <option value="">全部領域</option>
+                    <?php foreach ($domains as $d => $n): ?><option value="<?= $h($d) ?>" <?= $d === $domainFilter ? 'selected' : '' ?>><?= $h($d) ?></option><?php endforeach; ?>
+                </select>
+            <?php endif; ?></div>
+        <div style="height:10px"></div>
+        <div class="section-note">錄音／文件裡遇到、課本還沒學過的句型。這裡只要看懂，不會出現在任何刷題裡。出現 <?= MT_PROMOTE_HITS ?> 次以上的排在前面並提醒；按「開始學」，它在各份裡的例句就會加進句庫（放在那一份所屬領域的課，例如「領域：安全分析用語」），之後進口說複習。</div>
         <?php foreach ($watch as $p) echo $patCard($p, 'watch'); ?>
         <?php if (!$watch): ?><div class="muted">目前沒有。</div><?php endif; ?>
     </div>
@@ -577,6 +621,7 @@ $patCard = function (array $p, $mode) use ($h) {
 <?php endif; ?>
 </div>
 
+<datalist id="domainList"><?php foreach ($domains as $d => $n): ?><option value="<?= $h($d) ?>"><?php endforeach; ?></datalist>
 <script>
 const CHUNK = <?= (int)$chunkBytes ?>;
 const NEED_REMATCH = <?= $needRematch ? 'true' : 'false' ?>;
@@ -617,7 +662,7 @@ async function startImport() {
     const btn = document.getElementById('goBtn'), note = document.getElementById('goNote'), err = document.getElementById('goErr');
     err.textContent = '';
     const textMode = document.getElementById('tab-text').style.display !== 'none';
-    const base = { action: 'create', title: document.getElementById('titleIn').value, field: document.getElementById('fieldIn').value };
+    const base = { action: 'create', title: document.getElementById('titleIn').value, field: document.getElementById('fieldIn').value, domain: (document.getElementById('domainIn') || {}).value || '' };
     btn.disabled = true;
     try {
         let id;
@@ -704,6 +749,11 @@ async function delMaterial(id) {
 async function reextract(id) {
     if (!confirm('重新擷取專業單字和句型？')) return;
     try { await post({ action: 'reextract', id, field: document.getElementById('reField').value }); location.href = 'materials.php?id=' + id + '&run=1'; } catch (e) { alert(e.message); }
+}
+async function setDomain(id) {
+    const note = document.getElementById('domainNote');
+    try { await post({ action: 'set_domain', id, domain: document.getElementById('domainEdit').value }); note.textContent = '已儲存，加進句庫的句子也搬到這個領域的課了'; }
+    catch (e) { alert(e.message); }
 }
 function seek(t) {
     const p = document.getElementById('player');
