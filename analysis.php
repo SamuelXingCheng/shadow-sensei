@@ -469,6 +469,12 @@ if (anTableExists($pdo, 'listening_words')) {
         <h2>單字覆蓋度 <small><?= CURRENT_LANG === 'en' ? '對照 CEFR 標準單字表（A1–C2）' : '對照 JLPT 標準單字表（N5–N1）' ?>，看每一級會了多少；點格子看字，補強可以把常用但還沒碰過的字加進單字卡</small></h2>
         <div id="vcBody" class="muted">正在計算…</div>
         <div id="vcList"></div>
+        <div class="vt">
+            <div class="vt-head"><h3>單字趨勢</h3>
+                <div class="vt-range"><?php foreach ([7 => '7 天', 30 => '30 天', 90 => '90 天', 365 => '1 年'] as $d => $t): ?><button class="btn<?= $d === 30 ? ' on' : '' ?>" data-days="<?= $d ?>"><?= $t ?></button><?php endforeach; ?></div>
+            </div>
+            <div id="vtBody" class="muted">正在計算…</div>
+        </div>
     </div>
     <style>
         .vc-table { width: 100%; border-collapse: separate; border-spacing: 3px; font-size: 0.85rem; }
@@ -497,6 +503,25 @@ if (anTableExists($pdo, 'listening_words')) {
         .vc-scr-b .btn { min-width: 110px; padding: 12px 14px; font-size: 1rem; }
         .vc-b1 { border-color: #36b37e; color: #36b37e; } .vc-b2 { border-color: #ff8f73; color: #ff8f73; }
         @media (max-width: 640px) { .vc-table .hide-s { display: none; } }
+        .vc-d { display: block; font-size: 0.68rem; font-weight: 700; }
+        .vc-d.up { color: #36b37e; } .vc-d.down { color: #ff8f73; }
+        .vt { margin-top: 18px; border-top: 1px solid var(--border-color); padding-top: 12px; }
+        .vt-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+        .vt-head h3 { margin: 0; font-size: 1rem; }
+        .vt-range { display: flex; gap: 4px; }
+        .vt-range .btn { padding: 4px 10px; font-size: 0.8rem; }
+        .vt-range .btn.on { border-color: var(--primary-color); color: var(--primary-color); }
+        .vt h4 { margin: 14px 0 4px; font-size: 0.85rem; color: var(--text-muted); font-weight: 600; }
+        .vt-chart { position: relative; }
+        .vt-chart svg { width: 100%; height: auto; display: block; }
+        .vt-tip { position: absolute; top: 4px; pointer-events: none; background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 6px; padding: 6px 8px; font-size: 0.75rem; line-height: 1.5; white-space: nowrap; display: none; }
+        .vt-legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 0.78rem; margin-top: 4px; }
+        .vt-legend i { display: inline-block; width: 14px; height: 3px; vertical-align: middle; margin-right: 4px; border-radius: 2px; }
+        .vt-tbl { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+        .vt-tbl th { font-size: 0.75rem; color: var(--text-muted); font-weight: 600; text-align: right; padding: 4px 6px; border-bottom: 1px solid var(--border-color); }
+        .vt-tbl td { text-align: right; padding: 6px; border-bottom: 1px solid var(--border-color); }
+        .vt-tbl th:first-child, .vt-tbl td:first-child { text-align: left; font-weight: 700; }
+        .vt-tbl .z { color: var(--text-muted); opacity: 0.6; }
     </style>
     <script>
     (() => {
@@ -504,7 +529,7 @@ if (anTableExists($pdo, 'listening_words')) {
         const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
         const COLORS = { mastered: '54,179,126', learning: '255,171,0', card: '76,154,255', none: '255,86,48' };
         const COLS = ['mastered', 'learning', 'card', 'none'];
-        let ST = {}, sel = null;
+        let ST = {}, sel = null, LV = [], TR = null, trDays = 30;
         async function post(data) {
             const fd = new FormData();
             Object.entries(data).forEach(([k, v]) => fd.append(k, v ?? ''));
@@ -516,7 +541,7 @@ if (anTableExists($pdo, 'listening_words')) {
         async function load() {
             try {
                 const j = await post({ action: 'summary' });
-                ST = j.status;
+                ST = j.status; LV = j.levels;
                 const rows = j.levels.map(l => {
                     const cov = pct(l.mastered + l.learning, l.total);
                     const cells = COLS.map(c => {
@@ -532,8 +557,76 @@ if (anTableExists($pdo, 'listening_words')) {
                 $('vcBody').innerHTML = `<table class="vc-table"><tr><th></th><th class="hide-s">全部</th><th>已掌握</th><th>學習中</th><th class="hide-s">單字卡裡還沒學</th><th>還沒碰過</th><th>覆蓋度</th><th>篩選／補強</th></tr>${rows}</table>
                     <p class="muted" style="margin:8px 0 0">覆蓋度＝已掌握＋學習中。已掌握＝刷單字間隔 21 天以上或已斬。你的單字卡共 ${j.cards} 個字，其中約 ${j.outside} 個不在標準表（課本專有的字、錄音／文件的專業單字等）。
                     補強會請 AI 從這一級還沒碰過的字挑最常用的，加進單字卡當新字（照每天新單字上限慢慢出，重複的不加）。標準表來源：<?= CURRENT_LANG === 'en' ? 'CEFR-J Wordlist 1.5（東京外國語大學投野研究室）、Octanove Vocabulary Profile C1/C2' : 'Jonathan Waller 的 JLPT 單字表（tanos.co.uk，非官方推估）' ?>。</p>`;
+                drawDeltas();
             } catch (err) { $('vcBody').innerHTML = `<span class="muted">${esc(err.message)}</span>`; }
         }
+        // ===== 單字趨勢 =====
+        const LCOL = ['#4c9aff', '#36b37e', '#ffab00', '#ff8f73', '#b37feb', '#00b8d9'];
+        async function loadTrend() {
+            try { TR = await post({ action: 'trend', days: trDays }); drawTrend(); drawDeltas(); }
+            catch (err) { $('vtBody').innerHTML = `<span class="muted">${esc(err.message)}</span>`; }
+        }
+        // 熱力圖每格加「比 7 天前」
+        function drawDeltas() {
+            if (!TR || !LV.length) return;
+            document.querySelectorAll('.vc-d').forEach(x => x.remove());
+            LV.forEach(l => COLS.forEach(c => {
+                const w = TR.week_ago[l.level]; if (!w) return;
+                const d = l[c] - w[c]; if (!d) return;
+                const cell = document.querySelector(`.vc-cell[data-lv="${l.level}"][data-st="${c}"]`);
+                if (cell) cell.insertAdjacentHTML('beforeend', `<span class="vc-d ${(c === 'none') === (d < 0) ? 'up' : 'down'}" title="比 7 天前">${d > 0 ? '+' : ''}${d}（7 天）</span>`);
+            }));
+        }
+        const md = d => { const [y, m, dd] = d.split('-'); return `${y !== String(new Date().getFullYear()) ? y + '/' : ''}${+m}/${+dd}`; };
+        function drawTrend() {
+            const t = TR, lvs = Object.keys(t.total), n = t.dates.length;
+            const W = 800, H = 220, L = 36, R = 10, T = 10, B = 24, iw = W - L - R, ih = H - T - B;
+            const mx = Math.max(...lvs.flatMap(l => t.coverage[l])), top = [4, 8, 20, 40, 60, 80, 100].find(v => v >= mx) || 100;
+            const X = i => L + (n === 1 ? iw / 2 : i / (n - 1) * iw), Y = v => T + ih - v / top * ih;
+            let g = '';
+            for (let k = 0; k <= 4; k++) { const v = top * k / 4, y = Y(v); g += `<line x1="${L}" x2="${W - R}" y1="${y}" y2="${y}" stroke="currentColor" stroke-opacity="0.12"/><text x="${L - 6}" y="${y + 4}" font-size="11" text-anchor="end" fill="currentColor" opacity="0.6">${Math.round(v)}%</text>`; }
+            [0, Math.floor((n - 1) / 2), n - 1].forEach(i => g += `<text x="${X(i)}" y="${H - 6}" font-size="11" text-anchor="${i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'}" fill="currentColor" opacity="0.6">${md(t.dates[i])}</text>`);
+            const lines = lvs.map((l, k) => `<polyline fill="none" stroke="${LCOL[k]}" stroke-width="2" stroke-linejoin="round" points="${t.coverage[l].map((v, i) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(' ')}"/>`).join('');
+            // 每天練習量（長條：作答次數；深色：當天第一次學的字）
+            const pm = Math.max(1, ...t.practice.map(p => p.reviews)), PH = 90, bw = Math.max(1, iw / n - (n > 60 ? 0 : 2));
+            const bars = t.practice.map((p, i) => {
+                const x = (n === 1 ? L + iw / 2 : L + i / n * iw), h1 = p.reviews / pm * (PH - 20), h2 = Math.min(h1, p.new / pm * (PH - 20));
+                return `<rect x="${x.toFixed(1)}" y="${(PH - 4 - h1).toFixed(1)}" width="${bw.toFixed(1)}" height="${h1.toFixed(1)}" fill="#4c9aff" opacity="0.45"/><rect x="${x.toFixed(1)}" y="${(PH - 4 - h2).toFixed(1)}" width="${bw.toFixed(1)}" height="${h2.toFixed(1)}" fill="#4c9aff"/>`;
+            }).join('');
+            const sum = t.practice.reduce((a, p) => ({ r: a.r + p.reviews, n: a.n + p.new }), { r: 0, n: 0 });
+            const C = t.changes, f = v => v ? `+${v}` : '<span class="z">0</span>';
+            const rows = lvs.map((l, k) => {
+                const a = t.coverage[l][0], b = t.coverage[l][n - 1], d = Math.round((b - a) * 10) / 10;
+                return `<tr><td><span style="color:${LCOL[k]}">${l}</span></td><td>${f(C[l].added)}</td><td>${f(C[l].started)}</td><td>${f(C[l].mastered)}</td><td>${f(C[l].known)}</td><td>${a}% → <b>${b}%</b> ${d ? `<span class="vc-d ${d > 0 ? 'up' : 'down'}" style="display:inline">${d > 0 ? '+' : ''}${d}</span>` : ''}</td></tr>`;
+            }).join('');
+            $('vtBody').className = '';
+            $('vtBody').innerHTML = `
+                <h4>各級覆蓋度（已掌握＋學習中佔標準表的比例）</h4>
+                <div class="vt-chart" id="vtChart"><svg viewBox="0 0 ${W} ${H}">${g}${lines}<line id="vtCur" y1="${T}" y2="${T + ih}" stroke="currentColor" stroke-opacity="0.4" style="display:none"/><rect x="${L}" y="${T}" width="${iw}" height="${ih}" fill="transparent" id="vtHit"/></svg><div class="vt-tip" id="vtTip"></div></div>
+                <div class="vt-legend">${lvs.map((l, k) => `<span><i style="background:${LCOL[k]}"></i>${l}</span>`).join('')}</div>
+                <h4>這段期間（${md(t.dates[0])}–${md(t.dates[n - 1])}）各級的變化</h4>
+                <table class="vt-tbl"><tr><th>級數</th><th title="新加進單字卡">補充</th><th title="從沒學變成學習中以上">開始學</th><th title="進到已掌握（間隔 21 天以上或斬掉）">進到已掌握</th><th title="斬掉、早就會">斬掉</th><th>覆蓋度</th></tr>${rows}</table>
+                <h4>每天練習量（作答 ${sum.r} 次，第一次學 ${sum.n} 個字）</h4>
+                <svg viewBox="0 0 ${W} ${PH}" style="width:100%;height:auto;display:block">${bars}<line x1="${L}" x2="${W - R}" y1="${PH - 4}" y2="${PH - 4}" stroke="currentColor" stroke-opacity="0.2"/><text x="${L - 6}" y="16" font-size="11" text-anchor="end" fill="currentColor" opacity="0.6">${pm}</text></svg>
+                <p class="muted" style="margin:6px 0 0;font-size:0.75rem">淺色＝當天作答次數（同一輪再出不算），深色＝當天第一次學的字。過去的狀態是照作答紀錄和評分規則回推的${t.first_log ? `，最早的作答紀錄是 ${md(t.first_log.slice(0, 10))}，在那之前只看得到什麼時候加進單字卡` : '，目前還沒有作答紀錄'}；在單字管理重設、解封這類沒有紀錄的動作會有一點誤差。</p>`;
+            const hit = $('vtHit'), cur = $('vtCur'), tip = $('vtTip'), box = $('vtChart');
+            const move = e => {
+                const r = hit.getBoundingClientRect(), x = (e.touches ? e.touches[0].clientX : e.clientX) - r.left;
+                const i = Math.max(0, Math.min(n - 1, Math.round(x / r.width * (n - 1))));
+                cur.setAttribute('x1', X(i)); cur.setAttribute('x2', X(i)); cur.style.display = '';
+                tip.innerHTML = `<b>${t.dates[i]}</b><br>` + lvs.map((l, k) => `<span style="color:${LCOL[k]}">${l}</span> ${t.coverage[l][i]}%`).join('<br>') + `<br><span class="muted">作答 ${t.practice[i].reviews}・新學 ${t.practice[i].new}</span>`;
+                tip.style.display = 'block';
+                const bx = box.getBoundingClientRect(), px = r.left - bx.left + x;
+                tip.style.left = (px > bx.width / 2 ? px - tip.offsetWidth - 10 : px + 10) + 'px';
+            };
+            hit.addEventListener('mousemove', move); hit.addEventListener('touchmove', move, { passive: true });
+            hit.addEventListener('mouseleave', () => { cur.style.display = 'none'; tip.style.display = 'none'; });
+        }
+        document.querySelector('.vt-range').addEventListener('click', e => {
+            const b = e.target.closest('[data-days]'); if (!b) return;
+            document.querySelectorAll('.vt-range .btn').forEach(x => x.classList.toggle('on', x === b));
+            trDays = +b.dataset.days; $('vtBody').classList.add('muted'); loadTrend();
+        });
         async function showList(level, status) {
             sel = { level, status };
             document.querySelectorAll('.vc-cell').forEach(c => c.classList.toggle('on', c.dataset.lv === level && c.dataset.st === status));
@@ -700,7 +793,7 @@ if (anTableExists($pdo, 'listening_words')) {
             else if (k === ' ') { e.preventDefault(); SC.show = true; drawScreen(); }
         });
 
-        load();
+        load().then(loadTrend);
     })();
     </script>
 
