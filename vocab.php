@@ -5,6 +5,7 @@
 // 不熟的單字（複習時標的、聽解點的、一段話想講但不會的、刷單字按困難的）優先出現；沒有例句的當場請 AI 造一句。
 require_once 'db.php';
 require_once 'vocab_lib.php';
+require_once 'vocab_ref_lib.php';
 // 查慢用（?debug=1）：從請求開始到這裡是登入、連資料庫的時間
 $T0 = $_SERVER['REQUEST_TIME_FLOAT'] ?? microtime(true);
 $TIMES = ['登入與連線' => round((microtime(true) - $T0) * 1000)];
@@ -228,6 +229,7 @@ $isJa = $lang === 'ja';
 <?php if (!$ready): ?>
     <div class="notice">刷單字需要新的資料表。請先在 phpMyAdmin 執行 <b>migrations/2026-12-07_add_vocab_cards.sql</b>，再重新整理這頁。</div>
 <?php else: ?>
+    <?php if (vrReady($pdo)): $vcWrapClass = 'vc-box'; $vcActions = false; include 'vocab_cov_panel.php'; endif; ?>
     <form class="bar" method="get" id="scopeForm">
         <span class="sp"></span>
         <select name="scope" onchange="this.form.submit()">
@@ -281,6 +283,29 @@ $isJa = $lang === 'ja';
 <?php if ($ready): ?>
 <script src="study_idle.js?v=<?= @filemtime(__DIR__ . '/study_idle.js') ?>"></script>
 <script src="vocab_ext.js?v=<?= @filemtime(__DIR__ . '/vocab_ext.js') ?>"></script>
+<script>
+// 上面是覆蓋度和趨勢圖；一進來直接捲到刷單字的地方（圖晚一點才畫好，畫好時還沒自己捲動過就再對準一次）
+(() => {
+    if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+    let moved = false;
+    const go = () => {
+        const el = document.getElementById('scopeForm');
+        if (!el || moved) return;
+        const y = el.getBoundingClientRect().top + window.scrollY - 8;
+        // 頁面不夠長時下面補空白，刷單字的區塊才能對到最上面
+        let sp = document.getElementById('vcSpacer');
+        if (!sp) { sp = document.createElement('div'); sp.id = 'vcSpacer'; document.body.appendChild(sp); }
+        sp.style.height = '0px';
+        sp.style.height = Math.max(0, y + window.innerHeight - document.documentElement.scrollHeight) + 'px';
+        window.scrollTo(0, y);
+    };
+    ['wheel', 'touchmove'].forEach(ev => window.addEventListener(ev, () => { moved = true; }, { passive: true, once: true }));
+    window.addEventListener('keydown', e => { if (['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown'].includes(e.key)) moved = true; });
+    go();
+    window.addEventListener('load', go);
+    document.addEventListener('vc-loaded', go, { once: true });
+})();
+</script>
 <script>
 (() => {
     const LANG = <?= json_encode($lang) ?>;

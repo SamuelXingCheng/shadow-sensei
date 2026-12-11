@@ -316,7 +316,7 @@ function vrTrend(PDO $pdo, $uid, $lang, $days) {
 
     $lvs = VR_LEVELS[$lang] ?? [];
     $total = array_fill_keys($lvs, 0);
-    $cov = []; $chg = []; $week = [];
+    $cov = []; $chg = []; $week = []; $base = array_fill_keys($lvs, 0);
     foreach ($lvs as $lv) {
         $cov[$lv] = array_fill(0, $days, 0);
         $chg[$lv] = ['added' => 0, 'started' => 0, 'mastered' => 0, 'known' => 0];
@@ -339,6 +339,7 @@ function vrTrend(PDO $pdo, $uid, $lang, $days) {
             if ($v >= 2) $cov[$lv][$i]++;
         }
         $a = $at($tl, $before);
+        if ($a >= 2) $base[$lv]++;
         $chg[$lv]['added'] += (int)($a === 0 && $now > 0);
         $chg[$lv]['started'] += (int)($a <= 1 && $now >= 2);
         $chg[$lv]['mastered'] += (int)($a < 3 && $now >= 3);
@@ -346,6 +347,7 @@ function vrTrend(PDO $pdo, $uid, $lang, $days) {
         $w = $at($tl, $wk);
         if ($w >= 3) $week[$lv]['mastered']++; elseif ($w === 2) $week[$lv]['learning']++; elseif ($w === 1) $week[$lv]['card']++;
     }
+    $cnt = $cov;
     foreach ($lvs as $lv) {
         $t = max(1, $total[$lv]);
         $cov[$lv] = array_map(fn($x) => round($x / $t * 100, 1), $cov[$lv]);
@@ -363,6 +365,6 @@ function vrTrend(PDO $pdo, $uid, $lang, $days) {
     foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) if (isset($practice[$r['d']])) $practice[$r['d']]['new'] = (int)$r['n'];
     $st = $pdo->prepare("SELECT DATE(MIN(g.created_at) - INTERVAL 4 HOUR) FROM vocab_logs g WHERE g.user_id = ?");
     $st->execute([$uid]);
-    return ['dates' => $dates, 'total' => $total, 'coverage' => $cov, 'changes' => $chg, 'week_ago' => $week,
+    return ['dates' => $dates, 'total' => $total, 'coverage' => $cov, 'covered' => $cnt, 'covered_before' => $base, 'changes' => $chg, 'week_ago' => $week,
         'practice' => array_values($practice), 'first_log' => $st->fetchColumn() ?: null];
 }
