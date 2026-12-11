@@ -101,6 +101,7 @@ function vrAll(PDO $pdo, $uid, $lang) {
         [$s, $hit] = vrStatusOf($idx, $r);
         $r['status'] = $s;
         $r['card_word'] = $hit['word'] ?? null;
+        $r['card_id'] = isset($hit['id']) ? (int)$hit['id'] : null;
         $out[] = $r;
     }
     return $cache["$uid|$lang"] = $out;
@@ -253,4 +254,115 @@ function vrZhFetch(PDO $pdo, array $config, $lang, array $ids) {
         foreach ($got as $id => $zh) { vrZhSave($pdo, $lang, $need[$id], $zh); $have[$id] = $zh; }
     }
     return $have;
+}
+
+
+// ===== 單字趨勢：用作答紀錄回推每一天每個字的狀態 =====
+// 狀態代號：0 還沒碰過、1 單字卡裡還沒學、2 學習中、3 已掌握（間隔 21 天以上）、4 斬掉
+// 回推照刷單字的評分規則（vlRate）重算每次作答後的間隔；沒有紀錄的動作（單字管理斬掉、早就會）用卡片上的時間當那天。
+// 換日跟刷單字一樣是凌晨 4 點。
+const VR_TREND_MAX_DAYS = 366;
+
+// 每張卡的狀態時間線 [card id => [[日期, 狀態], ...]]（日期由舊到新，同一天只留最後的狀態）
+function vrCardTimelines(PDO $pdo, $uid, $lang) {
+    $st = $pdo->prepare("SELECT id, DATE(created_at - INTERVAL 4 HOUR) AS d0, next_review_time = ? AS known, interval_days,
+            DATE(GREATEST(COALESCE(last_reviewed_at, created_at), COALESCE(introduced_at, created_at), created_at) - INTERVAL 4 HOUR) AS dk
+        FROM vocab_cards WHERE user_id = ? AND target_lang = ?");
+    $st->execute([VL_KNOWN_AT, $uid, $lang]);
+    $cards = [];
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $c) $cards[(int)$c['id']] = $c;
+    $logs = [];
+    $st = $pdo->prepare("SELECT g.card_id, DATE(g.created_at - INTERVAL 4 HOUR) AS d, g.score, g.is_relearn FROM vocab_logs g
+        JOIN vocab_cards c ON c.id = g.card_id WHERE g.user_id = ? AND c.target_lang = ? ORDER BY g.id");
+    $st->execute([$uid, $lang]);
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $g) $logs[(int)$g['card_id']][] = $g;
+    $out = [];
+    foreach ($cards as $id => $c) {
+        $tl = [];
+        $put = function ($d, $s) use (&$tl) {
+            $n = count($tl);
+            if ($n && $tl[$n - 1][0] === $d) $tl[$n - 1][1] = $s;
+            elseif (!$n || $tl[$n - 1][1] !== $s) $tl[] = [$d, $s];
+        };
+        $put($c['d0'], 1);
+        $ease = 2.5; $iv = 0; $reps = 0; $known = false; $started = false;
+        foreach ($logs[$id] ?? [] as $g) {
+            $sc = (int)$g['score']; $rl = (int)$g['is_relearn'] === 1;
+            if ($known) { $known = false; $iv = 0; $reps = 0; } // 斬掉後又有作答＝中間解封過
+            if ($sc === 4 && !$rl) { $known = true; $started = true; $put($g['d'], 4); continue; }
+            if ($rl) { if ($sc >= 2 && $iv === 0 && $started) $iv = 1; }
+            elseif ($sc === 1) { if ($started && $reps > 0) $ease -= 0.2; $reps = 0; $iv = 0; }
+            elseif ($sc === 2) { $iv = (!$started || $iv <= 0) ? 1 : max($iv + 1, (int)ceil($iv * 1.2)); if ($started) $ease -= 0.05; $reps = max($reps, 1); }
+            else { $iv = $reps === 0 ? 1 : ($reps === 1 ? 3 : (int)ceil($iv * $ease)); $reps++; }
+            $ease = max(1.3, min(3.0, $ease)); $iv = min($iv, 180); $started = true;
+            $put($g['d'], $iv >= VL_MASTERED_DAYS ? 3 : 2);
+        }
+        // 現在是斬掉的，但最後一筆紀錄不是斬掉（單字管理斬掉、早就會）：用卡片上的時間
+        if ((int)$c['known'] && (!$tl || end($tl)[1] !== 4)) $put(max($c['dk'], end($tl)[0]), 4);
+        $out[$id] = $tl;
+    }
+    return $out;
+}
+
+function vrTrend(PDO $pdo, $uid, $lang, $days) {
+    $days = max(7, min(VR_TREND_MAX_DAYS, (int)$days));
+    $today = $pdo->query("SELECT DATE(NOW() - INTERVAL 4 HOUR)")->fetchColumn();
+    $dates = [];
+    for ($i = $days - 1; $i >= 0; $i--) $dates[] = date('Y-m-d', strtotime("$today -$i day"));
+    $before = date('Y-m-d', strtotime($dates[0] . ' -1 day'));
+    $wk = date('Y-m-d', strtotime("$today -7 day"));
+    $tls = vrCardTimelines($pdo, $uid, $lang);
+    $at = function (array $tl, $d) { $s = 0; foreach ($tl as [$x, $v]) { if ($x > $d) break; $s = $v; } return $s; };
+
+    $lvs = VR_LEVELS[$lang] ?? [];
+    $total = array_fill_keys($lvs, 0);
+    $cov = []; $chg = []; $week = [];
+    foreach ($lvs as $lv) {
+        $cov[$lv] = array_fill(0, $days, 0);
+        $chg[$lv] = ['added' => 0, 'started' => 0, 'mastered' => 0, 'known' => 0];
+        $week[$lv] = ['mastered' => 0, 'learning' => 0, 'card' => 0];
+    }
+    $seen = [];
+    foreach (vrAll($pdo, $uid, $lang) as $r) {
+        $lv = $r['level'];
+        $total[$lv]++;
+        $cid = $r['card_id'];
+        if ($cid === null || !isset($tls[$cid])) continue;
+        $tl = $tls[$cid];
+        // 今天照現在的狀態（跟熱力圖一致）；過去照回推
+        $now = ['none' => 0, 'card' => 1, 'learning' => 2, 'mastered' => 3][$r['status']] ?? 0;
+        if ($now === 3 && end($tl)[1] === 4) $now = 4;
+        $j = 0; $s = 0; $n = count($tl);
+        foreach ($dates as $i => $d) {
+            while ($j < $n && $tl[$j][0] <= $d) { $s = $tl[$j][1]; $j++; }
+            $v = $i === $days - 1 ? $now : $s;
+            if ($v >= 2) $cov[$lv][$i]++;
+        }
+        $a = $at($tl, $before);
+        $chg[$lv]['added'] += (int)($a === 0 && $now > 0);
+        $chg[$lv]['started'] += (int)($a <= 1 && $now >= 2);
+        $chg[$lv]['mastered'] += (int)($a < 3 && $now >= 3);
+        $chg[$lv]['known'] += (int)($a !== 4 && $now === 4);
+        $w = $at($tl, $wk);
+        if ($w >= 3) $week[$lv]['mastered']++; elseif ($w === 2) $week[$lv]['learning']++; elseif ($w === 1) $week[$lv]['card']++;
+    }
+    foreach ($lvs as $lv) {
+        $t = max(1, $total[$lv]);
+        $cov[$lv] = array_map(fn($x) => round($x / $t * 100, 1), $cov[$lv]);
+        $week[$lv]['none'] = $total[$lv] - $week[$lv]['mastered'] - $week[$lv]['learning'] - $week[$lv]['card'];
+    }
+    // 每天練習量：作答幾次（不含同一輪再出）、第一次學幾個字
+    $practice = array_fill_keys($dates, ['reviews' => 0, 'new' => 0]);
+    $st = $pdo->prepare("SELECT DATE(g.created_at - INTERVAL 4 HOUR) d, COUNT(*) n FROM vocab_logs g JOIN vocab_cards c ON c.id = g.card_id
+        WHERE g.user_id = ? AND c.target_lang = ? AND g.is_relearn = 0 AND g.created_at >= ? GROUP BY d");
+    $st->execute([$uid, $lang, $dates[0]]);
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) if (isset($practice[$r['d']])) $practice[$r['d']]['reviews'] = (int)$r['n'];
+    $st = $pdo->prepare("SELECT d, COUNT(*) n FROM (SELECT DATE(MIN(g.created_at) - INTERVAL 4 HOUR) d FROM vocab_logs g JOIN vocab_cards c ON c.id = g.card_id
+        WHERE g.user_id = ? AND c.target_lang = ? GROUP BY g.card_id) x WHERE d >= ? GROUP BY d");
+    $st->execute([$uid, $lang, $dates[0]]);
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) if (isset($practice[$r['d']])) $practice[$r['d']]['new'] = (int)$r['n'];
+    $st = $pdo->prepare("SELECT DATE(MIN(g.created_at) - INTERVAL 4 HOUR) FROM vocab_logs g WHERE g.user_id = ?");
+    $st->execute([$uid]);
+    return ['dates' => $dates, 'total' => $total, 'coverage' => $cov, 'changes' => $chg, 'week_ago' => $week,
+        'practice' => array_values($practice), 'first_log' => $st->fetchColumn() ?: null];
 }

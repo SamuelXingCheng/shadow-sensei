@@ -6,6 +6,7 @@
 //   add：把一個標準單字加進單字卡；know：早就會（加進去直接斬掉，算已掌握）
 //   undo：快速篩選按「上一個」，還原剛剛那一下
 //   zh：標準單字的中文翻譯（沒有的請 AI 翻）
+//   trend：單字趨勢（各級覆蓋度每天的變化、這段期間的變化、每天練習量），用作答紀錄回推
 //   fill：補強，請 AI 從某一級還沒碰過的字挑常用的加進單字卡
 require_once 'db.php';
 require_once 'vocab_ref_lib.php';
@@ -19,7 +20,7 @@ try {
     vrImport($pdo);
     $action = $_POST['action'] ?? 'summary';
     $level = (string)($_POST['level'] ?? '');
-    if (!in_array($action, ['summary', 'add', 'know', 'undo', 'zh'], true) && !in_array($level, VR_LEVELS[$lang] ?? [], true)) throw new Exception('級數不對');
+    if (!in_array($action, ['summary', 'add', 'know', 'undo', 'zh', 'trend'], true) && !in_array($level, VR_LEVELS[$lang] ?? [], true)) throw new Exception('級數不對');
     $out = ['success' => true];
     if ($action === 'summary') {
         $out += vrCoverage($pdo, $uid, $lang) + ['status' => VR_STATUS];
@@ -31,6 +32,8 @@ try {
         // know：早就會，直接當斬掉的字放進單字卡
         $r = vrAddOne($pdo, $uid, $lang, (int)($_POST['id'] ?? 0), $action === 'know');
         $out += ['dup' => $r['dup'], 'status' => $r['status'], 'card_id' => $r['id'], 'undo' => $r['undo']];
+    } elseif ($action === 'trend') {
+        $out += vrTrend($pdo, $uid, $lang, (int)($_POST['days'] ?? 30));
     } elseif ($action === 'undo') {
         vrUndo($pdo, $uid, $lang, (int)($_POST['card_id'] ?? 0), (string)($_POST['how'] ?? ''));
     } elseif ($action === 'zh') {
