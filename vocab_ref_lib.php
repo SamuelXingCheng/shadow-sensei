@@ -106,6 +106,29 @@ function vrAll(PDO $pdo, $uid, $lang) {
     return $cache["$uid|$lang"] = $out;
 }
 
+// 每張單字卡的級數 [card id => 級數]：先看標準單字表（同字判斷），對不到再看課本單字標的級數
+function vrCardLevels(PDO $pdo, $uid, $lang) {
+    static $cache = [];
+    if (isset($cache["$uid|$lang"])) return $cache["$uid|$lang"];
+    $out = [];
+    if (vrReady($pdo)) {
+        vrImport($pdo);
+        $idx = vlCardIndex($pdo, $uid, $lang);
+        $st = $pdo->prepare("SELECT level, word, reading, alts FROM vocab_ref WHERE target_lang = ? ORDER BY level_rank, sort_order");
+        $st->execute([$lang]);
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            [, $hit] = vrStatusOf($idx, $r);
+            if ($hit && !isset($out[(int)$hit['id']])) $out[(int)$hit['id']] = $r['level'];
+        }
+    }
+    try {
+        $st = $pdo->prepare("SELECT c.id, v.level FROM vocab_cards c JOIN lesson_vocab v ON v.id = c.lesson_vocab_id WHERE c.user_id = ? AND c.target_lang = ? AND v.level IS NOT NULL AND v.level <> ''");
+        $st->execute([$uid, $lang]);
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) if (!isset($out[(int)$r['id']]) && in_array($r['level'], VR_LEVELS[$lang] ?? [], true)) $out[(int)$r['id']] = $r['level'];
+    } catch (PDOException $e) { /* lesson_vocab 沒有 level 欄位：只用標準表 */ }
+    return $cache["$uid|$lang"] = $out;
+}
+
 // 熱力圖：每一級各狀態的字數
 function vrCoverage(PDO $pdo, $uid, $lang) {
     $levels = [];
