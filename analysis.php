@@ -215,7 +215,7 @@ if (anTableExists($pdo, 'listening_words')) {
 <?php include 'nav.php'; ?>
 <div class="wrap">
     <h1>弱點分析</h1>
-    <div class="sub">從你練過的句子看程度和弱點。一句話的複習間隔拉到 <?= AN_MATURE_DAYS ?> 天以上算「掌握」；一個句型有 <?= AN_PATTERN_MIN_MASTERED ?> 句掌握就算會了。口說、輸出分開算；聽力看聽解練習的答對率。</div>
+    <div class="sub">從你練過的句子看程度和弱點。一句話的複習間隔拉到 <?= AN_MATURE_DAYS ?> 天以上算「掌握」；一個句型有 <?= AN_PATTERN_MIN_MASTERED ?> 句掌握就算會了。口說、輸出分開算；聽力看聽解練習的答對率。想自己分析原始紀錄，可以到 <a href="export.php">匯出紀錄</a> 下載 CSV 或 JSON。</div>
 
     <?php if (!empty($_GET['msg'])): ?><div class="alert alert-success"><?= $h($_GET['msg']) ?></div><?php endif; ?>
 
