@@ -1,0 +1,103 @@
+# 推到 dev 分支（合併 PR）時，用 FTP 把程式傳到網易主機上的網站資料夾。
+#
+# 要先在 GitHub 設好（Settings > Secrets and variables > Actions）：
+#   Secrets：  FTP_SERVER（主機名稱，不加 ftp://）、FTP_USERNAME、FTP_PASSWORD
+#   Variables：FTP_SERVER_DIR（主機上的網站資料夾，以 FTP 登入後的位置算，結尾要有 /，
+#              例如 public_html/shadow-sensei/）
+#   選填 Variables：FTP_PROTOCOL（預設 ftps；主機不支援加密時改成 ftp）、FTP_PORT（預設 21）
+#
+# 只會上傳有變動的檔案。主機上不在 repo 裡的檔案（config.php、.env、audio/、
+# textbook_pages/、material_files/ 等）不會被動到。
+# 資料庫 migration 不會自動執行，還是要到 phpMyAdmin 手動跑。
+
+name: Deploy to web host (FTP)
+
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "只列出會改哪些檔案，不真的上傳"
+        type: boolean
+        default: true
+
+# 同一時間只跑一個部署，避免兩次上傳互相蓋掉
+concurrency:
+  group: deploy-ftp
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check settings
+        env:
+          SERVER_DIR: ${{ vars.FTP_SERVER_DIR }}
+          HAS_SERVER: ${{ secrets.FTP_SERVER != '' }}
+          HAS_USER: ${{ secrets.FTP_USERNAME != '' }}
+          HAS_PASS: ${{ secrets.FTP_PASSWORD != '' }}
+        run: |
+          fail=0
+          [ "$HAS_SERVER" = "true" ] || { echo "::error::還沒設定 secret FTP_SERVER"; fail=1; }
+          [ "$HAS_USER" = "true" ]   || { echo "::error::還沒設定 secret FTP_USERNAME"; fail=1; }
+          [ "$HAS_PASS" = "true" ]   || { echo "::error::還沒設定 secret FTP_PASSWORD"; fail=1; }
+          if [ -z "$SERVER_DIR" ]; then
+            echo "::error::還沒設定 variable FTP_SERVER_DIR（例如 public_html/shadow-sensei/）"; fail=1
+          else
+            case "$SERVER_DIR" in
+              */) ;;
+              *) echo "::error::FTP_SERVER_DIR 結尾要有 /"; fail=1 ;;
+            esac
+            # 擋掉主機根目錄和 public_html 本身，避免傳到別的網站的位置
+            norm="${SERVER_DIR#./}"; norm="${norm#/}"
+            case "$norm" in
+              ""|"public_html/"|"www/"|"htdocs/")
+                echo "::error::FTP_SERVER_DIR 不能是根目錄或 public_html 本身，要指到這個網站自己的資料夾"; fail=1 ;;
+            esac
+            case "$norm" in
+              *..*) echo "::error::FTP_SERVER_DIR 不能有 .."; fail=1 ;;
+            esac
+          fi
+          exit $fail
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Upload changed files
+        uses: SamKirkland/FTP-Deploy-Action@110f9186c050f71550953127052e77650219c287 # v4.4.0
+        with:
+          server: ${{ secrets.FTP_SERVER }}
+          username: ${{ secrets.FTP_USERNAME }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          protocol: ${{ vars.FTP_PROTOCOL || 'ftps' }}
+          port: ${{ vars.FTP_PORT || '21' }}
+          local-dir: ./
+          server-dir: ${{ vars.FTP_SERVER_DIR }}
+          dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          log-level: standard
+          # 不要用 dangerous-clean-slate：它會刪掉主機資料夾裡所有東西，包含 config.php 和上傳的檔案
+          exclude: |
+            **/.git*
+            **/.git*/**
+            .github/**
+            **/node_modules/**
+            **/.env
+            **/.env.*
+            config.php
+            config.example.php
+            **/.htaccess
+            **/*.md
+            **/*.sql
+            migrations/**
+            audio/**
+            textbook_pages/**
+            material_files/**
+            **/error_log
+            **/*.log
+            **/.DS_Store
