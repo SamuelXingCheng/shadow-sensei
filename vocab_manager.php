@@ -2,10 +2,11 @@
 // vocab_manager.php
 // 單字管理：管理刷單字用的「我的單字卡」（vocab_cards）。
 // 可以依範圍、來源、狀態篩選和搜尋；看每個字的排程和作答紀錄；改讀音、意思，清掉例句重造；
-// 斬掉／還原、重設進度；自己加字；把內容解析台的舊單字表匯入。
+// 斬掉（封存）／還原（解封），可以勾選好幾個一起做；依級數（JLPT／CEFR）篩選；重設進度；自己加字；把內容解析台的舊單字表匯入。
 // 舊的「內容解析台單字表」（vocabulary）移到 vocab_legacy.php。
 require_once 'db.php';
 require_once 'vocab_lib.php';
+require_once 'vocab_ref_lib.php';
 
 $uid = (int)CURRENT_USER_ID;
 $lang = CURRENT_LANG;
@@ -26,7 +27,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (!$card) throw new Exception('找不到這張單字卡');
         }
         $out = ['success' => true];
-        if ($action === 'logs') {
+        if ($action === 'bulk') {
+            // 勾選的字一起斬掉（封存）或還原（解封）
+            $ids = array_slice(array_values(array_unique(array_filter(array_map('intval', explode(',', (string)($_POST['ids'] ?? '')))))), 0, 500);
+            if (!$ids) throw new Exception('沒有勾選單字');
+            $in = implode(',', array_fill(0, count($ids), '?'));
+            if (($_POST['op'] ?? '') === 'known') {
+                $st = $pdo->prepare("UPDATE vocab_cards SET next_review_time = ?, interval_days = 36500, introduced_at = COALESCE(introduced_at, NOW()) WHERE user_id = ? AND target_lang = ? AND NOT (next_review_time <=> ?) AND id IN ($in)");
+                $st->execute(array_merge([VL_KNOWN_AT, $uid, $lang, VL_KNOWN_AT], $ids));
+                $out['n'] = $st->rowCount();
+            } else {
+                $n = 0;
+                foreach ($ids as $cid) if (vlUnknow($pdo, $uid, $cid)) $n++;
+                $out['n'] = $n;
+            }
+        } elseif ($action === 'logs') {
             $st = $pdo->prepare("SELECT score, stage, is_relearn, created_at FROM vocab_logs WHERE card_id = ? AND user_id = ? ORDER BY id DESC LIMIT 50");
             $st->execute([$id, $uid]);
             $out['logs'] = $st->fetchAll(PDO::FETCH_ASSOC);
@@ -96,11 +111,14 @@ if (!isset(VM_STATUS[$status])) $status = '';
 const VM_SORT = ['recent' => '最近練的', 'next' => '下次複習', 'lapses' => '忘記最多', 'course' => '課本順序'];
 $sort = (string)($_GET['sort'] ?? 'recent');
 if (!isset(VM_SORT[$sort])) $sort = 'recent';
+$lvAll = VR_LEVELS[$lang] ?? [];
+$lv = (string)($_GET['lv'] ?? '');
+if ($lv !== '' && $lv !== 'none' && !in_array($lv, $lvAll, true)) $lv = '';
 $q = trim((string)($_GET['q'] ?? ''));
 $page = max(1, (int)($_GET['p'] ?? 1));
 $per = 100;
 
-$rows = []; $total = 0; $stats = []; $lessons = []; $domains = []; $legacyCount = 0;
+$rows = []; $total = 0; $stats = []; $lessons = []; $domains = []; $legacyCount = 0; $levels = []; $lvCount = [];
 if ($ready) {
     [$where, $params] = vlScopeWhere($uid, $lang, $scope);
     $join = "LEFT JOIN lesson_vocab v ON v.id = c.lesson_vocab_id";
@@ -112,6 +130,18 @@ if ($ready) {
         SUM(" . VL_WEAK_SQL . ") weak, SUM($known) known FROM vocab_cards c $join WHERE $where");
     $st->execute($params);
     $stats = array_map('intval', $st->fetch(PDO::FETCH_ASSOC) ?: []);
+
+    // 級數（標準單字表或課本標的）：每一級幾個字（只看範圍）
+    $levels = vrCardLevels($pdo, $uid, $lang);
+    $st = $pdo->prepare("SELECT c.id FROM vocab_cards c $join WHERE $where");
+    $st->execute($params);
+    $lvCount = array_fill_keys(array_merge($lvAll, ['none']), 0);
+    foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $cid) $lvCount[$levels[(int)$cid] ?? 'none']++;
+    if ($lv !== '') {
+        $ids = array_keys(array_filter($levels, fn($x) => $x === $lv));
+        if ($lv === 'none') $where .= $levels ? " AND c.id NOT IN (" . implode(',', array_map('intval', array_keys($levels))) . ")" : '';
+        else $where .= $ids ? " AND c.id IN (" . implode(',', array_map('intval', $ids)) . ")" : " AND 0";
+    }
 
     if ($src !== '') { $where .= " AND c.source = ?"; $params[] = $src; }
     $where .= [
@@ -154,7 +184,7 @@ if ($ready) {
         $legacyCount = (int)$st->fetchColumn();
     } catch (PDOException $e) { $legacyCount = 0; }
 }
-$qs = fn(array $over) => '?' . http_build_query(array_filter(array_merge(['scope' => $scope, 'src' => $src, 'st' => $status, 'sort' => $sort, 'q' => $q], $over), fn($v) => $v !== '' && $v !== null && $v !== 'all'));
+$qs = fn(array $over) => '?' . http_build_query(array_filter(array_merge(['scope' => $scope, 'src' => $src, 'st' => $status, 'lv' => $lv, 'sort' => $sort, 'q' => $q], $over), fn($v) => $v !== '' && $v !== null && $v !== 'all'));
 $statusText = function ($r) use ($h) {
     if ($r['next_review_time'] === null) return '<span class="s-new">還沒學</span>';
     if ($r['next_review_time'] === VL_KNOWN_AT) return '<span class="s-known">已斬</span>';
@@ -202,6 +232,14 @@ $statusText = function ($r) use ($h) {
         .tag.weak { border-color: #ff8f73; color: #ff8f73; }
         .s-new { color: var(--text-muted); } .s-due { color: #ffab00; font-weight: 600; } .s-known { color: #36b37e; }
         .num { text-align: right; white-space: nowrap; }
+        .lvbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+        .lvc { text-decoration: none; color: var(--text-main); border: 1px solid var(--border-color); background: var(--light-bg-1); border-radius: 999px; padding: 4px 12px; font-size: 0.85rem; }
+        .lvc b { margin-left: 4px; }
+        .lvc.on { border-color: var(--primary-color); color: var(--primary-color); }
+        .tag.lv { border-color: var(--primary-color); color: var(--primary-color); font-weight: 600; vertical-align: middle; }
+        .bulk { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 4px 8px 8px; }
+        .ck { width: 22px; cursor: default; }
+        .ck input { width: 16px; height: 16px; cursor: pointer; }
         tr.detail td { background: var(--light-bg-1); }
         .dgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
         .dgrid label { display: block; font-size: 0.75rem; color: var(--text-muted); margin: 6px 0 2px; }
@@ -225,7 +263,7 @@ $statusText = function ($r) use ($h) {
 <div class="wrap">
     <h1>單字管理</h1>
     <p class="muted" style="margin-top:0">這裡是刷單字用的單字卡：課本單字、複習時標不熟的字、聽解、一段話、錄音／文件、延伸單字和自己加的字。
-        點一列可以看例句、作答紀錄，改讀音和意思，或斬掉、重設。內容解析台收的舊單字表在 <a href="vocab_legacy.php">解析台單字表</a>。</p>
+        點一列可以看例句、作答紀錄，改讀音和意思，或重設。右邊「封存」＝斬掉（刷單字不再出現），「解封」還原；勾選好幾個可以一起做。內容解析台收的舊單字表在 <a href="vocab_legacy.php">解析台單字表</a>。</p>
 
 <?php if (!$ready): ?>
     <div class="panel">請先在 phpMyAdmin 執行 <b>migrations/2026-12-07_add_vocab_cards.sql</b>。</div>
@@ -236,7 +274,17 @@ $statusText = function ($r) use ($h) {
         <?php endforeach; ?>
     </div>
 
+    <div class="panel lvbar">
+        <span class="muted"><?= $lang === 'en' ? 'CEFR' : 'JLPT' ?> 級數</span>
+        <a class="lvc <?= $lv === '' ? 'on' : '' ?>" href="<?= $h($qs(['lv' => null, 'p' => null])) ?>">全部</a>
+        <?php foreach ($lvCount as $k => $n): ?>
+            <a class="lvc <?= $lv === $k ? 'on' : '' ?>" href="<?= $h($qs(['lv' => $k, 'p' => null])) ?>"><?= $k === 'none' ? '未分級' : $h($k) ?> <b><?= (int)$n ?></b></a>
+        <?php endforeach; ?>
+        <span class="muted" style="flex-basis:100%;font-size:0.75rem">級數照標準單字表（<?= $lang === 'en' ? 'CEFR-J／Octanove' : 'JLPT 單字表，非官方' ?>），表裡沒有的看課本單字標的級數；都沒有的算未分級（專業單字、片語等）。</span>
+    </div>
+
     <form class="panel filters" method="get">
+        <?php if ($lv !== ''): ?><input type="hidden" name="lv" value="<?= $h($lv) ?>"><?php endif; ?>
         <select name="scope" onchange="this.form.submit()">
             <option value="all" <?= $scope === 'all' ? 'selected' : '' ?>>全部範圍</option>
             <?php if ($domains): ?><optgroup label="錄音／文件的領域"><?php foreach ($domains as $d => $n): ?><option value="<?= $h('D:' . $d) ?>" <?= $scope === 'D:' . $d ? 'selected' : '' ?>><?= $h($d) ?></option><?php endforeach; ?></optgroup><?php endif; ?>
@@ -270,22 +318,29 @@ $statusText = function ($r) use ($h) {
     </div>
 
     <div class="panel" style="padding:8px 8px 14px">
-        <div class="muted" style="padding:4px 8px 8px">共 <?= $total ?> 個<?= $total > $per ? '，第 ' . $page . ' 頁' : '' ?></div>
+        <div class="bulk">
+            <span class="muted">共 <?= $total ?> 個<?= $total > $per ? '，第 ' . $page . ' 頁' : '' ?></span>
+            <span class="muted" id="selN"></span>
+            <button class="btn sm" data-bulk="known" disabled>斬掉（封存）勾選的</button>
+            <button class="btn sm" data-bulk="unknow" disabled>還原（解封）勾選的</button>
+        </div>
         <table>
-            <thead><tr><th>單字</th><th>意思</th><th class="hide-m">來源</th><th>下次複習</th><th class="num hide-m">間隔</th><th class="num">忘記</th><th class="num hide-m">作答</th></tr></thead>
+            <thead><tr><th class="ck"><input type="checkbox" id="ckAll" title="全選這一頁"></th><th>單字</th><th>意思</th><th class="hide-m">來源</th><th>下次複習</th><th class="num hide-m">間隔</th><th class="num">忘記</th><th class="num hide-m">作答</th><th></th></tr></thead>
             <tbody id="tb">
             <?php foreach ($rows as $r): ?>
                 <tr class="row" data-id="<?= (int)$r['id'] ?>" data-word="<?= $h($r['word']) ?>" data-reading="<?= $h($r['reading']) ?>" data-meaning="<?= $h($r['meaning']) ?>" data-source="<?= $h($r['source']) ?>" data-known="<?= $r['next_review_time'] === VL_KNOWN_AT ? 1 : 0 ?>" data-new="<?= $r['next_review_time'] === null ? 1 : 0 ?>">
-                    <td><div class="w"><?= $h($r['word']) ?></div><?php if ($r['reading'] !== null && $r['reading'] !== '' && $r['reading'] !== $r['word']): ?><div class="r"><?= $h($r['reading']) ?></div><?php endif; ?></td>
+                    <td class="ck"><input type="checkbox" class="ckr" value="<?= (int)$r['id'] ?>"></td>
+                    <td><div class="w"><?= $h($r['word']) ?><?php if (isset($levels[(int)$r['id']])): ?> <span class="tag lv"><?= $h($levels[(int)$r['id']]) ?></span><?php endif; ?></div><?php if ($r['reading'] !== null && $r['reading'] !== '' && $r['reading'] !== $r['word']): ?><div class="r"><?= $h($r['reading']) ?></div><?php endif; ?></td>
                     <td><?= $h($r['meaning']) ?></td>
                     <td class="hide-m"><span class="tag <?= $r['source'] !== 'lesson' && in_array($r['source'], ['marked', 'listening', 'speech'], true) ? 'weak' : '' ?>"><?= $h(VL_SOURCES[$r['source']] ?? $r['source']) ?></span><?php if ((int)$r['weak_count'] > 0): ?> <span class="tag weak">標不熟 <?= (int)$r['weak_count'] ?></span><?php endif; ?></td>
                     <td><?= $statusText($r) ?></td>
                     <td class="num hide-m"><?= $r['next_review_time'] !== null && $r['next_review_time'] !== VL_KNOWN_AT ? (int)$r['interval_days'] . ' 天' : '' ?></td>
                     <td class="num"><?= (int)$r['lapses'] ?: '' ?></td>
                     <td class="num hide-m"><?= (int)$r['n_logs'] ?: '' ?></td>
+                    <td class="num"><?= $r['next_review_time'] === VL_KNOWN_AT ? '<button class="btn sm" data-q="unknow">解封</button>' : '<button class="btn sm" data-q="known">封存</button>' ?></td>
                 </tr>
             <?php endforeach; ?>
-            <?php if (!$rows): ?><tr><td colspan="7" class="muted" style="text-align:center;padding:24px">沒有符合的單字。</td></tr><?php endif; ?>
+            <?php if (!$rows): ?><tr><td colspan="9" class="muted" style="text-align:center;padding:24px">沒有符合的單字。</td></tr><?php endif; ?>
             </tbody>
         </table>
         <?php if ($total > $per): ?><div class="pager">
@@ -314,13 +369,20 @@ $statusText = function ($r) use ($h) {
     // 點一列：展開詳細（例句、作答紀錄、修改、斬掉／還原、重設、刪除）
     $('tb').addEventListener('click', async e => {
         const tr = e.target.closest('tr.row');
-        if (!tr) return;
+        if (!tr || e.target.closest('.ck')) return;
+        const qb = e.target.closest('[data-q]');
+        if (qb) {
+            qb.disabled = true;
+            try { await post({ action: qb.dataset.q, id: tr.dataset.id }); location.reload(); }
+            catch (err) { qb.disabled = false; alert('失敗：' + err.message); }
+            return;
+        }
         const next = tr.nextElementSibling;
         if (next && next.classList.contains('detail')) { next.remove(); return; }
         document.querySelectorAll('tr.detail').forEach(d => d.remove());
         const d = document.createElement('tr');
         d.className = 'detail';
-        d.innerHTML = '<td colspan="7" class="muted">讀取中…</td>';
+        d.innerHTML = '<td colspan="9" class="muted">讀取中…</td>';
         tr.after(d);
         const id = tr.dataset.id;
         try {
@@ -328,7 +390,7 @@ $statusText = function ($r) use ($h) {
             const c = j.card, ds = tr.dataset;
             const logs = j.logs.length ? j.logs.map(l => `<div>${esc(l.created_at.slice(0, 16))}　<b class="sc${l.score}">${SCORE[l.score]}</b>　<span class="muted">${STAGE[l.stage] || ''}${+l.is_relearn ? '・同一輪再出' : ''}</span></div>`).join('') : '<div class="muted">還沒有作答紀錄。</div>';
             const canDel = ['manual', 'extend', 'ref'].includes(ds.source);
-            d.innerHTML = `<td colspan="7"><div class="dgrid">
+            d.innerHTML = `<td colspan="9"><div class="dgrid">
                 <div>
                     <label>讀音</label><input type="text" id="eR" value="${esc(ds.reading)}">
                     <label>中文意思</label><input type="text" id="eM" value="${esc(ds.meaning)}">
@@ -372,8 +434,27 @@ $statusText = function ($r) use ($h) {
                     else location.reload();
                 } catch (err) { $('eMsg').innerHTML = `<span class="err">${esc(err.message)}</span>`; b.disabled = false; }
             }));
-        } catch (err) { d.innerHTML = `<td colspan="7" class="err">${esc(err.message)}</td>`; }
+        } catch (err) { d.innerHTML = `<td colspan="9" class="err">${esc(err.message)}</td>`; }
     });
+
+    // 勾選：一起斬掉（封存）或還原（解封）
+    const picked = () => [...document.querySelectorAll('.ckr:checked')].map(c => c.value);
+    const syncSel = () => {
+        const n = picked().length;
+        $('selN').textContent = n ? `已勾 ${n} 個` : '';
+        document.querySelectorAll('[data-bulk]').forEach(b => b.disabled = !n);
+    };
+    document.addEventListener('change', e => {
+        if (e.target.id === 'ckAll') document.querySelectorAll('.ckr').forEach(c => c.checked = e.target.checked);
+        if (e.target.id === 'ckAll' || e.target.classList.contains('ckr')) syncSel();
+    });
+    document.querySelectorAll('[data-bulk]').forEach(b => b.addEventListener('click', async () => {
+        const ids = picked(), op = b.dataset.bulk;
+        if (!confirm(op === 'known' ? `把勾選的 ${ids.length} 個字斬掉（封存）？刷單字不會再出現，之後可以解封。` : `把勾選的 ${ids.length} 個字還原（解封）？已斬的字會回到今天的複習。`)) return;
+        b.disabled = true;
+        try { const j = await post({ action: 'bulk', op, ids: ids.join(',') }); alert(`${op === 'known' ? '已封存' : '已解封'} ${j.n} 個字${j.n < ids.length ? `（另外 ${ids.length - j.n} 個本來就${op === 'known' ? '封存' : '沒封存'}）` : ''}。`); location.reload(); }
+        catch (err) { b.disabled = false; alert('失敗：' + err.message); }
+    }));
 
     $('addBtn').addEventListener('click', async () => {
         const word = $('addWord').value.trim();
