@@ -49,6 +49,13 @@ foreach ($textbooks as $t) {
 }
 
 $vocab = $grammar = $pages = [];
+// 級數欄位（migrations/2026-12-04_add_vocab_level.sql、2026-12-03_add_grammar_level.sql 跑過才有）
+$levelCols = ['vocab' => false, 'grammar' => false];
+if (!$dbError) {
+    foreach (['vocab' => 'lesson_vocab', 'grammar' => 'lesson_grammar'] as $k => $t) {
+        try { $pdo->query("SELECT `level` FROM `{$t}` LIMIT 1"); $levelCols[$k] = true; } catch (Exception $e) {}
+    }
+}
 if ($currentLesson && !$dbError) {
     try {
         $s = $pdo->prepare("SELECT * FROM lesson_vocab WHERE lesson_id = ? ORDER BY sort_order, id");
@@ -268,6 +275,7 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
                             <?php elseif ($v['part_of_speech']): ?>
                                 <span class="tag"><?= h($v['part_of_speech']) ?></span>
                             <?php endif; ?>
+                            <?php if (!empty($v['level'])): ?><span class="tag" title="級數"><?= h($v['level']) ?></span><?php endif; ?>
                         </td>
                         <td style="white-space: nowrap;">
                             <button class="btn btn-secondary btn-small" onclick="editVocab(this)">編輯</button>
@@ -288,7 +296,7 @@ function h($t) { return htmlspecialchars((string)($t ?? ''), ENT_QUOTES, 'UTF-8'
             <?php foreach ($grammar as $g): ?>
             <div class="grammar-item" data-id="<?= (int)$g['id'] ?>" data-row="<?= h(json_encode($g, JSON_UNESCAPED_UNICODE)) ?>">
                 <div class="flex-row" style="justify-content: space-between;">
-                    <div class="grammar-pattern"><?= h($g['pattern']) ?></div>
+                    <div class="grammar-pattern"><?= h($g['pattern']) ?><?php if (!empty($g['level'])): ?> <span class="tag" title="級數"><?= h($g['level']) ?></span><?php endif; ?></div>
                     <div style="white-space: nowrap;">
                         <button class="btn btn-secondary btn-small" onclick="editGrammar(this)">編輯／筆記</button>
                         <button class="btn-danger-text" onclick="deleteItem('grammar', <?= (int)$g['id'] ?>, '<?= h(addslashes($g['pattern'])) ?>')">刪除</button>
@@ -332,6 +340,8 @@ const BOOK_ID = <?= (int)$bookId ?>;
 const BOOK_TITLE = <?= json_encode($bookTitle, JSON_UNESCAPED_UNICODE) ?>;
 const LESSON_TITLE = <?= json_encode($currentLesson['title'] ?? '', JSON_UNESCAPED_UNICODE) ?>;
 const POS_LIST = ['名詞', '動詞', 'い形容詞', 'な形容詞', '副詞', '其他'];
+const LEVELS = <?= json_encode(CURRENT_LANG === 'en' ? ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'] : ['N5', 'N4', 'N3', 'N2', 'N1']) ?>;
+const HAS_LEVEL = <?= json_encode($levelCols) ?>;
 let pageImages = [];
 let previewType = '';
 let previewItems = [];
@@ -485,6 +495,10 @@ function groupSelect(value) {
     return `<select class="input-control" data-f="verb_group"><option value=""></option>` +
         ['1', '2', '3'].map(g => `<option value="${g}" ${g === v ? 'selected' : ''}>${g}類</option>`).join('') + `</select>`;
 }
+function levelSelect(value) {
+    return `<select class="input-control" data-f="level" title="級數"><option value=""></option>` +
+        LEVELS.map(l => `<option ${l === value ? 'selected' : ''}>${l}</option>`).join('') + `</select>`;
+}
 function inp(field, value, placeholder = '') {
     return `<input type="text" class="input-control" data-f="${field}" value="${escapeHtml(value)}" placeholder="${placeholder}">`;
 }
@@ -496,9 +510,10 @@ function renderPreview() {
     document.getElementById('previewSummary').innerText =
         `讀到 ${previewItems.length} 個${isVocab ? '單字' : '句型'}，其中 ${newCount} 個是新的。`;
 
+    const withLevel = HAS_LEVEL[previewType];
     let html = isVocab
-        ? '<tr><th><input type="checkbox" checked onchange="toggleAll(this)"></th><th>單字</th><th>讀音</th><th>意思</th><th>詞性</th><th>動詞類</th><th>辭書形</th></tr>'
-        : '<tr><th><input type="checkbox" checked onchange="toggleAll(this)"></th><th>句型</th><th>說明</th><th>接續</th><th>例句</th><th>例句翻譯</th></tr>';
+        ? '<tr><th><input type="checkbox" checked onchange="toggleAll(this)"></th><th>單字</th><th>讀音</th><th>意思</th><th>詞性</th><th>動詞類</th><th>辭書形</th>' + (withLevel ? '<th>級數</th>' : '') + '</tr>'
+        : '<tr><th><input type="checkbox" checked onchange="toggleAll(this)"></th><th>句型</th><th>說明</th><th>接續</th><th>例句</th><th>例句翻譯</th>' + (withLevel ? '<th>級數</th>' : '') + '</tr>';
     previewItems.forEach((it, i) => {
         html += `<tr class="${it.exists ? 'exists' : ''}" data-i="${i}"><td><input type="checkbox" class="pick" ${it.exists ? '' : 'checked'}></td>`;
         if (isVocab) {
@@ -508,6 +523,7 @@ function renderPreview() {
             html += `<td>${inp('pattern', it.pattern)}</td><td>${inp('meaning', it.meaning)}</td><td>${inp('connection', it.connection)}</td>` +
                 `<td>${inp('example_jp', it.example_jp)}</td><td>${inp('example_tw', it.example_tw)}</td>`;
         }
+        if (withLevel) html += `<td>${levelSelect(it.level)}</td>`;
         html += '</tr>';
     });
     table.innerHTML = html;
@@ -542,7 +558,7 @@ function editVocab(btn) {
     const tr = btn.closest('tr');
     const v = JSON.parse(tr.dataset.row);
     tr.innerHTML = `<td>${inp('word', v.word)}</td><td>${inp('reading', v.reading)}</td><td>${inp('meaning', v.meaning)}</td>` +
-        `<td>${posSelect(v.part_of_speech)}${groupSelect(v.verb_group)}${inp('dict_form', v.dict_form, '辭書形')}</td>` +
+        `<td>${posSelect(v.part_of_speech)}${groupSelect(v.verb_group)}${inp('dict_form', v.dict_form, '辭書形')}${HAS_LEVEL.vocab ? levelSelect(v.level) : ''}</td>` +
         `<td style="white-space: nowrap;"><button class="btn btn-success btn-small" onclick="saveEdit(this, 'vocab')">存</button> ` +
         `<button class="btn btn-secondary btn-small" onclick="location.reload()">取消</button></td>`;
 }
@@ -556,6 +572,7 @@ function editGrammar(btn) {
         <label>接續</label>${inp('connection', g.connection)}
         <label>課本例句</label>${inp('example_jp', g.example_jp)}
         <label>例句翻譯</label>${inp('example_tw', g.example_tw)}
+        ${HAS_LEVEL.grammar ? `<label>級數</label>${levelSelect(g.level)}` : ''}
         <label>我的筆記 (上課重點、容易錯的地方)</label><textarea class="input-control" data-f="note">${escapeHtml(g.note)}</textarea>
         <div class="flex-row" style="margin-top: 10px;">
             <button class="btn btn-success btn-small" onclick="saveEdit(this, 'grammar')">存</button>

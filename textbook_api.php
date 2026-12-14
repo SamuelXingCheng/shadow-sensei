@@ -3,7 +3,7 @@
 // 課本資料庫：每一課的單字表、句型表與原始照片
 // POST action:
 //   extract       lesson_id, page_type(vocab|grammar), images(JSON 陣列的 data URL) → 存照片並讓 AI 整理，回傳待確認清單
-//   save          lesson_id, page_type, items(JSON) → 存入資料庫 (同一課已有的單字/句型會更新內容)
+//   save          lesson_id, page_type, items(JSON) → 存入資料庫 (同一課已有的單字/句型會更新內容；有 level 就一起存級數)
 //   update        page_type, id, 各欄位 → 修改一筆
 //   delete        page_type, id → 刪除一筆
 //   delete_page   id → 刪除一張照片
@@ -35,6 +35,23 @@ function nullableText($value, $maxLen = 0) {
     return $t === '' ? null : $t;
 }
 
+// 級數：日文 N5–N1、英文 A1–C2（跟弱點分析、AI 課本同一套）。不在清單裡的當作沒標
+function levelList() {
+    return CURRENT_LANG === 'en' ? ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'] : ['N5', 'N4', 'N3', 'N2', 'N1'];
+}
+function normalizeLevel($value) {
+    $v = strtoupper(cleanText($value, 5));
+    return in_array($v, levelList(), true) ? $v : null;
+}
+// 舊資料庫還沒跑 migrations/2026-12-04_add_vocab_level.sql、2026-12-03_add_grammar_level.sql 時，不存級數
+function hasLevelColumn($pdo, $table) {
+    static $cache = [];
+    if (!isset($cache[$table])) {
+        try { $pdo->query("SELECT `level` FROM `{$table}` LIMIT 1"); $cache[$table] = true; } catch (Exception $e) { $cache[$table] = false; }
+    }
+    return $cache[$table];
+}
+
 function normalizeVerbGroup($value) {
     $g = (int)$value;
     return in_array($g, [1, 2, 3], true) ? $g : null;
@@ -59,6 +76,7 @@ function vocabRow($item) {
         'part_of_speech' => $pos,
         'verb_group' => $isVerb ? normalizeVerbGroup($item['verb_group'] ?? null) : null,
         'dict_form' => $isVerb ? nullableText($item['dict_form'] ?? '', 100) : null,
+        'level' => normalizeLevel($item['level'] ?? ''),
     ];
 }
 
@@ -70,6 +88,7 @@ function grammarRow($item) {
         'connection' => nullableText($item['connection'] ?? '', 255),
         'example_jp' => nullableText($item['example_jp'] ?? ''),
         'example_tw' => nullableText($item['example_tw'] ?? ''),
+        'level' => normalizeLevel($item['level'] ?? ''),
     ];
 }
 
@@ -265,16 +284,28 @@ try {
         $maxStmt->execute([$lessonId]);
         $sort = (int)$maxStmt->fetchColumn();
 
-        // 已存在的單字/句型只更新內容，保留原本的排序與筆記
+        // 已存在的單字/句型只更新內容，保留原本的排序與筆記；級數沒標的話保留原本的
+        $withLevel = hasLevelColumn($pdo, $table);
         if ($pageType === 'vocab') {
-            $stmt = $pdo->prepare("
+            $stmt = $pdo->prepare($withLevel ? "
+                INSERT INTO lesson_vocab (lesson_id, word, reading, meaning, part_of_speech, verb_group, dict_form, level, sort_order)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON DUPLICATE KEY UPDATE reading = VALUES(reading), meaning = VALUES(meaning),
+                    part_of_speech = VALUES(part_of_speech), verb_group = VALUES(verb_group), dict_form = VALUES(dict_form),
+                    level = COALESCE(VALUES(level), level)
+            " : "
                 INSERT INTO lesson_vocab (lesson_id, word, reading, meaning, part_of_speech, verb_group, dict_form, sort_order)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 ON DUPLICATE KEY UPDATE reading = VALUES(reading), meaning = VALUES(meaning),
                     part_of_speech = VALUES(part_of_speech), verb_group = VALUES(verb_group), dict_form = VALUES(dict_form)
             ");
         } else {
-            $stmt = $pdo->prepare("
+            $stmt = $pdo->prepare($withLevel ? "
+                INSERT INTO lesson_grammar (lesson_id, pattern, meaning, connection, example_jp, example_tw, level, sort_order)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON DUPLICATE KEY UPDATE meaning = VALUES(meaning), connection = VALUES(connection),
+                    example_jp = VALUES(example_jp), example_tw = VALUES(example_tw), level = COALESCE(VALUES(level), level)
+            " : "
                 INSERT INTO lesson_grammar (lesson_id, pattern, meaning, connection, example_jp, example_tw, sort_order)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 ON DUPLICATE KEY UPDATE meaning = VALUES(meaning), connection = VALUES(connection),
@@ -289,11 +320,17 @@ try {
             if ($pageType === 'vocab') {
                 $r = vocabRow($item);
                 if ($r['word'] === '') continue;
-                $stmt->execute([$lessonId, $r['word'], $r['reading'], $r['meaning'], $r['part_of_speech'], $r['verb_group'], $r['dict_form'], ++$sort]);
+                $vals = [$lessonId, $r['word'], $r['reading'], $r['meaning'], $r['part_of_speech'], $r['verb_group'], $r['dict_form']];
+                if ($withLevel) $vals[] = $r['level'];
+                $vals[] = ++$sort;
+                $stmt->execute($vals);
             } else {
                 $r = grammarRow($item);
                 if ($r['pattern'] === '') continue;
-                $stmt->execute([$lessonId, $r['pattern'], $r['meaning'], $r['connection'], $r['example_jp'], $r['example_tw'], ++$sort]);
+                $vals = [$lessonId, $r['pattern'], $r['meaning'], $r['connection'], $r['example_jp'], $r['example_tw']];
+                if ($withLevel) $vals[] = $r['level'];
+                $vals[] = ++$sort;
+                $stmt->execute($vals);
             }
             $saved++;
         }
@@ -309,11 +346,18 @@ try {
             if ($r['word'] === '') respond(['success' => false, 'error' => '單字不能空白。']);
             $stmt = $pdo->prepare("UPDATE lesson_vocab SET word = ?, reading = ?, meaning = ?, part_of_speech = ?, verb_group = ?, dict_form = ? WHERE id = ?");
             $stmt->execute([$r['word'], $r['reading'], $r['meaning'], $r['part_of_speech'], $r['verb_group'], $r['dict_form'], $id]);
+            // 編輯畫面有級數欄位時才改級數（沒傳 level 的舊畫面不動它）
+            if (isset($_POST['level']) && hasLevelColumn($pdo, 'lesson_vocab')) {
+                $pdo->prepare("UPDATE lesson_vocab SET level = ? WHERE id = ?")->execute([$r['level'], $id]);
+            }
         } else {
             $r = grammarRow($_POST);
             if ($r['pattern'] === '') respond(['success' => false, 'error' => '句型不能空白。']);
             $stmt = $pdo->prepare("UPDATE lesson_grammar SET pattern = ?, meaning = ?, connection = ?, example_jp = ?, example_tw = ?, note = ? WHERE id = ?");
             $stmt->execute([$r['pattern'], $r['meaning'], $r['connection'], $r['example_jp'], $r['example_tw'], nullableText($_POST['note'] ?? ''), $id]);
+            if (isset($_POST['level']) && hasLevelColumn($pdo, 'lesson_grammar')) {
+                $pdo->prepare("UPDATE lesson_grammar SET level = ? WHERE id = ?")->execute([$r['level'], $id]);
+            }
         }
         respond(['success' => true]);
     }
