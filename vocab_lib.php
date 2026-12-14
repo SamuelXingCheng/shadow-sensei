@@ -48,7 +48,7 @@ function vlSourceSig(PDO $pdo, $uid, $lang) {
     } catch (PDOException $e) { $parts[] = '-'; }
     return md5(VL_SYNC_VERSION . '|' . implode('|', $parts));
 }
-const VL_SYNC_VERSION = 3; // 同步規則改了就加 1，讓大家重新整理一次
+const VL_SYNC_VERSION = 4; // 同步規則改了就加 1，讓大家重新整理一次（4：課本單字連回已經有的同字卡）
 
 function vlSettingGet(PDO $pdo, $k) {
     try { $st = $pdo->prepare("SELECT v FROM app_settings WHERE k = ?"); $st->execute([$k]); $v = $st->fetchColumn(); return $v === false ? null : $v; }
@@ -186,7 +186,7 @@ function vlSyncWork(PDO $pdo, $uid, $lang) {
         $add($vid ? 'v' . $vid : 'w' . $w, $vid ? $byId[$vid]['word'] : $w, $vid, 'marked', 1, $ex, null);
     }
     // 跟上次同步比：課本單字和不熟單字都沒變就不用再寫資料庫（每次幾百筆寫入，主機上會花好幾秒）
-    $sig = md5(json_encode([count($vocabRows), $vocabRows ? max(array_keys($byId)) : 0, $resolved], JSON_UNESCAPED_UNICODE));
+    $sig = md5(json_encode([VL_SYNC_VERSION, count($vocabRows), $vocabRows ? max(array_keys($byId)) : 0, $resolved], JSON_UNESCAPED_UNICODE));
     $sigKey = "vocab_sync_{$uid}_{$lang}";
     $hasSettings = vlTableExists($pdo, 'app_settings');
     if ($hasSettings) {
@@ -194,12 +194,8 @@ function vlSyncWork(PDO $pdo, $uid, $lang) {
         $st->execute([$sigKey]);
         if ($st->fetchColumn() === $sig) return;
     }
-    // 1. 課本單字
-    if ($vocabRows) {
-        $pdo->prepare("INSERT IGNORE INTO vocab_cards (user_id, target_lang, word, reading, meaning, source, lesson_vocab_id)
-            SELECT ?, ?, v.word, v.reading, v.meaning, 'lesson', v.id FROM lesson_vocab v JOIN lessons l ON l.id = v.lesson_id WHERE l.target_lang = ?")
-            ->execute([$uid, $lang, $lang]);
-    }
+    // 1. 課本單字：已經有同一個字的卡就連回課本單字，沒有才建新卡
+    $cardOfVid = $vocabRows ? vlLinkLessonCards($pdo, $uid, $lang, $vocabRows) : [];
     // 課本單字卡不用「當時那句」當例句（意思可能跟課本不同），以前存的清掉，改用句庫或 AI 照課本意思造的
     $pdo->prepare("UPDATE vocab_cards SET ex_plain = NULL, ex_html = NULL, ex_tw = NULL, ex_source = NULL
         WHERE user_id = ? AND target_lang = ? AND lesson_vocab_id IS NOT NULL AND ex_source IN ('context', 'library')")->execute([$uid, $lang]);
@@ -219,6 +215,30 @@ function vlSyncWork(PDO $pdo, $uid, $lang) {
             ex_html = IF(ex_plain IS NULL, VALUES(ex_html), ex_html), ex_tw = IF(ex_plain IS NULL, VALUES(ex_tw), ex_tw),
             ex_source = IF(ex_plain IS NULL, VALUES(ex_source), ex_source),
             ex_plain = IF(ex_plain IS NULL, VALUES(ex_plain), ex_plain)"); // ex_plain 放最後：MySQL 依序更新，先改它後面的判斷就會看到新值
+    // 對到課本單字、而且那個課本單字已經有卡的：記在那張卡上（卡片的字可能是辭書形，課本是ます形，用字去對會多建一張）。
+    // 不同課的同一個字（或ます形／辭書形）會是同一張卡，不熟次數加起來
+    $onCard = [];
+    foreach ($resolved as $key => $r) {
+        $cid = $r['vid'] ? ($cardOfVid[$r['vid']] ?? null) : null;
+        if (!$cid) continue;
+        unset($resolved[$key]);
+        $v = $byId[$r['vid']];
+        if (!isset($onCard[$cid])) { $onCard[$cid] = $r + ['reading' => null]; $onCard[$cid]['n'] = 0; $onCard[$cid]['reading'] = $v['reading'] ?? ($r['reading'] ?? null); $onCard[$cid]['meaning'] = $v['meaning'] ?? $r['meaning']; }
+        $onCard[$cid]['n'] += $r['n'];
+        if ($r['ex'] && !$onCard[$cid]['ex']) $onCard[$cid]['ex'] = $r['ex'];
+        if ($r['source'] !== 'marked' && $onCard[$cid]['source'] === 'marked') $onCard[$cid]['source'] = $r['source'];
+    }
+    $updCard = $pdo->prepare("UPDATE vocab_cards SET weak_count = ?, source = IF(source = 'lesson', ?, source),
+            meaning = COALESCE(meaning, ?), reading = COALESCE(reading, ?),
+            ex_html = IF(ex_plain IS NULL, ?, ex_html), ex_tw = IF(ex_plain IS NULL, ?, ex_tw),
+            ex_source = IF(ex_plain IS NULL, ?, ex_source),
+            ex_plain = IF(ex_plain IS NULL, ?, ex_plain)
+        WHERE id = ? AND user_id = ?"); // 跟下面的 ON DUPLICATE KEY UPDATE 同一套規則，ex_plain 一樣放最後
+    foreach ($onCard as $cid => $r) {
+        $ex = $r['ex'];
+        $updCard->execute([(int)$r['n'], $r['source'], $r['meaning'], $r['reading'],
+            $ex[1] ?? null, $ex ? mb_substr($ex[2], 0, 500) : null, $ex ? 'context' : null, $ex ? mb_substr($ex[0], 0, 500) : null, $cid, $uid]);
+    }
     foreach ($resolved as $r) {
         $v = $r['vid'] ? $byId[$r['vid']] : null;
         $ex = $r['ex'];
@@ -238,6 +258,75 @@ function vlSyncWork(PDO $pdo, $uid, $lang) {
     foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) if (!isset($keepMaterial[$r['word']])) $del->execute([$r['id']]);
     $pdo->commit();
     $saveSig();
+}
+
+// 課本單字 → 單字卡（vlSyncWork 第 1 步）。回傳 [課本單字 id => 卡片 id]。
+// 同一個字已經有卡（例如從標準單字表加的、複習時標不熟的、另一課也有這個字）就不再建一張：
+//   - 那張卡還沒連到課本單字的，連到這個課本單字（之後照課本練、級數也能用課本標的）
+//   - 已經連到別課的，維持原樣
+// 「同一個字」：字完全一樣（括號拿掉後）、課本的辭書形跟卡片一樣、或動詞ます形／辭書形的語幹一樣（書きます ↔ 書く）。
+// 語幹只在有漢字時才比（只寫假名的「きます」可能是来ます也可能是着ます，「はる」可能是春也可能是貼る），也不拿讀音去對（橋／箸）。
+// 對不到的才建新卡；資料庫的唯一鍵把平假名／片假名、濁音當成一樣（はは＝ぱぱ），撞到時跟以前一樣不建。
+function vlLinkLessonCards(PDO $pdo, $uid, $lang, array $vocabRows) {
+    $vocabIds = [];
+    foreach ($vocabRows as $v) $vocabIds[(int)$v['id']] = true;
+    $st = $pdo->prepare("SELECT c.id, c.word, c.reading, c.lesson_vocab_id, v.dict_form FROM vocab_cards c
+        LEFT JOIN lesson_vocab v ON v.id = c.lesson_vocab_id WHERE c.user_id = ? AND c.target_lang = ? ORDER BY c.id");
+    $st->execute([$uid, $lang]);
+    $idx = [];   // key => card id（同一個 key 先建的卡優先）
+    $link = [];  // card id => 連到的課本單字 id（null = 還沒連，或連到已經刪掉的課本單字）
+    $addKeys = function ($cid, $word, $dictForm) use (&$idx) {
+        foreach (vlNormKeys($word, '', $dictForm) as $k) {
+            if (strpos($k, 'S:') === 0 && !lcHasKanji(substr($k, 2))) continue;
+            $idx[$k] ??= $cid;
+        }
+    };
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $c) {
+        $cid = (int)$c['id'];
+        $lv = $c['lesson_vocab_id'] !== null ? (int)$c['lesson_vocab_id'] : null;
+        $link[$cid] = ($lv !== null && isset($vocabIds[$lv])) ? $lv : null;
+        $addKeys($cid, $c['word'], $c['dict_form']);
+    }
+    // 先比字本身（W:），都對不到才比語幹（S:），所以「食べます」「食べる」兩張卡都在時會對到寫法一樣的那張
+    $find = function ($word, $dictForm) use (&$idx) {
+        $keys = vlNormKeys($word, '', $dictForm);
+        foreach (['W:', 'S:'] as $pre) foreach ($keys as $k) {
+            if (strpos($k, $pre) !== 0) continue;
+            if ($pre === 'S:' && !lcHasKanji(substr($k, 2))) continue;
+            if (isset($idx[$k])) return $idx[$k];
+        }
+        return null;
+    };
+    $out = [];
+    $setLink = $pdo->prepare("UPDATE vocab_cards SET lesson_vocab_id = ?, source = IF(source IN ('ref', 'manual', 'extend'), 'lesson', source) WHERE id = ? AND user_id = ?");
+    $insCard = $pdo->prepare("INSERT IGNORE INTO vocab_cards (user_id, target_lang, word, reading, meaning, source, lesson_vocab_id) VALUES (?, ?, ?, ?, ?, 'lesson', ?)");
+    $pdo->beginTransaction();
+    try {
+        foreach ($vocabRows as $v) { // 照課本順序：同一個字在好幾課時連到最前面那課
+            $vid = (int)$v['id'];
+            $word = mb_substr(trim((string)$v['word']), 0, 100);
+            if ($word === '') continue;
+            $dictForm = trim((string)($v['dict_form'] ?? ''));
+            $cid = $find($word, $dictForm);
+            if ($cid) {
+                if ($link[$cid] === null) { $setLink->execute([$vid, $cid, $uid]); $link[$cid] = $vid; }
+                $out[$vid] = $cid;
+                continue;
+            }
+            $insCard->execute([$uid, $lang, $word, $v['reading'] ?? null, $v['meaning'] ?? null, $vid]);
+            if ($insCard->rowCount() > 0) {
+                $cid = (int)$pdo->lastInsertId();
+                $link[$cid] = $vid;
+                $addKeys($cid, $word, $dictForm);
+                $out[$vid] = $cid;
+            }
+        }
+        $pdo->commit();
+    } catch (Exception $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    }
+    return $out;
 }
 
 // 單字有沒有出現在這一句（比 lcHasVocab 嚴格）：只靠一個漢字對到的（「出します」的「出」對到「出かける」），
