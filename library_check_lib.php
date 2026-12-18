@@ -431,3 +431,19 @@ function lcPlanBatches(array $words, array $patterns, $max = 15, $patternsPerBat
     foreach (array_chunk($left, $max) as $chunk) $batches[] = ['patterns' => [], 'free' => $chunk];
     return $batches;
 }
+
+// 一批（lcPlanBatches 的一個元素）要送去 AI 造句的欄位：句型、每個句型幾句、單字、搭配說明、總句數。
+// 「送出這一批」表單和「依序全部執行」都用這一份，兩邊送出的內容才會一樣。
+function lcBatchFields(array $b) {
+    $words = []; $patterns = []; $counts = []; $pairLines = [];
+    foreach ($b['patterns'] as [$p, $ws]) {
+        $patterns[] = $p['pattern'];
+        $counts[] = max(2, (int)ceil(count($ws) * 0.8));
+        foreach ($ws as $w) $words[] = $w['word'];
+        if ($ws) $pairLines[] = "- {$p['pattern']}：" . implode('、', array_map(fn($w) => $w['word'], $ws));
+    }
+    foreach ($b['free'] as $w) $words[] = $w['word'];
+    $prompt = $pairLines ? "單字與句型的搭配（請照這個分配，把每個單字用在它搭配的句型句子裡）：\n" . implode("\n", $pairLines) : '';
+    $count = $counts ? array_sum($counts) : max(3, (int)ceil(count($b['free']) / 2));
+    return ['patterns' => $patterns, 'counts' => $counts, 'words' => $words, 'prompt' => $prompt, 'count' => $count];
+}
