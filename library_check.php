@@ -172,6 +172,34 @@ $lessonName = function ($lid) use ($lessons, $books) {
     return ($l['book'] ? ($books[$l['book']] ?? '') . ' ' : '') . $l['title'];
 };
 
+// 「依序全部執行」：回傳這一課現在還缺句子的單字、句型，以及分好的批次（跟畫面上的「送出這一批」同一套分法）。
+// 每送完一批就重新問一次，所以已經補到的會自動拿掉。放在相似句比對之前，才不會每次都跑很慢的相似句計算。
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'auto_plan') {
+    header('Content-Type: application/json; charset=utf-8');
+    $lid = (int)($_POST['lesson_id'] ?? 0);
+    if ($error || !isset($bookLessons[$lid])) {
+        echo json_encode(['success' => false, 'error' => $error ?: '找不到這一課。'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    $c = coverageOf($lid, $vocab, $grammar, $byLesson, $sentences, $pending);
+    $mw = array_values(array_filter($c['words'], fn($w) => $w['checkable'] && $w['in'] === 0));
+    $mp = array_values(array_filter($c['patterns'], fn($p) => $p['checkable'] && $p['in'] === 0));
+    // 存到待歸檔清單、還沒打包時，句型也要把待歸檔的句子算進來，不然補漏時會重送同一個句型
+    $pendingPattern = function ($g) use ($pending) { foreach ($pending as $p) if (lcContainsAll($p['text'], $g['keys'])) return true; return false; };
+    $bp = ($_POST['mode'] ?? '') === 'waitlist' ? array_values(array_filter($mp, fn($p) => !$pendingPattern($p['row']))) : $mp;
+    $out = [];
+    foreach (lcPlanBatches(array_map(fn($w) => $w['row'], array_filter($mw, fn($w) => !$w['pending'])), array_map(fn($p) => $p['row'], $bp)) as $b) $out[] = lcBatchFields($b);
+    echo json_encode([
+        'success' => true,
+        'lesson_context' => $lessonName($lid),
+        'batches' => $out,
+        'missing_words' => array_values(array_map(fn($w) => $w['row']['word'], array_filter($mw, fn($w) => !$w['pending']))),
+        'pending_words' => array_values(array_map(fn($w) => $w['row']['word'], array_filter($mw, fn($w) => $w['pending']))),
+        'missing_patterns' => array_map(fn($p) => $p['row']['pattern'], $bp),
+    ], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
 // 每一課的單字、句型分別出現在哪些句子
 function coverageOf($lid, $vocab, $grammar, $byLesson, $sentences, $pending = []) {
     $ids = $byLesson[$lid] ?? [];
@@ -364,6 +392,12 @@ $pct = fn($a, $b) => $b ? round($a / $b * 100) : null;
         .lesson-block h3 { font-size: 0.95rem; margin: 0 0 6px; }
         .batch { border: 1px solid var(--border-color); background: var(--light-bg-2); border-radius: 6px; padding: 12px 14px; margin-top: 12px; }
         .batch-head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; margin-bottom: 6px; }
+        .autofill { border: 1px solid var(--primary-color); border-radius: 6px; padding: 12px 14px; margin-top: 12px; }
+        .af-modes label { display: block; padding: 2px 0; }
+        .af-log { margin-top: 8px; max-height: 360px; overflow-y: auto; font-size: 0.9rem; }
+        .af-log > div { padding: 4px 0; border-bottom: 1px solid var(--border-color); }
+        .af-log .ng { color: var(--danger-color, #ff5630); }
+        .af-log details div { padding: 2px 0 2px 12px; }
         .pair-row { margin: 4px 0; line-height: 1.9; }
         .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
         @media (max-width: 700px) {
@@ -476,17 +510,23 @@ $pct = fn($a, $b) => $b ? round($a / $b * 100) : null;
             <div class="hint">缺句子的單字都已經在待歸檔清單裡了，打包歸檔後就會算進來。</div>
         <?php else: ?>
             <div class="hint">系統已經把單字配給適合的句型（動詞配 V 的句型、形容詞配形容詞句型、名詞配 N 的句型），分成 <?= count($batches) ?> 批，每批 15 個以內。一次送一批，產生後勾選要的句子按「確認存入這一課」，句子會直接放進這一課並回到這頁，剩下的重新分批。</div>
+            <div class="autofill" id="autofill">
+                <div class="batch-head"><b>依序全部執行</b><span class="hint">一批送完、存好，自動送下一批；全部送完再檢查一次，還沒補到的單字句型再補送一輪。</span></div>
+                <div class="af-modes">
+                    <label><input type="radio" name="afMode" value="lesson" checked> 直接存進這一課（不預覽）</label>
+                    <label><input type="radio" name="afMode" value="waitlist"> 先存進待歸檔清單，我看過再打包</label>
+                </div>
+                <div class="row-actions" style="margin-top: 8px;">
+                    <button type="button" class="btn btn-primary" id="afStart" onclick="afStart()">依序全部執行（<?= count($batches) ?> 批）</button>
+                    <button type="button" class="btn btn-ghost" id="afStop" onclick="afStopNow()" style="display: none;">停止</button>
+                    <span class="hint" id="afStatus"></span>
+                </div>
+                <div class="bar" id="afBar" style="display: none;"><div style="width: 0%"></div></div>
+                <div id="afLog" class="af-log"></div>
+            </div>
             <?php foreach ($batches as $bi => $b):
-                $bWords = []; $planP = []; $planC = []; $pairLines = [];
-                foreach ($b['patterns'] as [$p, $ws]) {
-                    $planP[] = $p['pattern'];
-                    $planC[] = max(2, (int)ceil(count($ws) * 0.8));
-                    foreach ($ws as $w) $bWords[] = $w['word'];
-                    if ($ws) $pairLines[] = "- {$p['pattern']}：" . implode('、', array_map(fn($w) => $w['word'], $ws));
-                }
-                foreach ($b['free'] as $w) $bWords[] = $w['word'];
-                $prompt = $pairLines ? "單字與句型的搭配（請照這個分配，把每個單字用在它搭配的句型句子裡）：\n" . implode("\n", $pairLines) : '';
-                $sentenceN = $planC ? array_sum($planC) : max(3, (int)ceil(count($b['free']) / 2));
+                $bf = lcBatchFields($b);
+                $bWords = $bf['words']; $planP = $bf['patterns']; $planC = $bf['counts']; $prompt = $bf['prompt']; $sentenceN = $bf['count'];
             ?>
             <form method="post" action="dashboard.php" class="batch" onsubmit="rememberLesson()">
                 <input type="hidden" name="action" value="textbook_combo">
@@ -770,6 +810,156 @@ function updatePickCount() {
     el.style.color = n > 15 ? 'var(--warn-color)' : '';
 }
 document.querySelectorAll('input[name="vocab_words[]"], .pat').forEach(c => c.addEventListener('change', updatePickCount));
+// ===== 依序全部執行 =====
+// 每一批：library_autofill.php 請 AI 造句並直接存檔；批次由 auto_plan 依目前資料庫重新算，所以中途停掉、重新整理後再按一次，
+// 已經存好的批次會自動跳過，從還沒補到的開始。
+const AF = { lesson: <?= (int)$selLesson ?>, running: false, stop: false, lockKey: 'libraryAutofillRunning' };
+const afSleep = ms => new Promise(r => setTimeout(r, ms));
+function afEl(tag, text, cls) { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; }
+function afLog(text, cls) { const d = afEl('div', text, cls); document.getElementById('afLog').appendChild(d); d.scrollIntoView({ block: 'nearest' }); return d; }
+function afStatus(text) { const s = document.getElementById('afStatus'); if (s) s.textContent = text; }
+function afProgress(done, total) {
+    const bar = document.getElementById('afBar');
+    bar.style.display = '';
+    bar.firstElementChild.style.width = (total ? Math.round(done / total * 100) : 100) + '%';
+}
+function afLock(on) {
+    try { on ? localStorage.setItem(AF.lockKey, JSON.stringify({ lesson: AF.lesson, t: Date.now() })) : localStorage.removeItem(AF.lockKey); } catch (e) {}
+}
+function afOtherRunning() {
+    try { const v = JSON.parse(localStorage.getItem(AF.lockKey) || 'null'); return v && Date.now() - v.t < 5 * 60 * 1000; } catch (e) { return false; }
+}
+async function afPost(url, fd, timeoutMs) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), timeoutMs);
+    try {
+        const r = await fetch(url, { method: 'POST', body: fd, signal: ctl.signal, credentials: 'same-origin' });
+        let j = null;
+        try { j = await r.json(); } catch (e) { j = { success: false, error: '伺服器回應看不懂（HTTP ' + r.status + '）' }; }
+        if (r.status === 401) return { success: false, error: '登入已過期，請重新登入後再按一次。', fatal: true };
+        if (!j.success && r.status >= 400 && r.status < 500) j.fatal = true; // 資料有問題，重試也一樣
+        return j;
+    } catch (e) {
+        return { success: false, error: e.name === 'AbortError' ? '等太久沒有回應（可能 AI 卡住）' : '連線失敗：' + e.message };
+    } finally { clearTimeout(timer); }
+}
+function afPlan(mode) {
+    const fd = new FormData();
+    fd.append('action', 'auto_plan'); fd.append('lesson_id', AF.lesson); fd.append('mode', mode);
+    return afPost('library_check.php', fd, 60000);
+}
+function afRunBatch(b, mode, context) {
+    const fd = new FormData();
+    fd.append('lesson_id', AF.lesson); fd.append('mode', mode);
+    fd.append('lesson_context', context); fd.append('custom_prompt', b.prompt); fd.append('generate_count', b.count);
+    b.patterns.forEach((p, i) => { fd.append('plan_pattern[]', p); fd.append('plan_count[]', b.counts[i]); });
+    b.words.forEach(w => fd.append('vocab_words[]', w));
+    return afPost('library_autofill.php', fd, 200000);
+}
+function afLabel(b) {
+    return (b.patterns.length ? b.patterns.join('、') + '，' : '自由造句，') + b.words.length + ' 個單字';
+}
+function afBeforeUnload(e) { if (AF.running) { e.preventDefault(); e.returnValue = ''; } }
+function afStopNow() {
+    AF.stop = true;
+    const b = document.getElementById('afStop'); b.disabled = true; b.textContent = '這一批做完就停';
+}
+async function afStart() {
+    if (AF.running) return;
+    const mode = document.querySelector('input[name="afMode"]:checked').value;
+    if (afOtherRunning() && !confirm('另一個分頁好像正在依序執行。同時跑兩個會重複送 AI、重複存句子。還是要開始嗎？')) return;
+    const startBtn = document.getElementById('afStart');
+    startBtn.disabled = true;
+    afStatus('計算批次中…');
+    const plan = await afPlan(mode);
+    if (!plan.success) { afStatus(''); startBtn.disabled = false; alert('無法計算批次：' + plan.error); return; }
+    if (!plan.batches.length) { afStatus('這一課目前沒有要補的批次。'); startBtn.disabled = false; return; }
+    const total = plan.batches.reduce((a, b) => a + b.count, 0);
+    const where = mode === 'lesson' ? '直接存進這一課，不會先讓你預覽' : '存進待歸檔清單，之後到待歸檔清單看過再打包';
+    if (!confirm(`會依序送出 ${plan.batches.length} 批（約 ${total} 句，每批呼叫一次 AI），每批產生後${where}。\n全部送完會再檢查一次，還沒補到的單字句型最多再補一輪。\n\n中途可以按「停止」，已經存好的不會不見。要開始嗎？`)) {
+        afStatus(''); startBtn.disabled = false; return;
+    }
+    rememberLesson();
+    AF.running = true; AF.stop = false;
+    afLock(true);
+    window.addEventListener('beforeunload', afBeforeUnload);
+    const stopBtn = document.getElementById('afStop');
+    stopBtn.style.display = ''; stopBtn.disabled = false; stopBtn.textContent = '停止';
+    document.querySelectorAll('form.batch button').forEach(b => b.disabled = true);
+    document.getElementById('afLog').innerHTML = '';
+
+    let saved = 0, failStreak = 0, failed = 0, stoppedForErrors = false;
+    let queue = plan.batches.map(b => ({ b, round: 1 }));
+    let planned = queue.length, done = 0;
+    for (let round = 1; round <= 2 && !AF.stop; round++) {
+        if (round === 2) {
+            // 補漏：重新看還缺哪些，最多再送跟第一輪一樣多批
+            afStatus('第一輪完成，檢查還有沒有沒補到的…');
+            const p2 = await afPlan(mode);
+            if (!p2.success) { afLog('補漏前檢查失敗：' + p2.error, 'ng'); break; }
+            if (!p2.batches.length) break;
+            queue = p2.batches.slice(0, plan.batches.length).map(b => ({ b, round: 2 }));
+            planned += queue.length;
+            afLog(`補漏：還有 ${p2.missing_words.length} 個單字、${p2.missing_patterns.length} 個句型沒有句子，再送 ${queue.length} 批。`);
+        }
+        for (let i = 0; i < queue.length; i++) {
+            if (AF.stop) break;
+            const { b } = queue[i];
+            const name = (round === 1 ? `第 ${i + 1} / ${queue.length} 批` : `補漏第 ${i + 1} / ${queue.length} 批`);
+            afStatus(`${name} AI 造句中…`);
+            afProgress(done, planned);
+            afLock(true);
+            let res = await afRunBatch(b, mode, plan.lesson_context);
+            if (!res.success && !res.fatal && !AF.stop) {
+                afLog(`${name} 失敗（${res.error}），15 秒後重試一次。`, 'ng');
+                afStatus(`${name} 等 15 秒後重試…`);
+                await afSleep(15000);
+                if (!AF.stop) res = await afRunBatch(b, mode, plan.lesson_context);
+            }
+            done++;
+            afProgress(done, planned);
+            if (res.success) {
+                failStreak = 0; saved += res.saved;
+                const d = afEl('details');
+                const sm = afEl('summary', `${name}：存了 ${res.saved} 句（${afLabel(b)}）` + (res.missed_words && res.missed_words.length ? `，AI 說沒用到：${res.missed_words.join('、')}` : ''));
+                d.appendChild(sm);
+                res.sentences.forEach(s => d.appendChild(afEl('div', s.jp + (s.tw ? '　' + s.tw : ''))));
+                const row = afEl('div'); row.appendChild(d);
+                document.getElementById('afLog').appendChild(row);
+            } else {
+                failed++; failStreak++;
+                afLog(`${name} 沒有存到（${res.error}）。`, 'ng');
+                if (res.fatal || failStreak >= 2) { stoppedForErrors = true; AF.stop = true; afLog(res.fatal ? '先停下來。' : '連續兩批失敗，先停下來，可能是 AI 忙碌或額度用完，等一下再按一次。', 'ng'); break; }
+            }
+            if (!AF.stop) await afSleep(3000); // 每批之間稍微停一下，避免太快打 AI
+        }
+    }
+
+    afStatus('最後檢查中…');
+    const fin = await afPlan(mode);
+    let summary = `完成：共存了 ${saved} 句` + (failed ? `，${failed} 批失敗` : '') + '。';
+    if (stoppedForErrors) summary = `先停下來了：共存了 ${saved} 句，${failed} 批沒有存到。等一下再按一次，會從還沒補到的開始。`;
+    else if (AF.stop) summary = `已停止：共存了 ${saved} 句。再按一次會從還沒補到的開始。`;
+    if (fin.success) {
+        const left = [];
+        if (fin.missing_words.length) left.push(`單字 ${fin.missing_words.length} 個：${fin.missing_words.join('、')}`);
+        if (fin.missing_patterns.length) left.push(`句型 ${fin.missing_patterns.length} 個：${fin.missing_patterns.join('、')}`);
+        summary += left.length ? `\n還沒有句子的 ${left.join('；')}。可以用下面的「自己勾選」補，或請 AI 檢查這一課（動詞變化文字比對可能找不到）。` : (mode === 'waitlist' ? '\n要補的單字句型都有句子了（還在待歸檔清單，打包進這一課後才會算到）。' : '\n這一課的單字句型都有句子了。');
+        if (fin.pending_words && fin.pending_words.length) summary += `\n待歸檔清單裡有句子、還沒打包的單字 ${fin.pending_words.length} 個。`;
+    }
+    const sd = afLog(summary); sd.style.whiteSpace = 'pre-line'; sd.style.fontWeight = '600';
+    const links = afEl('div');
+    const reload = afEl('a', '重新整理看最新覆蓋度'); reload.href = location.pathname + '?tab=coverage&lesson=' + AF.lesson; links.appendChild(reload);
+    if (mode === 'waitlist') { links.appendChild(document.createTextNode('　')); const wl = afEl('a', '到待歸檔清單打包'); wl.href = 'waitlist.php'; links.appendChild(wl); }
+    document.getElementById('afLog').appendChild(links);
+    afStatus('');
+    AF.running = false;
+    afLock(false);
+    window.removeEventListener('beforeunload', afBeforeUnload);
+    stopBtn.style.display = 'none';
+    startBtn.disabled = false; startBtn.textContent = '再跑一次（重新計算批次）';
+}
+
 updatePickCount();
 </script>
 </body>
